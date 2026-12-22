@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.whitemoon319.yinli"
         minSdk = 33
         targetSdk = 35
-        versionCode = 26
-        versionName = "2.0-beta20"
+        versionCode = 27
+        versionName = "2.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

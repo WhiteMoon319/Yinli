@@ -1,13 +1,13 @@
 # 音璃 · QQ音乐增强
 
-音璃（原名「QQ音乐本地歌词」）是一个面向 QQ 音乐 20.7.5.8 的 LSPosed 模块，基于 **libxposed API 102**。它为 QQ 音乐加上液态玻璃导航与迷你播放器、独立的竖屏播放页和逐字歌词，同时提供多音源补词、封面增强、界面精简、SuperLyric 歌词同步等功能。
+音璃（原名「QQ音乐本地歌词」）是一个面向 QQ 音乐 20.7.5.8 的 LSPosed 模块，基于 **libxposed API 102**，已发布正式版 2.0。它为 QQ 音乐加上液态玻璃导航与迷你播放器、独立的竖屏播放页和逐字歌词，同时提供多音源补词、封面增强、界面精简、SuperLyric 歌词同步等功能。
 
 包名 `io.github.whitemoon319.yinli`（自 2.0-beta17 起从 `io.github.qqmusiclrc` 迁移，旧包名不能直接覆盖，需先卸载旧版或并存安装），签名与旧版一致。
 
 ## 下载
 
-- **[音璃 2.0-beta20 安装包](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.0-beta20)** · 版本号 26 · Android 13 及以上
-  - SHA-256：`d76bc599fcdde230e0cb7fb0fe453c2fe4718ec1404fdedc7973ee5980f3885e`
+- **[音璃 2.0 安装包](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.0)** · 版本号 27 · Android 13 及以上
+  - SHA-256：`d48505ea7d88ccbc3c35b38c54e02ae213160019c70c30a60f71d67dccab21ca`
 - 旧版安装包与 1.5 基线保存在本机非共享目录。Android 可能拒绝降级，通常先在音璃设置里关闭相应功能即可。卸载音璃会丢失私有目录内的修改与缓存。
 
 ## 功能
