@@ -1,0 +1,314 @@
+package io.github.qqmusiclrc
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.*
+import android.graphics.drawable.RippleDrawable
+import android.os.SystemClock
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.view.*
+import com.hchen.superlyricapi.model.Line
+import kotlin.math.*
+
+internal class Glyph(ctx:Context,private val idName:String) : View(ctx) {
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND;strokeWidth=1.9f }
+    private val path=Path()
+    var compact=false
+    private var playbackMode:PlaybackMode?=null
+    private var repeatNumber=""
+    private val numberPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color=Color.WHITE; textAlign=Paint.Align.CENTER
+            typeface=Typeface.create("sans-serif-condensed",Typeface.BOLD)
+        }
+    }
+    fun setPlaybackMode(mode:PlaybackMode) {
+        playbackMode=mode
+        repeatNumber=if (mode.limit>0) mode.limit.toString() else ""
+        contentDescription=mode.text
+        invalidate()
+    }
+    private var selectedState=false
+    init { contentDescription=idName; background=RippleDrawable(ColorStateList.valueOf(0x24ffffff),null,null);isFocusable=true }
+    fun setStatus(on:Boolean) {
+        selectedState=on;contentDescription=when { !on -> idName; idName=="收藏" -> "取消收藏"; else -> "暂停" }; invalidate()
+    }
+    override fun onDraw(c: Canvas) {
+        super.onDraw(c)
+        val box=min(width*.84f, dp(if (idName=="播放") { if(compact) 44 else 55 } else if (idName=="收藏") 29 else 25).toFloat())
+        c.save(); c.translate((width-box)/2,(height-box)/2); c.scale(box/24,box/24)
+        paint.color=Color.WHITE; paint.style=Paint.Style.STROKE; path.rewind()
+        when(idName) {
+            "收起" -> { path.moveTo(4f,9f);path.lineTo(12f,16f);path.lineTo(20f,9f) }
+            "播放" -> {
+                paint.style=Paint.Style.FILL;c.drawCircle(12f,12f,11.75f,paint);paint.color=0xff20232a.toInt()
+                if (selectedState) { c.drawRoundRect(8.3f,7.5f,10.8f,16.5f,.55f,.55f,paint); c.drawRoundRect(13.2f,7.5f,15.7f,16.5f,.55f,.55f,paint) }
+                else { path.moveTo(9f,6.9f);path.lineTo(17.2f,12f);path.lineTo(9f,17.1f);path.close() }
+            }
+            "上一首","下一首" -> {
+                if (idName=="上一首") c.scale(-1f,1f,12f,12f)
+                paint.style=Paint.Style.FILL;path.moveTo(4f,5f);path.lineTo(16f,12f);path.lineTo(4f,19f);path.close();c.drawRoundRect(17f,5f,19.5f,19f,1f,1f,paint)
+            }
+            "更多" -> { paint.style=Paint.Style.FILL; for (x in 5..19 step 7) c.drawCircle(x.toFloat(),12f,1.6f,paint) }
+            "队列" -> {
+                c.drawLine(3f,5f,21f,5f,paint);c.drawLine(3f,12f,21f,12f,paint);c.drawLine(3f,19f,13f,19f,paint)
+                paint.style=Paint.Style.FILL;path.moveTo(16f,15.6f);path.lineTo(22f,19f);path.lineTo(16f,22.4f);path.close()
+            }
+            "循环" -> when(playbackMode?.name) {
+                "随机播放" -> {
+                    path.moveTo(3f,6f);path.cubicTo(12f,6f,12f,18f,21f,18f)
+                    path.moveTo(18f,15f);path.lineTo(21f,18f);path.lineTo(18f,21f)
+                    path.moveTo(3f,18f);path.quadTo(7f,18f,10f,14.5f)
+                    path.moveTo(14f,9.5f);path.quadTo(17f,6f,21f,6f)
+                    path.moveTo(18f,3f);path.lineTo(21f,6f);path.lineTo(18f,9f)
+                }
+                "顺序播放" -> {
+                    path.moveTo(3f,5f);path.lineTo(16f,5f);path.moveTo(3f,11f);path.lineTo(16f,11f)
+                    path.moveTo(3f,17f);path.lineTo(21f,17f);path.moveTo(18f,14f);path.lineTo(21f,17f);path.lineTo(18f,20f)
+                }
+                "单曲循环","列表循环" -> {
+                    path.moveTo(16f,2f);path.lineTo(19f,5f);path.lineTo(16f,8f);path.moveTo(19f,5f);path.lineTo(8f,5f);path.quadTo(3f,5f,3f,10f);path.lineTo(3f,14f)
+                    c.drawPath(path,paint);c.rotate(180f,12f,12f);c.drawPath(path,paint);c.rotate(-180f,12f,12f);path.rewind()
+                    if (repeatNumber.isNotEmpty()) {
+                        val digits=numberPaint
+                        digits.textSize=if (repeatNumber.length>1) 9.4f else 10.5f
+                        c.drawText(repeatNumber,12f,12f-(digits.ascent()+digits.descent())*.5f,digits)
+                    } else if (playbackMode?.name=="单曲循环") { path.moveTo(10.6f,10.4f);path.lineTo(12.6f,9f);path.lineTo(12.6f,15.4f) }
+                }
+                else -> { path.moveTo(4f,6f);path.lineTo(19f,6f);path.moveTo(4f,12f);path.lineTo(19f,12f);path.moveTo(4f,18f);path.lineTo(15f,18f) }
+            }
+            "收藏" -> {
+                if (selectedState) { paint.color=0xffff5267.toInt();paint.style=Paint.Style.FILL }
+                path.moveTo(12f,20.5f); path.cubicTo(-7f,9f,6f,0f,12f,7f);path.cubicTo(18f,0f,31f,9f,12f,20.5f);path.close()
+            }
+        }
+        c.drawPath(path,paint);c.restore()
+    }
+}
+
+/** Text layout is rebuilt only when the lyrics or available width changes. Only nearby lines are drawn. */
+internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private val menu:(String)->Unit):View(ctx) {
+    var status="正在读取歌词…"
+        set(value) { if (field!=value) { field=value;invalidate() } }
+    private val options = Yinli.config
+    private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(24).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,700,false);color=Color.WHITE }
+    private val empty = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(16).toFloat(); color=0xbdffffff.toInt();textAlign=Paint.Align.CENTER }
+    // Each line owns a distance axis. A word split by wrapping is measured once, in pixels.
+    private class Row(val line:Line,val layout:StaticLayout,val y:Float,val offsets:IntArray) {
+        val distances=FloatArray(layout.lineCount+1).also { d ->
+            for (i in 0 until layout.lineCount) d[i+1]=d[i]+(layout.getLineRight(i)-layout.getLineLeft(i)).coerceAtLeast(0f)
+        }
+        private fun distance(index:Int):Float {
+            if (index>=layout.text.length) return distances.last()
+            val n=layout.getLineForOffset(index)
+            val x=layout.getPrimaryHorizontal(index)
+            val delta=if (layout.getParagraphDirection(n)<0) layout.getLineRight(n)-x else x-layout.getLineLeft(n)
+            return (distances[n]+delta).coerceIn(distances[n],distances[n+1])
+        }
+        val edge=FloatArray(offsets.size).also { points ->
+            for (i in points.indices) points[i]=max(if (i==0) 0f else points[i-1],distance(offsets[i]))
+        }
+        val clock=WordTimeline(line,edge)
+
+        val center get()=y+layout.height*.5f
+    }
+    private var original:List<Line> = emptyList()
+    private var rows: List<Row> = emptyList()
+    private var pos=0L
+    private var active = -1
+    private var previous = -1
+    private var changedAt=0L
+    private var transitionMs=340f
+    private var stiffness=155f
+    private val ramp=LinearGradient(0f,0f,1f,0f,intArrayOf(Color.WHITE,0xfaffffff.toInt(),0x9bffffff.toInt(),0x86ffffff.toInt()),floatArrayOf(0f,.32f,.77f,1f),Shader.TileMode.CLAMP)
+    private val transform=Matrix()
+    private val glow=Paint(Paint.ANTI_ALIAS_FLAG).apply { shader=RadialGradient(0f,0f,1f,0x49ffffff,0x00ffffff,Shader.TileMode.CLAMP) }
+    private val glowMatrix=Matrix()
+    private var previousPos=0L
+    private var offset=0f
+    private var velocity=0f
+    private var time=0L
+    private var dragUntil=0L
+    private var dragging=false
+    private var initialized=false
+    private var lastWidth=0
+    private val radius=options.optInt("lineBlur",1).coerceIn(0,10)*density*.62f
+    private val blur=if (radius>0 && !options.enabled("eco")) RenderEffect.createBlurEffect(radius,radius,Shader.TileMode.CLAMP) else null
+    private val nodes=object:android.util.LruCache<Int,RenderNode>(14) {
+        override fun entryRemoved(evicted:Boolean,key:Int,old:RenderNode,new:RenderNode?) { old.discardDisplayList() }
+    }
+    private val release = Runnable { dragging=false;dragUntil=0L;invalidate() }
+    private fun indexAt(y:Float):Int {
+        val target = y+offset-height*.38f
+        return rows.indices.minByOrNull { abs(rows[it].center-target) } ?: -1
+    }
+    private val detector=GestureDetector(ctx,object:GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e:MotionEvent):Boolean { removeCallbacks(release); dragging=true;return true }
+        override fun onScroll(e1:MotionEvent?,e2:MotionEvent,distanceX:Float,distanceY:Float):Boolean {
+            if (rows.isEmpty()) return false
+            offset=(offset+distanceY).coerceIn(rows.first().center,rows.last().center);velocity=0f;invalidate();return true
+        }
+        override fun onSingleTapUp(e:MotionEvent):Boolean {
+            val row=rows.getOrNull(indexAt(e.y)) ?: return false
+            seek(row.line.start);dragUntil=0L;dragging=false;return true
+        }
+        override fun onLongPress(e:MotionEvent) {
+            val row=rows.getOrNull(indexAt(e.y)) ?: return
+            if (options.enabled("lyricActions")) { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);menu(row.line.text.orEmpty()) }
+        }
+    })
+    override fun onTouchEvent(event:MotionEvent):Boolean {
+        detector.onTouchEvent(event)
+        if (event.actionMasked==MotionEvent.ACTION_UP || event.actionMasked==MotionEvent.ACTION_CANCEL) {
+            if (dragging) { dragUntil=SystemClock.uptimeMillis()+2400; dragging=false;postDelayed(release,2400) }
+            invalidate()
+        }
+        return true
+    }
+    fun stop() { removeCallbacks(release); dragging=false; dragUntil=0L }
+    override fun onDetachedFromWindow() { stop(); nodes.evictAll();super.onDetachedFromWindow() }
+    private fun layoutRows() {
+        lastWidth=width
+        if (width<=dp(32)) return
+        var y=0f
+        nodes.evictAll();initialized=false
+        rows=original.asSequence().filter { !it.text.isNullOrBlank() }.sortedBy { it.start }.take(3000).map { line ->
+            val text=line.text.orEmpty().trimEnd().take(800)
+            val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,width-dp(28)).setIncludePad(false).setLineSpacing(dp(4).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            var at=0
+            val tokens=line.words.orEmpty()
+            val indices=IntArray(tokens.size+1)
+            for (i in tokens.indices) {
+                val token=tokens[i].text.orEmpty()
+                val start=text.indexOf(token,at).takeIf { it>=0 } ?: at
+                indices[i]=start;at=(start+token.length).coerceAtMost(text.length)
+            }
+            indices[tokens.size]=text.length
+            val row=Row(line,layout,y,indices);y+=layout.height+dp(23);row
+        }.toList()
+        active=-1;previous=-1
+    }
+    fun update(lines:List<Line>,ms:Long,playing:Boolean) {
+        pos=ms
+        if (visibility!=VISIBLE || width<=0) return
+        if (lines !== original || width!=lastWidth) { original=lines;layoutRows() }
+        var lo=0;var hi=rows.size
+        while (lo<hi) { val m=(lo+hi) ushr 1; if (rows[m].line.start<=pos) lo=m+1 else hi=m }
+        val index=(lo-1).coerceAtLeast(0)
+        if (active!=index) {
+            previous=if (initialized && abs(index-active)==1 && abs(ms-previousPos)<900) active else -1
+            changedAt=SystemClock.uptimeMillis()
+            val interval=(rows.getOrNull(index+1)?.line?.start ?: (ms+2800))- (rows.getOrNull(index)?.line?.start ?: ms)
+            transitionMs=(interval*.32f).coerceIn(155f,375f)
+            stiffness=when { interval<720 -> 430f;interval<1350 -> 274f;else->168f }
+            if (previous<0 && initialized && abs(index-active)>3) { initialized=false;velocity=0f }
+            active=index;contentDescription=rows.getOrNull(index)?.line?.text ?: status;invalidate()
+        } else if (playing || previousPos!=ms || !initialized) invalidate()
+        previousPos=ms
+    }
+    private fun renderRow(c:Canvas,index:Int,row:Row,falloff:Float) {
+        if (blur==null || !c.isHardwareAccelerated || dragging || dragUntil>0 || abs(index-active)<=1 || (previous>=0 && abs(index-previous)<=1)) {
+            paint.color=alpha(Color.WHITE,(falloff*154).toInt());row.layout.draw(c);return
+        }
+        val margin=dp(12)
+        val node=nodes.get(index) ?: RenderNode("Yinli lyric").apply {
+            setPosition(-margin,-margin,row.layout.width+margin,row.layout.height+margin);setRenderEffect(blur)
+            nodes.put(index,this)
+        }
+        if (!node.hasDisplayList()) {
+            paint.color=Color.WHITE
+            val draw=node.beginRecording()
+            try { draw.translate(margin.toFloat(),margin.toFloat());row.layout.draw(draw) } finally { node.endRecording() }
+        }
+        node.alpha=falloff*.60f;c.drawRenderNode(node)
+    }
+    private val fade=Paint().apply { blendMode=BlendMode.DST_IN }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
+        if (h>0) fade.shader=LinearGradient(0f,0f,0f,h.toFloat(),intArrayOf(0,Color.BLACK,Color.BLACK,0),floatArrayOf(0f,.11f,.82f,1f),Shader.TileMode.CLAMP)
+        if (w!=oldw) post { update(Yinli.track.lines,pos,false) }
+    }
+    private fun current(c:Canvas,row:Row,amount:Float) {
+        val layout=row.layout
+        val position=row.clock.distance(pos)
+        if (position==null || !options.enabled("word")) {
+            paint.color=alpha(Color.WHITE,(170f+85f*amount).toInt());layout.draw(c);return
+        }
+        val softness=(paint.textSize*.88f).coerceAtLeast(4f)
+        val hold=row.clock.sustain(pos)
+        paint.color=Color.WHITE
+        val normalAlpha=(238+17*amount).toInt()
+        for (n in 0 until layout.lineCount) {
+            val from=row.distances[n];val to=row.distances[n+1]
+            val top=layout.getLineTop(n).toFloat();val bottom=layout.getLineBottom(n).toFloat()
+            val save=c.save()
+            if (layout.lineCount>1) c.clipRect(-2f,if(n==0) -paint.textSize else top,width.toFloat(),if(n==layout.lineCount-1) bottom+paint.textSize else bottom)
+            val dir=if (layout.getParagraphDirection(n)<0) -1f else 1f
+            val edge=(if (dir>0) layout.getLineLeft(n) else layout.getLineRight(n)) + (position-from)*dir
+            val distance=position-from
+            when {
+                position>to+softness*.5f -> paint.color=alpha(Color.WHITE,normalAlpha)
+                position<from-softness*.5f -> paint.color=alpha(Color.WHITE,(normalAlpha*.525f).toInt())
+                else -> {
+                    paint.color=alpha(Color.WHITE,normalAlpha)
+                    transform.setScale(dir*softness,1f);transform.postTranslate(edge-dir*softness*.5f,0f)
+                    ramp.setLocalMatrix(transform);paint.shader=ramp
+                    if (options.enabled("glow") && !options.enabled("eco") && distance>0f && position<=to) {
+                        val span=paint.textSize*(.72f+hold*.45f)
+                        glowMatrix.setScale(span,span*.82f);glowMatrix.postTranslate(edge-dir*.24f*span,(top+bottom)*.5f)
+                        glow.shader?.setLocalMatrix(glowMatrix);glow.alpha=((90+hold*90)*amount).toInt()
+                        c.drawRect(edge-span*1.4f,top,edge+span*1.4f,bottom,glow)
+                        paint.setShadowLayer(dp(3).toFloat()+hold*dp(2),0f,0f,alpha(Color.WHITE,65+(hold*55).toInt()))
+                    }
+                }
+            }
+            layout.draw(c);paint.clearShadowLayer();paint.shader=null;c.restoreToCount(save)
+        }
+    }
+    override fun onDraw(c:Canvas) {
+        super.onDraw(c)
+        val focus=rows.getOrNull(active)
+        if (focus==null) { c.drawText(status,width*.5f,height*.46f,empty);return }
+        val now=SystemClock.uptimeMillis();val dt=((now-time)/1000f).coerceIn(.001f,.034f);time=now
+        if (!initialized) { initialized=true;offset=focus.center;velocity=0f }
+        val fraction=if (previous<0) 1f else ((now-changedAt)/transitionMs).coerceIn(0f,1f)
+        val blend=fraction*fraction*(3f-2f*fraction)
+        if (fraction<1f) postInvalidateOnAnimation() else previous=-1
+        if (!dragging && now>=dragUntil) {
+            val delta=focus.center-offset
+            if (!options.enabled("spring") || abs(delta)>height*1.8f) { offset=focus.center;velocity=0f }
+            else if (abs(delta)>.5f || abs(velocity)>3f) {
+                // Integrate a damped spring in bounded steps to avoid overshoot on a slow frame.
+                val steps=ceil(dt/.008f).toInt().coerceIn(1,5)
+                val h=dt/steps
+                repeat(steps) {
+                    velocity+=((focus.center-offset)*stiffness-velocity*1.83f*sqrt(stiffness))*h
+                    offset+=velocity*h
+                }
+                postInvalidateOnAnimation()
+            } else { offset=focus.center; velocity=0f }
+        }
+        val layer=c.saveLayer(0f,0f,width.toFloat(),height.toFloat(),null)
+        val baseline=height*.38f-offset
+        val start=rows.binarySearchBy(-baseline-dp(80)) { it.y }.let { (if (it>=0) it else -it-2).coerceAtLeast(0) }
+        for (i in start until rows.size) {
+            val row=rows[i];val top=baseline+row.y
+            if (top>height+dp(5)) break
+            if (top+row.layout.height<0) continue
+            val lag=if (dragging || !options.enabled("spring")) 0f else (velocity*.010f*(i-active).coerceIn(0,3)).coerceIn(-dp(11).toFloat(),dp(11).toFloat())
+            val save=c.save();c.translate(dp(13).toFloat(),top+lag)
+            val fractionActive=when(i) {active -> blend;previous -> 1f-blend;else -> 0f}
+            val dist=abs(row.center-offset)/height.coerceAtLeast(1)
+            val opacity=(1f-dist*1.15f).coerceIn(.24f,.91f)
+            val scale=.94f+.06f*fractionActive
+            c.scale(scale,scale,0f,row.layout.height*.5f)
+            if (i==active) current(c,row,blend)
+            else if (i==previous) {
+                paint.color=alpha(Color.WHITE,(opacity*154f*blend+255f*(1f-blend)).toInt());row.layout.draw(c)
+            } else renderRow(c,i,row,opacity)
+            c.restoreToCount(save)
+        }
+        c.drawRect(0f,0f,width.toFloat(),height.toFloat(),fade);c.restoreToCount(layer)
+    }
+}

@@ -1,0 +1,124 @@
+# 音璃 · QQ音乐增强
+
+音璃（原名「QQ音乐本地歌词」）是一个面向 QQ 音乐 20.7.5.8 的 LSPosed 模块，基于 **libxposed API 102**。它为 QQ 音乐加上液态玻璃导航与迷你播放器、独立的竖屏播放页和逐字歌词，同时提供多音源补词、封面增强、界面精简、SuperLyric 歌词同步等功能。
+
+包名 `io.github.qqmusiclrc`，签名与旧版一致，可直接覆盖安装。
+
+## 下载
+
+- **[音璃 2.0-beta15 安装包](https://github.com/WhiteMoon319/Yinli/releases/latest)** · 版本号 21 · Android 13 及以上
+  - SHA-256：`5c3b88bfa0b03774b8da4160ff1b9603d384b0b265d4488551b3a5222dd14780`
+- 旧版安装包与 1.5 基线保存在本机非共享目录。Android 可能拒绝降级，通常先在音璃设置里关闭相应功能即可。卸载音璃会丢失私有目录内的修改与缓存。
+
+## 功能
+
+### 液态玻璃界面
+
+- **玻璃底栏**：读取 QQ 音乐真实的底部标签、顺序和选中态，用玻璃胶囊绘制悬浮导航。支持拖动、点击原标签、双击回顶。玻璃位于原生控件下方，只接收导航胶囊内的触摸。
+- **迷你播放器**：按 `MinibarRootLayout` 实际高度展开，小封面和进度圆角跟随宿主；上滑打开音璃播放页。
+- **滚动玻璃顶栏**：首页和「我的」的搜索栏在页面顶部时融入内容，滚动后渐入磨砂背景。
+- **封面动态取色**、模糊、折射、透明度、圆角、单项宽度、边距等均可调。
+
+### 音璃播放页与歌词
+
+- 在 QQ 音乐普通歌曲的全屏播放页，轻点封面或左滑进入歌词页；向右滑、点左上角或小封面返回；右上角「⋯」临时切回原生播放页。
+- 顶部保留封面、标题、歌手，底部为进度与播放控制。长按歌名编辑当前歌曲，收藏图标跟随 QQ 音乐收藏记录。
+- 歌词逐字高亮，按词的时间与实际排版宽度推进；支持邻行模糊、弹簧滚动、长按歌词复制/翻译/分享、拖动浏览。
+- 长按循环图标或模式文字可调用 QQ 音乐原生的单曲限次设置，并显示「循环 N 次 · 第 X 遍」。
+
+### 音源、缓存与 SuperLyric
+
+- 优先使用手动匹配；自动匹配按顺序尝试同名文件、内嵌歌词、QQ 原生歌词，缺词时查缓存并联网补全。来源支持网易云、酷狗、酷我、LRCLIB。
+- 同名 `.lrc` 支持 UTF-8 / UTF-16 / GB18030；内嵌歌词支持 FLAC、Ogg Vorbis Comment、MP3 ID3v2 与 MP4/M4A。
+- 没有真逐字歌词时，可按行级时间估算逐字时序。
+- 开启「SuperLyric 同步」后，通过内置 SuperLyric API 4.0 把歌词发布给 SuperLyric。
+
+### 封面与精简
+
+- 仅当 QQ 音乐没有封面 URL 时，才从本地音频内嵌封面或网易云补齐；在线歌曲保持原有封面。
+- 首页 minibar 小封面额外处理了 Bitmap 缓存，绕开 `file://` 加载限制。
+- 「导航与精简」可隐藏会员推广、直播、商城、搜索推荐词、红点、气泡与挂件，并精简「我的」中的部分推荐模块。
+- 开启「会员推广和签到」或「精简我的页面」后，账号区域由音璃自行重建：保留原头像、角标、昵称和主页入口四个控件及其数据绑定，放进自建的 `AccountPanel`，QQ 音乐原来的会员底图、头像框和营销容器整体摘除。这样进入和退出「我的」时不会因原生卡片重新显示而闪现；关闭开关或热重载时按原父容器和顺序还原。
+- 底部标签和首页分类可按需重排；启动页面可在下次冷启动时切换。
+
+## 截图
+
+| 首页与顶栏（左 beta6，右 beta8） | 播放页 |
+| --- | --- |
+| ![首页与顶栏](docs/images/headers-beta8.png) | ![播放页](docs/images/player.png) |
+
+![设置](docs/images/settings.png)
+
+## 安装与使用
+
+1. 安装后在 LSPosed 中启用音璃，只勾选 QQ 音乐。已启用的设备沿用原来的作用域。
+2. 在 QQ 音乐播放一首歌，打开桌面的「音璃 · QQ音乐增强」或 LSPosed 中的模块设置。
+3. 进入「播放页与歌词」开启「音璃播放页」。再从 QQ 音乐打开普通歌曲的全屏播放页即可使用。
+4. 玻璃底栏和迷你播放器默认开启；播放页、玻璃顶栏、队列玻璃、沉浸模式、精简功能和双击收藏默认关闭。界面问题可在「性能与诊断」重置开关，单曲编辑仍会保留。
+
+| 设置页 | 用法和范围 |
+| --- | --- |
+| 液态玻璃 | 单独控制导航、迷你播放器、滚动顶栏和播放队列，可调模糊、折射、透明度、圆角、单项宽度与边距。开启动态取色后，封面色用于底板、选中项、进度与音璃播放页。沉浸模式隐藏底部系统导航。 |
+| 导航与精简 | 底部标签和首页分类来自 QQ 音乐已加载的条目，可重排。可选择隐藏会员推广、签到、直播、商城、推荐词、红点和气泡，精简「我的」中的部分推荐模块。 |
+| 播放页与歌词 | 竖屏普通音乐播放页提供大封面、背景渐变、玻璃控制区、音频参数和可排序的播放按钮。歌词支持逐字高亮、非当前行模糊、弹簧滚动、拖动浏览和点行定位。 |
+| 手势 | 玻璃底栏双击当前标签尝试回顶，迷你播放器上滑打开播放页。音璃播放页中可按住封面后左右拖动定位，也可直接拖动进度条。支持长按播放设置 QQ 音乐定时关闭、双击封面收藏、长按歌词复制、翻译或调出系统分享面板。双击收藏需要单独开启，会操作真实账号。 |
+| 当前歌曲 | 编辑歌名、歌手、专辑和自定义图片，修改只保存在模块内，音频原件保持原样。支持搜索绑定、还原、±30 秒时间修正。可导出 LRC、YRC 或明文 QRC。 |
+| 音源与缓存 | 优先使用手动匹配，再查同名文件、内嵌歌词、QQ 原生歌词，缺词时查缓存并按照选择的来源补全。可关闭自动联网、逐字估算、SuperLyric 和持久缓存。 |
+| 性能与诊断 | 省电模式降低背景采样和进度刷新频率，停用重力高光、呼吸效果及歌词模糊。可查看主进程和播放服务的适配记录，并导出不含歌名与路径的诊断文件。 |
+
+## 构建
+
+工程根目录即本仓库，需要 JDK 17 与 Android SDK（compileSdk 37、Build Tools 36.0.0）。
+
+```bash
+bash build.sh
+```
+
+脚本会运行 `./gradlew assembleRelease`，追加 `META-INF/xposed` 元数据并签名，产物为 `build/Yinli.apk`。release 默认启用 R8 压缩与资源压缩，APK 约 3 MB。
+
+签名默认读取本机 `/opt/android-sdk/keystore/debug.keystore`，可通过 `KS_FILE`、`KS_PASS`、`KS_ALIAS`、`KEY_PASS` 覆盖。普通环境若没有 `apksign`，脚本会改用 `zipalign` + `apksigner`。本机离线环境可用 `GRADLE_BIN` 指定本地 Gradle。
+
+- `proguard-rules.pro` 保留 LSPosed 入口 `ModuleMain`、Manifest 组件和 SuperLyric API。`isShrinkResources` 已开启。
+- 构建版本、包名与入口见 `build.gradle.kts`、`AndroidManifest.xml` 和 `meta/META-INF/xposed/`。
+- 首次构建后，R8 映射位于 `build/outputs/mapping/release/mapping.txt`，排查崩溃时可用来还原类名与行号。
+
+## 项目结构
+
+- `java/io/github/qqmusiclrc/` — Hook 与歌词核心
+  - `ModuleMain.java` — libxposed 入口，含 `onHotReloading` / `onHotReloaded` 热重载
+  - `HookInstaller.java` — 安装各项 hook
+  - `QqDiscovery.java` / `TargetDiscovery.java` / `DexScan.java` / `Targets.java` — 运行时扫描宿主 APK 的 dex，按结构规则发现混淆后的类与方法，失败时回退到 20.7.5.8 的硬编码值
+  - `LyricInjector.java` / `FakeQrc.java` / `LyricResolver.java` / `EmbeddedLyrics.java` / `NeteaseClient.java` — 歌词注入、补全与格式处理
+  - `SuperLyricBridge.java` — 发布到 SuperLyric
+  - `CoverInjector.java` / `MinibarCoverInjector.java` / `EmbeddedCover.java` — 封面注入
+  - `Songs.java` / `Utils.java` — 宿主字段读取与日志等工具
+- `src/main/kotlin/io/github/qqmusiclrc/` — 模块界面与设置
+  - `SettingsActivity.kt` / `Records.kt` — Miuix 设置页、记录存储与 Provider 同步
+  - `Yinli.kt` / `Library.kt` — 歌曲状态、封面取色、音源、缓存与导出
+  - `HostUi.kt` / `GestureNavigation.kt` / `DesktopHeader.kt` / `Decorations.kt` — 界面生命周期、手势区、顶栏、「我的」净化与账号区重建
+  - `PlayerPanel.kt` / `PlayerSheet.kt` / `LyricsCanvas.kt` / `WordTimeline.kt` — 竖屏播放器、菜单与歌词渲染
+- `src/main/kotlin/io/github/qqmusiclrc/glass/` — 液态玻璃界面（Compose，基于 Miuix）
+- `libs/SuperLyricApi-4.0.jar`、`provided/libxposed-api-102.jar` — 随仓库提供的依赖
+- `meta/META-INF/xposed/` — `module.prop`、`java_init.list`、`scope.list`（`autoHotReload=true`、`staticScope=true`）
+- `docs/technical-notes.md` — Hook 点、运行时 dex 发现规则、歌词/封面注入等技术记录
+
+## 数据与兼容性
+
+- 默认启用联网补词，会把歌名、歌手等查询信息发给所选来源；可在音源优先级中调整或移除来源。
+- 手动匹配和图片保存在音璃自己的私有目录；QQ 音乐进程通过校验调用包与 UID 的 Provider 同步配置。自动缓存有容量限制，清理自动缓存会保留手动绑定与自定义封面。
+- 歌词翻译优先打开系统翻译应用；需要调用网页时会先询问，只传选中行。分享由用户在系统面板选择目标。
+- 测试目标为 QQ 音乐 20.7.5.8。界面依赖宿主资源和页面层次，尤其是推广卡片、动态页面、特殊播放模式、不同皮肤和横屏；原生弹窗、搜索和播放服务仍由 QQ 音乐管理。TV/车机等非标准环境未验证。
+
+## 已知限制
+
+- 真逐字依赖平台曲库（yrc / QRC / KRC），多数歌曲仍使用行级时间或估算逐字。
+- 混淆名自动发现依赖锚点字符串和结构规则；QQ 音乐大版本更新后可能回退到旧硬编码，导致对应 hook 失效，可在 `QqDiscovery.ALGO_VERSION` 与 `TargetDiscovery` 中更新规则。
+- 歌词同步受 SuperLyric 的标题/时长一致性约束。
+- R8 开启后，release 包内的类名已混淆；排查堆栈需要对应的 `mapping.txt`。
+
+## 致谢与许可
+
+- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)；底栏与折射代码基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
+- 歌词动效参考 [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics)、[Gramophone](https://github.com/FoedusProgramme/Gramophone) 和 [InnerTune](https://github.com/z-huang/InnerTune)，未将其源码或依赖打入安装包。
+- 内置 [SuperLyric](https://github.com/HChenX/SuperLyric) API（GPL-3.0），本仓库整体遵循 GPL-3.0，详见 [LICENSE](LICENSE)。
+- 界面使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）与 AndroidX / Kotlin 组件。

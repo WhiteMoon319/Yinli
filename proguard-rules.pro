@@ -1,0 +1,18 @@
+# 音璃 release R8 rules.
+
+# LSPosed reads this class name from META-INF/xposed/java_init.list and loads it
+# reflectively. Keep the entry point and its libxposed overrides intact.
+-keep class io.github.qqmusiclrc.ModuleMain { *; }
+
+# Manifest components are instantiated/invoked by the Android framework.
+-keep class io.github.qqmusiclrc.SettingsActivity { *; }
+-keep class io.github.qqmusiclrc.SettingsProvider { *; }
+
+# The bundled SuperLyric API talks to SuperLyric over binder and references the
+# hidden framework class android.os.ServiceManager, which is absent from android.jar.
+-dontwarn android.os.ServiceManager
+-keep class com.hchen.superlyricapi.** { *; }
+
+# Keep line numbers in crash reports; mapping.txt is retained alongside the build.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

@@ -1,0 +1,442 @@
+package io.github.qqmusiclrc;
+
+import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.Map;
+
+import io.github.qqmusiclrc.glass.GlassNavOverlay;
+
+import io.github.libxposed.api.XposedInterface;
+import io.github.libxposed.api.XposedModule;
+
+/**
+ * 安装针对 QQ 音乐的 Hook（目标类/方法名来自 QqDiscovery 运行时发现）。
+ */
+final class HookInstaller {
+
+    private HookInstaller() {}
+
+    static void install(XposedModule xp, ClassLoader cl) {
+        Targets targets = QqDiscovery.resolve(cl);
+        boolean ok = LyricInjector.init(cl, targets);
+        if (!ok) {
+            Utils.logW("HookInstaller: LyricInjector.init returned false, hooks still attempted");
+        }
+
+        try { Yinli.start(targets, isMainProcess()); } catch (Throwable error) { Utils.logE("settings init failed", error); }
+        if (isMainProcess()) hookQueue(xp, cl);
+        hookLoaderCallback(xp, targets);
+        hookParseHelper(xp, targets);
+        hookMusicDiskPlaceholder(xp, cl, targets);
+        hookCover(xp, cl, targets);
+        hookMinibarCover(xp, cl, targets);
+        hookGlassNav(xp, cl, targets);
+    }
+
+    /**
+     * 首页底部导航 MainDeskNavigateContainer.setSelectedItem(int)：
+     * 让原生底栏隐藏，并在同一 Activity 上叠加 Miuix 液态玻璃 Compose 底栏。
+     */
+    private static void hookGlassNav(XposedModule xp, ClassLoader cl, Targets t) {
+        try {
+            if (!isMainProcess()) {
+                Utils.log("skip glass nav hook in non-main process");
+                return;
+            }
+            if (t.deskNavClass == null) {
+                Utils.logW("deskNav class unknown, skip glass nav hook");
+                return;
+            }
+            Class<?> navCls = Class.forName(t.deskNavClass, false, cl);
+            String methodName = t.deskNavSelectMethod != null ? t.deskNavSelectMethod : "setSelectedItem";
+            Method m = Utils.method(navCls, methodName, int.class);
+            if (m == null) {
+                Utils.logW("glass nav select method not found: " + t.deskNavClass + "#" + methodName);
+                return;
+            }
+            xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object res = chain.proceed();
+                        try {
+                            Object self = chain.getThisObject();
+                            Object arg = chain.getArg(0);
+                            if (self instanceof android.view.ViewGroup && arg instanceof Integer) {
+                                GlassNavOverlay.onNavChanged((android.view.ViewGroup) self, (Integer) arg);
+                            }
+                        } catch (Throwable th) {
+                            Utils.log("glass nav notify error: " + th);
+                        }
+                        return res;
+                    });
+            if (t.bottomPlayClass != null && t.bottomPlayMainMethod != null) {
+                try {
+                    Class<?> ctrl = Class.forName(t.bottomPlayClass, false, cl);
+                    Method k0 = Utils.method(ctrl, t.bottomPlayMainMethod, boolean.class);
+                    if (k0 != null) {
+                        xp.hook(k0)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .intercept(chain -> {
+                                    Object res = chain.proceed();
+                                    try {
+                                        Object arg = chain.getArg(0);
+                                        if (arg instanceof Boolean) {
+                                            GlassNavOverlay.onMainFragmentChanged(chain.getThisObject(), (Boolean) arg);
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                    return res;
+                                });
+                        Utils.log("hooked " + t.bottomPlayClass + "#" + t.bottomPlayMainMethod + "(Z)");
+                    } else {
+                        Utils.logW("bottom controller main method not found: " + t.bottomPlayClass);
+                    }
+                } catch (Throwable th2) {
+                    Utils.logE("hook bottom controller failed", th2);
+                }
+            }
+            // 热重载不会重新触发页面创建，需主动定位已经挂载的底栏。
+            try {
+                new Handler(Looper.getMainLooper()).postDelayed(() -> probeExistingNav(t), 900);
+            } catch (Throwable ignored) {
+            }
+            Utils.log("hooked glass nav " + t.deskNavClass + "#" + methodName);
+        } catch (Throwable th) {
+            Utils.logE("hook glass nav failed", th);
+        }
+    }
+
+    private static void hookQueue(XposedModule xp, ClassLoader cl) {
+        try {
+            Class<?> c = Class.forName("com.tencent.qqmusic.business.playercommon.normalplayer.playlist.PlayerPopupPlayListNormal", false, cl);
+            Method show = c.getDeclaredMethod("show");
+            xp.hook(show).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object out = chain.proceed();
+                try { HostUi.onQueue(chain.getThisObject()); } catch (Throwable ignored) { }
+                return out;
+            });
+            Utils.log("hooked native playback queue");
+        } catch (Throwable e) { Utils.logW("queue unavailable " + e); }
+    }
+
+    static void probeExistingNav(Targets t) {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object thread = at.getMethod("currentActivityThread").invoke(null);
+            if (thread == null) return;
+            Field mf = at.getDeclaredField("mActivities");
+            mf.setAccessible(true);
+            Object m = mf.get(thread);
+            if (!(m instanceof Map)) return;
+            for (Object rec : ((Map<?, ?>) m).values()) {
+                if (rec == null) continue;
+                Field af = rec.getClass().getDeclaredField("activity");
+                af.setAccessible(true);
+                Object ao = af.get(rec);
+                if (!(ao instanceof Activity)) continue;
+                Activity act = (Activity) ao;
+                if (act.getWindow() != null && act.getWindow().getDecorView().getWindowVisibility() == View.VISIBLE) HostUi.bind(act);
+                if (act.isFinishing() || !"com.tencent.qqmusic.activity.AppStarterActivity".equals(act.getClass().getName())) continue;
+                if (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed()) continue;
+                View content = act.findViewById(android.R.id.content);
+                if (!(content instanceof ViewGroup)) continue;
+                View nav = findViewByClassName((ViewGroup) content, t.deskNavClass);
+                if (nav == null) continue;
+                int key = -1;
+                try {
+                    Method getSel = Utils.method(nav.getClass(), "getSelectedItem");
+                    Object sel = getSel != null ? getSel.invoke(nav) : null;
+                    if (sel != null) {
+                        Method gm = Utils.method(sel.getClass(), "g");
+                        Object kv = gm != null ? gm.invoke(sel) : null;
+                        if (kv instanceof Integer) key = (Integer) kv;
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (key < 0) {
+                    Object fv = Utils.getField(Utils.field(nav.getClass(), "f"), nav);
+                    if (fv instanceof Integer) key = (Integer) fv;
+                }
+                if (key < 0) key = 0;
+                if (t.bottomPlayClass != null) {
+                    Object ctrl = findFieldValueByType(act, t.bottomPlayClass);
+                    if (ctrl != null) {
+                        Object ov = Utils.getField(Utils.field(ctrl.getClass(), "o"), ctrl);
+                        if (ov instanceof Boolean) {
+                            GlassNavOverlay.onMainFragmentChanged(ctrl, (Boolean) ov);
+                        }
+                    }
+                }
+                Utils.log("probe nav: act=" + act.getClass().getSimpleName()
+                        + " nav=" + nav.getClass().getName() + " key=" + key);
+                GlassNavOverlay.onNavChanged((ViewGroup) nav, key);
+            }
+        } catch (Throwable th) {
+            Utils.logW("probeExistingNav: " + th);
+        }
+    }
+
+    private static View findViewByClassName(ViewGroup root, String className) {
+        if (root.getClass().getName().equals(className)) return root;
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View ch = root.getChildAt(i);
+            if (ch.getClass().getName().equals(className)) return ch;
+            if (ch instanceof ViewGroup) {
+                View r = findViewByClassName((ViewGroup) ch, className);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private static Object findFieldValueByType(Object obj, String typeName) {
+        if (obj == null || typeName == null) return null;
+        for (Class<?> c = obj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                if (!f.getType().getName().equals(typeName)) continue;
+                try {
+                    f.setAccessible(true);
+                    return f.get(obj);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 首页 minibar 小封面：hook MinibarImageLoaderHelper 的 getSongPic(SongInfo) 入口，
+     * 在它查缓存前把我们的本地内嵌封面 Bitmap 塞进它的 LRU 缓存（file:// 它加载不了）。
+     */
+    private static void hookMinibarCover(XposedModule xp, ClassLoader cl, Targets t) {
+        try {
+            if (!isMainProcess()) {
+                Utils.log("skip minibar cover hook in non-main process");
+                return;
+            }
+            if (t.minibarHelperClass == null || t.minibarSongPicMethod == null) {
+                Utils.logW("minibar helper unknown, skip minibar cover hook");
+                return;
+            }
+            Class<?> helper = Class.forName(t.minibarHelperClass, false, cl);
+            Class<?> songCls = Class.forName(t.songInfoClass, false, cl);
+            Method m = Utils.method(helper, t.minibarSongPicMethod, songCls);
+            if (m == null) {
+                Utils.logW("minibar method not found: " + t.minibarHelperClass + "#" + t.minibarSongPicMethod);
+                return;
+            }
+            MinibarCoverInjector.init(helper, songCls);
+            xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        try {
+                            MinibarCoverInjector.beforeSongPic(chain.getArg(0));
+                        } catch (Throwable ignored) {
+                        }
+                        return chain.proceed();
+                    });
+            // 延迟到 UI 就绪后刷新当前 minibar 封面（不在这里直接碰宿主静态字段，避免提前初始化）
+            try {
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                    try {
+                        MinibarCoverInjector.refreshCurrent();
+                    } catch (Throwable ignored) {
+                    }
+                }, 1500);
+            } catch (Throwable ignored) {
+            }
+            Utils.log("hooked minibar " + t.minibarHelperClass + "#" + t.minibarSongPicMethod);
+        } catch (Throwable th) {
+            Utils.logE("hook minibar cover failed", th);
+        }
+    }
+
+    /**
+     * 封面 URL 注入：由发现得到的封面入口方法（albumpic.b#e/i/o、albumpic.c#a、image.b#l 等）。
+     * 原结果为空（本地/微云歌没有专辑 mid）时换成我们的（内嵌封面 file:// 或网易云封面 http）。
+     */
+    private static void hookCover(XposedModule xp, ClassLoader cl, Targets t) {
+        Class<?> songCls;
+        try {
+            songCls = Class.forName(t.songInfoClass, false, cl);
+        } catch (Throwable th) {
+            Utils.logE("hookCover: SongInfo class not found", th);
+            return;
+        }
+        hookCoverGroup(xp, cl, t.coverOuterClass, t.coverOuterMethods, songCls, "albumpic.b");
+        hookCoverGroup(xp, cl, t.coverStaticClass, t.coverStaticMethods, songCls, "albumpic.c");
+        hookCoverGroup(xp, cl, t.imageLoaderClass, t.imageLoaderMethods, songCls, "image.b");
+    }
+
+    private static void hookCoverGroup(XposedModule xp, ClassLoader cl, String clsName,
+                                       java.util.List<String> methods, Class<?> songCls, String tag) {
+        if (clsName == null || methods == null || methods.isEmpty()) return;
+        for (String method : methods) {
+            hookCoverMethod(xp, cl, clsName, method, songCls, tag + "#" + method);
+        }
+    }
+
+    private static void hookCoverMethod(XposedModule xp, ClassLoader cl, String clsName,
+                                        String method, Class<?> songCls, String tag) {
+        try {
+            Class<?> c = Class.forName(clsName, false, cl);
+            Method m = Utils.method(c, method, songCls, int.class);
+            if (m == null) {
+                Utils.logW("cover method not found: " + tag);
+                return;
+            }
+            xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object orig = chain.proceed();
+                        return CoverInjector.after(chain.getArg(0), orig, tag);
+                    });
+            Utils.log("hooked cover " + tag);
+        } catch (Throwable t) {
+            Utils.logE("hook cover " + tag + " failed", t);
+        }
+    }
+
+    /**
+     * playerLoader#N() —— 微云音乐网盘歌曲的写死占位词（“音乐来自微云音乐网盘”）。
+     * 拦截替换成我们的歌词。
+     */
+    private static void hookMusicDiskPlaceholder(XposedModule xp, ClassLoader cl, Targets t) {
+        try {
+            if (t.playerLoaderClass == null || t.placeholderMethod == null) {
+                Utils.logW("playerLoader/placeholder unknown, skip cloud placeholder hook");
+                return;
+            }
+            Class<?> nCls = Class.forName(t.playerLoaderClass, false, cl);
+            Method m = Utils.method(nCls, t.placeholderMethod);
+            if (m == null) {
+                Utils.logW("placeholder method not found: " + t.playerLoaderClass + "#" + t.placeholderMethod);
+                return;
+            }
+            xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object loader = chain.getThisObject();
+                        if (LyricInjector.onMusicDiskPlaceholder(loader)) {
+                            return null; // 已替换，跳过占位词
+                        }
+                        return chain.proceed();
+                    });
+            Utils.log("hooked " + t.playerLoaderClass + "#" + t.placeholderMethod + " (微云网盘占位词)");
+        } catch (Throwable th) {
+            Utils.logE("hook cloud placeholder failed", th);
+        }
+    }
+
+    /**
+     * loaderBase#a() —— 歌词任务回调（内部调用 x() 做状态分发）。
+     * 在「加载失败/无歌词」状态下尝试注入自己的歌词。
+     */
+    private static void hookLoaderCallback(XposedModule xp, Targets t) {
+        try {
+            Class<?> loaderBase = LyricInjector.loaderBaseClass();
+            if (loaderBase == null) {
+                Utils.logW("loaderBase class null, skip hook callback");
+                return;
+            }
+            String cbName = t.loaderCallbackMethod != null ? t.loaderCallbackMethod : "a";
+            Method m = Utils.method(loaderBase, cbName);
+            if (m == null) {
+                Utils.logW("loader callback method not found: " + cbName);
+                return;
+            }
+            xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object loader = chain.getThisObject();
+                        if (LyricInjector.onLoaderCallback(loader)) {
+                            return null;
+                        }
+                        return chain.proceed();
+                    });
+            Utils.log("hooked " + t.loaderBase + "#" + cbName + "()");
+        } catch (Throwable th) {
+            Utils.logE("hook loader callback failed", th);
+        }
+    }
+
+    /**
+     * helper.c#b(task, int index, boolean z)
+     * index 0 = 主歌词：优先替换成本地歌词；原结果为空时网易云兜底。
+     */
+    private static void hookParseHelper(XposedModule xp, Targets t) {
+        try {
+            Class<?> helperC = LyricInjector.helperCClass();
+            Class<?> taskClass = LyricInjector.taskClass();
+            if (helperC == null || taskClass == null) {
+                Utils.logW("helper/task class null, skip hook helper.b");
+                return;
+            }
+            Method m = LyricInjector.helperBMethod();
+            if (m == null) {
+                String name = t.helperBMethod != null ? t.helperBMethod : "b";
+                m = Utils.method(helperC, name, taskClass, int.class, boolean.class);
+            }
+            if (m == null) {
+                Utils.logW("helper parse method not found, skip");
+                return;
+            }
+            xp.hook(m)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        int index = (Integer) chain.getArg(1);
+                        if (index != 0) {
+                            return chain.proceed();
+                        }
+                        Object task = chain.getArg(0);
+
+                        // 本地歌词优先（.lrc / 内嵌）
+                        Object localK = LyricInjector.localKForTask(task);
+                        if (localK != null) {
+                            LyricInjector.publishForTask(localK, task);
+                            return localK;
+                        }
+
+                        Object res = chain.proceed();
+                        if (res != null) return LyricInjector.captureOriginal(res, task);
+
+                        // QQ 音乐没有主歌词时按用户选择的音源补全。
+                        if (res == null) {
+                            Object netK = LyricInjector.neteaseKForTask(task);
+                            if (netK != null) {
+                                LyricInjector.publishForTask(netK, task);
+                                return netK;
+                            }
+                        }
+                        return res;
+                    });
+            Utils.log("hooked " + t.helperClass + "#" + m.getName() + "");
+        } catch (Throwable th) {
+            Utils.logE("hook helper parse failed", th);
+        }
+    }
+
+    /** 当前进程是否为主进程（minibar 相关类只允许主进程使用，服务进程加载会 AssertionError）。 */
+    private static boolean isMainProcess() {
+        try {
+            String pn = android.app.Application.getProcessName();
+            if (pn != null) return !pn.contains(":");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object pn = at.getMethod("currentProcessName").invoke(null);
+            if (pn instanceof String) return !((String) pn).contains(":");
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+}

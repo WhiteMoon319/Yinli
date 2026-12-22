@@ -1,0 +1,74 @@
+plugins {
+    id("com.android.application") version "9.1.1"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
+}
+
+android {
+    namespace = "io.github.qqmusiclrc"
+    compileSdk = 37
+    buildToolsVersion = "36.0.0"
+    defaultConfig {
+        applicationId = "io.github.qqmusiclrc"
+        minSdk = 33
+        targetSdk = 35
+        versionCode = 21
+        versionName = "2.0-beta15"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+    sourceSets["main"].apply {
+        manifest.srcFile("AndroidManifest.xml")
+        java.srcDirs("java")
+        res.srcDirs("res")
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+}
+
+// Compose's group-mapping helper (compose-group-mapping) is not present in the
+// offline Gradle cache. Those tasks only generate optional debugging metadata,
+// so disable them instead of failing assembleRelease offline.
+tasks.configureEach {
+    if (name.contains("ComposeMapping")) enabled = false
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+configurations.all {
+    resolutionStrategy {
+        force("androidx.activity:activity-ktx:1.12.4")
+        force("org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1")
+        force("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.8.1")
+    }
+}
+
+dependencies {
+    compileOnly("androidx.activity:activity:1.12.4") { isTransitive = false }
+    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4") { isTransitive = false }
+    compileOnly("top.yukonga.miuix.kmp:miuix-core-android:0.9.4") { isTransitive = false }
+    compileOnly("androidx.core:core:1.16.0") { isTransitive = false }
+    compileOnly("androidx.lifecycle:lifecycle-viewmodel-android:2.9.4") { isTransitive = false }
+    compileOnly("androidx.navigationevent:navigationevent-android:1.1.2") { isTransitive = false }
+    compileOnly(files("provided/libxposed-api-102.jar"))
+    implementation(files("libs/SuperLyricApi-4.0.jar"))
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains:annotations:23.0.0")
+}

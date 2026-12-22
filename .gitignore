@@ -1,0 +1,20 @@
+# 构建产物与 Gradle 缓存
+build/
+.gradle/
+.kotlin/
+*.apk
+*.ap_
+
+# 本机配置（Android SDK 路径等）
+local.properties
+
+# 构建日志
+*.log
+
+# 本机遗留的未引用副本（Gradle 会自行解析 Kotlin 标准库）
+libs/kotlin-stdlib-*.jar
+
+# 编辑器 / 系统文件
+.idea/
+*.iml
+.DS_Store

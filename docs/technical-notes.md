@@ -1,0 +1,198 @@
+# 技术记录与实现细节
+
+本文汇总 Hook 点、运行时 dex 发现规则、歌词/封面注入、SuperLyric 桥接与早期实测记录。当前版本的安装与功能说明见根目录 [README](../README.md)。
+
+## 液态玻璃底栏
+
+- LSPosed 作用域为 `com.tencent.qqmusic`，界面挂载在主进程的 `AppStarterActivity`、`NewPlayerActivity` 和普通播放队列。
+- 读取真实标签的标题、顺序和选中项。首页、视频、刷歌、星光和我的分别用房子、播放框、声波、星芒、人物轮廓表示。点击和拖动均交给原生标签处理，选中态跟随宿主。
+- 导航宽度跟随标签数量，默认按每项 76dp 和两侧各 4dp 计算，最多占用左右各留 18dp 后的可用宽度。两项为 160dp，三项为 236dp，四项为 312dp。播放器的宽度保持不变。
+- 迷你播放器和导航分别决定显隐。二级页面收起导航，保留 QQ 音乐原本提供的播放器。玻璃位于原生控件下方，只接收导航胶囊内开始的触摸。
+- 弹出长按菜单或小窗抢焦点时，玻璃随原生控件一起保留。页面是否可见由宿主视图和页面状态决定。完整播放页默认使用 QQ 音乐原界面。
+- 主页面去掉原有底栏的固定外边距。适配的歌曲列表可在玻璃下方滚动，滚到末尾时留出底部控件所需的空间。选中不同布局或特殊皮肤时，效果可能有差异。
+- 迷你播放器按 `MinibarRootLayout` 的实际高度展开。小封面和 `MinibarRectProgressView` 的圆角共用一套尺寸，跟随原生进度，关闭动态取色时保留原色。
+- 两块玻璃共用页面底部的局部低分辨率采样，支持模糊、折射和边缘高光。采样只保存在进程内，独立 Surface 的视频画面可能无法进入背景。
+- 1.5 版把背景采样安排在当前绘制结束后。滑动或布局变化触发刷新，同时最多排一个采样任务。宽高各取原来的四分之一，按采样开销把两次采样的间隔控制在 80 到 160 毫秒。内容相同时复用已显示的图像。
+- 两个底板和选中指示器共用一次姿态监听。窗口隐藏时停止待执行的采样并释放两张缓存位图。
+- 模块使用独立的 Compose 生命周期。热重载时旧实例移除监听器和视图，再还原宿主控件。
+- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。底栏与折射代码基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 中的模板和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)，保留源码中的来源与许可说明。
+
+## Hook 点（名字由运行时 discovery 得到，下列为 20.7.5.8 实际值）
+
+- `load.model.a.a()`（歌词 loader 回调，内部 `x()` 做状态分发）
+  - 状态 ≠ 5（2=LOAD_EMPTY 等）：手动绑定 → 本地 lrc → 内嵌 → 缓存与多音源补全；找到就写 `load.model.a.g` + 调 `G(70)`
+- `load.helper.c.b(task, index, …)`（index 0 = 主歌词解析入口）
+  - 手动或本地歌词优先，捕获 QQ 原始结果并按单曲设置修正时间，原结果为空时从所选音源补全
+- 仅处理当前歌曲 loader `manager.h$n`（`load.model.e` 预取 / `h$o` 搜索跳过）
+- 行级解析：`helper.c.d(text, false, false)`；QRC 明文：`helper.c.g(xml, isQrc=true, needDecrypt=false, …, adjustTime)`
+
+## 自动适配 QQ 音乐更新（运行时 dex 发现）
+
+首次启动或缓存失效时自动扫描宿主 APK 的
+`classes*.dex`（自研 `DexScan` 极简 DEX 解析，无第三方依赖），用**锚点字符串 + 签名 / 访问标志 / 结构**
+重新定位下列目标。
+
+| 目标 | 发现规则 |
+|---|---|
+| loader 基类 | 代码里出现锚点 `LyricLoad#Loader` 的**顶层抽象类**（有 SongInfo 字段 / 实现单方法 ()V 接口） |
+| task 类 | 锚点 `LyricLoad#LoadObject` → 顶层类，含 SongInfo 字段 + 无参 `()I` 方法 |
+| helper 类 | 锚点 `LyricLoad#ParseHelper` → 顶层类，含 `(String,ZZ)k` 与 `(String,ZZZZ)k` 静态方法 |
+| 回调方法 | loader 实现的单抽象 `()V` 接口方法的同名实现（`a()`） |
+| setState / state 字段 | loader 中代码含 `[setState] state=` 的方法（`G(int)`）及其 `iput` 的 int 字段（`f`） |
+| notify 方法 | loader 中无参 void、读 state 字段并调用抽象 `I(I)V` 的方法（`C()`） |
+| main 字段 | helper.b 调用次数最多的 loader 方法里，首个 `helper.c.b` 调用后 `iput-object` 的 k 类型字段（`g`） |
+| player loader | 锚点 `LyricLoad#CurrentLoadManager` → manager 类；其字段类型为本 dex 内继承 loader 基类的内部类（`h$n`） |
+| 微云占位方法 | player loader 内声明的无参 void 方法（调用 `LrcParser`/`QRCDesDecrypt` 优先；`N()`） |
+| SongInfo getters | task 构造器 `<init>(SongInfo)` 里对 SongInfo 的调用顺序：String 依次 title/artist/album/path，long 依次 id/duration；失败时改用媒体会话锚点 `UCAR_TITLE` / `UCAR_ARTIST` / `TOTAL_DURATION` / `MEDIA_ID` / `ALBUM` 前最近的 SongInfo 调用 |
+| 封面入口 | 锚点 `*music/photo_new`（子串）所在的 `$inner` 构建类 → 其 outer 类（`albumpic.b`）里所有 `(SongInfo,int)String` 方法（e/i/o）；同 dex 里调用 outer/inner 的 `(SongInfo,int)String` 方法（`albumpic.c#a/#c`）；锚点 `AlbumImageLoader` 类的 `(SongInfo,int)String`（`image.b#l`） |
+| 首页 minibar 封面 helper | 锚点 `MinibarImageLoaderHelper` → 顶层类中静态 `(SongInfo)V` 且代码含 `getSongPic` 日志的方法（`minibar.n1#x`） |
+| 主页导航 | `MainDeskNavigateContainer` 锚点、`LinearLayout` 父类、`getItem(int)` 与 `setSelectedItem(int)` 确定 `deskNavClass` 和 `deskNavSelectMethod` |
+| 底部播放控制器 | `BottomPlayController` 锚点、`ClipBottomConstraintLayout` 字段和 `k0(boolean)` 确定 `bottomPlayClass` 与 `bottomPlayMainMethod` |
+| lyric k / 行列字段 | k 类 = helper.b 返回类型（不再写死包名）；k 的 lines 字段 / type 字段按名字优先 `e`/`a` 否则按类型（List/int）；行对象的逐字列表优先 `g`，改名时按元素结构（带 String + 两个 long）兜底 |
+
+- **缓存**：结果写入 `/data/user/0/com.tencent.qqmusic/files/qqmlrc_targets.txt`，key =
+  `versionCode + lastUpdateTime + ALGO_VERSION`；同版本后续进程/热重载直接 cache hit，不再扫 dex。
+- **回退**：任一部分发现失败/缓存校验失败 → 该部分使用 20.7.5.8 硬编码值（模块不至于完全失效）。
+- **实测**：设备首次发现主进程 636ms、`:QQPlayerService` 746ms（仅解压 scans 到 classes19/20 两个 dex）；
+  之后热重载日志 `discovery: cache hit (...)`。
+- **改名校验**：用 JVM 离线测试把 `classes19.dex` 的类描述符原地改成
+  `model.a→model.z`、`model.d→model.w`、`helper.c→helper.v`、`manager.h→manager.m`、`manager.h$n→manager.m$t`，
+  扫描结果正确给出新类名与全部成员（core=true）。
+- **不变假设**：`SongInfo` 类名（`com.tencent.qqmusicplayerprocess.songinfo.SongInfo`）与各锚点日志字符串保持稳定；
+  底栏还依赖 `getSelectedItem`、条目方法 `g/i`、控制器 `k0/o` 和页面布局。QQ 音乐变更这些入口后需重新核对。
+
+## 自动匹配与当前歌曲
+
+`LyricInjector.loadedDocument` 读取现有播放加载器的主歌词，先检查歌曲标识。`Yinli.completeLyrics` 在初次识别、播放页打开或歌词页进入时补查，必要时向已勾选的来源发起后台匹配。后台结果按曲目标识写入，换歌后不更新其他歌曲的界面。原生歌词的时间修正只处理本次显示或导出，缓存保留原始时间。
+
+封面页与歌词页共用 `PlayerPanel`。`LyricsCanvas` 用 `StaticLayout` 做换行，按播放时间定位当前行，再根据词级时间和排版宽度移动渐变。收藏状态读取当前歌曲的 `SongInfo`，调用 QQ 音乐自身的查询逻辑，实际收藏操作仍通过原生控件执行。进入页面和换歌时重新查询，播放页暂停后停止刷新。
+
+### 动画实现与参考
+
+`WordTimeline.kt` 将每行各词的时间换算为排版后的累计像素距离。`LyricsCanvas.kt` 用每条物理行的位置和文字方向来移动渐变，播放时间由服务校准，帧间采用单调插值。播放页停止显示时取消刷新。实现沿用音璃的 Android Canvas 和 StaticLayout，以下项目用于研究动效思路，未将它们的源码或依赖打进安装包。
+
+| 项目 | 查阅内容 |
+| --- | --- |
+| [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics/blob/9db9236818464ce83f696ee9c5ff0e5395cb744a/packages/core/src/lyric-player/dom/animation/mask/animator-web.ts) | 词级渐变和间隙处理，以及[按句间隔调节弹簧](https://github.com/Steve-xmh/applemusic-like-lyrics/blob/9db9236818464ce83f696ee9c5ff0e5395cb744a/packages/core/src/lyric-player/base/spring.ts) |
+| [Gramophone](https://github.com/FoedusProgramme/Gramophone/blob/b6f2bdfdfe12ccfef84a966661f8b76efe60b934/app/src/main/java/org/akanework/gramophone/ui/components/NewLyricsView.kt) | Android 文字排版、换行、高亮范围与邻行过渡 |
+| [InnerTune](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/Lyrics.kt) | 手动滚动与当前行跟随 |
+
+## 网易云接口（2026-12 实测）
+
+- 搜索：`GET https://music.163.com/api/v1/search/get?s=…&type=1&limit=10&offset=0`
+  （旧 `/api/search/get`、`/api/cloudsearch/pc`、weapi、eapi 均被 -462 风控）
+- 行级：`GET https://music.163.com/api/song/lyric?id=…&lv=1&kv=1&tv=-1&rv=1`
+- 逐字：`POST https://interface3.music.163.com/api/song/lyric/v1`（`…&yv=0…`）→ `yrc.lyric`
+
+## 逐字（真 yrc / QRC）
+
+- yrc：`[行起点,行时长](字起点,字时长,flag)字…`（marker 在前）
+- QQ `qrc.b.f()` 的 QRC 明文是「**文字在前**」：`[行起点,行时长]字(字起点,字时长)字(…)…`
+  → yrc→QRC 需重排，再包 `QrcInfos/…/Lyric_1 LyricContent="…"` 调 `helper.c.g` → type=20 的 k（`t.g` 字列表）
+- SuperLyric：yrc → `Line(text,start,end,List<Word>,…)`
+
+## 假逐字（没有 yrc 的歌）
+
+- `FakeQrc`：LRC 行 → 分词（ASCII 字母数字成词；汉字/假名/标点/空格逐字）
+  → 权重（汉字 1、英文 len×0.6、标点 0.35、空格 0.15）→ 行时长（下一行起点/估算 330ms/权重，上限 8s）
+  → 按权重均分字级时间 → QRC 明文
+- 解析后 k 为 type=20，`t.g` 有字级时序；SuperLyric 从 `t.g` / yrc 生成 `Word` 发布
+- 实测《潮间带》：`fake 逐字 QRC parsed: lines=45`（521 字）→ `inject OK (type=20)` →
+  `SuperLyric publish OK, words=true`；截图可见「演唱：徵羽摩柯」逐字变绿
+- 局限：按字数均摊的近似动画（非真实唱腔）；有真 yrc 时优先真 yrc
+
+## SuperLyric 桥接
+
+遇到 `REJECTED_TRACK_MISMATCH` 时，主进程会在约 950 毫秒后核对当前歌曲。曲目标识仍匹配且同步开关开启时，通过 SuperLyric API 再试一次。若已换歌则跳过。下面的成功记录来自早期版本。
+
+- SuperLyric 对 QQ 音乐只有 `QQIdentitySource`（`QQAnchors` 读 SongInfo 身份）+
+  `QQNativeFetchSource`/`QQApiSource`（自己走 QQ 接口取词），不读宿主 k 歌词；且模块类加载器隔离
+- 本模块内置 SuperLyricApi 4.0 直接 `SuperLyric.publisher().publish(Lyric)`
+  （`ServiceManager` → `super_lyric.v4`；同包 com.tencent.qqmusic 自动登记 publisher；
+  `PublishGuard` 校验 title 与系统 MediaSession title 一致、时长差 ≤2s）
+- 实测：`SuperLyric publish(inject): OK, lines=45, words=true`；`receiver().latest()` 可见
+  `title=潮间带, lines=45, publisher=com.tencent.qqmusic`（摘要活动 publisher 以系统判定为准）
+
+## 热重载与早期版本的实测记录
+
+下文保留各功能开发时的技术记录和曲目样例。当前版本的操作说明见文档开头。
+
+- `module.prop`: `autoHotReload=true`；`ModuleMain` 实现 `onHotReloading`（返回 true）与 `onHotReloaded`
+  （旧 HookHandle 全部 unhook → `ActivityThread.currentApplication().getClassLoader()` →
+  `LyricInjector.resetForHotReload()` → `HookInstaller.install()`）
+- 实测 QQ 音乐运行中（PID 12539 不变）`pm install -r`：
+  ```
+  onHotReloading: accept hot reload, process=com.tencent.qqmusic
+  onHotReloaded: unhooked 2 old handles ... pkg=com.tencent.qqmusic
+  LyricInjector init OK, qrc=true → hooks installed
+  ```
+  主进程 + `:QQPlayerService` 均热重载；切回《潮间带》`fake 逐字→inject OK→SuperLyric publish OK` 正常
+- 首次装载支持热重载的版本需要重启一次 QQ 音乐（上一代还是 autoHotReload=false）
+
+## 微云网盘占位词（“音乐来自微云音乐网盘”）
+
+- 现象：QQ 音乐里从**微云音乐网盘**播放的歌，歌词区显示“音乐来自微云音乐网盘”——这是
+  `manager.h$n.N()` 的写死占位词，`V()` 命中 `songInfo.n6() && musicdisk.module.f.u().K(songInfo)` 后直接
+  `N(); C(); return;`，两个原有 hook 都不会被调用
+- 处理：hook `manager.h$n.N()` → 尝试本地 `.lrc`/内嵌 → 网易云；成功则写 `g` + `f=70` 跳过占位
+  （主线程需要联网时：先让占位显示，后台拿到词后检查 loader 还被当前播放持有 `f==70`，
+  替换 `g` 并 `C()` → `I(70)` → `u0` 刷新 UI），并 `SuperLyric publish(cloud-net)`
+- 实测（QQ 音乐运行中热重载后）：
+  ```
+  netease hit: id=3419557853 … yrc=0
+  fake 逐字 QRC parsed: lines=45
+  cloud inject OK: 潮间带 (type=20, lines=45)
+  SuperLyric publish(cloud-net): OK, lines=45, words=true, title=潮间带
+  SuperLyric latest(+0.8s): title=潮间带, lines=45, index=1, publisher=com.tencent.qqmusic
+  ```
+  超级岛显示当前歌词行（“的桨 破烂的帆 载满一身 无用的勇敢”）
+
+## 封面注入
+
+- 触发点：QQ 取封面 URL 的入口 `albumpic.c.a(SongInfo,int)` / `albumpic.b.e` / `albumpic.b.i` /
+  `business.image.b.l(SongInfo,int)`；**仅当原 URL 为空**才注入（在线歌原 URL 如
+  `https://y.gtimg.cn/music/photo_new/T002R800x800M000….jpg` 原样保留）
+- 封面来源：
+  1. 本地音频内嵌封面：FLAC `PICTURE` 块 / MP3 `APIC` / MP4 `covr` / 同目录同名或 cover/folder/album 图片
+     → 写到 `<app cache>/qqmlrc_cover/c_<hash>.jpg|png` → 返回 `file://…` URL
+  2. 网易云封面：`/api/song/detail?ids=[id]` → `songs[0].album.picUrl`（随搜词结果缓存）
+- 实测《潮间带》（原 URL 空）：
+  ```
+  cover albumpic.b.e: orig empty -> file:///data/user/0/com.tencent.qqmusic/cache/qqmlrc_cover/c_f5cf1016.jpg song=潮间带
+  cover albumpic.c.a: orig=file:///.../c_f5cf1016.jpg
+  cover image.b.l:   orig=file:///.../c_f5cf1016.jpg
+  ```
+  在线歌《俟时流光》orig 非空保持原样；logcat 无加载报错；锁屏媒体卡封面已变成曲绘
+
+## 首页 minibar 小封面（注入 Bitmap，绕开 file:// 限制）
+
+- 现象：播放页/锁屏封面正常，但**首页底部 minibar 小封面**仍是默认灰底音符占位图
+- 原因：minibar 不走 URL 图片加载，而是 `MinibarImageLoaderHelper`（`ui.minibar.n1`）用 Bitmap LRU 缓存
+  分发给监听者；它用 Tencent ImageLoader 加载 `albumpic.c.a` 返回的 `file://…` 会失败并把该歌记入
+  “无封面”缓存 → 一直显示默认 `a.t()` 占位图
+- 处理：hook 它的 getSongPic 入口 `n1#x(SongInfo)`（主进程才装；`:QQPlayerService` 里该类会触发
+  `usercustom.k` 的 `AssertionError: should not call in other process`，必须跳过）：
+  1. 若 `CoverInjector` 给的是 `file://`（本地内嵌/同目录封面），直接 `BitmapFactory.decodeFile` 解码；
+  2. 清空“无封面”缓存 `c`（MinibarPicLruList）；
+  3. 反射调用它的私有 `n(SongInfo,Bitmap,String)` 把 `(url,bitmap)` 放进 LRU 缓存 `b`；
+  4. 放行原方法 → 原缓存命中逻辑把真封面通过监听者发给 minibar
+- 反射只按结构定位（单例字段 / `(SongInfo,Bitmap,String)V` / List 型缓存），且 `init` 阶段只取反射元数据
+  不读静态字段，避免提前触发宿主类初始化；热重载后延迟 1.5s 调用 public `w(SongInfo)` 刷新当前歌曲
+- 实测：《潮间带》日志 `minibar cover preload OK: 潮间带 1200x1200 (c_f5cf1016.jpg)`，
+  首页底部 minibar 显示曲绘；服务进程日志 `skip minibar cover hook in non-main process`，无崩溃
+
+## 匹配防误配
+
+- 歌名精确 + 时长差 ≤3s → 100；≤6s 且歌手匹配 → 80；否则 0（拒绝）；无时长信息时按歌手/歌名
+- 实测：本地《雪人》（信弦同人 304.5s）搜到范晓萱/王力宏等 282~298s → 全部 0 分拒绝不配错
+- 《潮间带》251.5s 与网易云 3419557853 一致 → 100 分
+
+## 已知限制
+
+- 真逐字依赖平台曲库（yrc/QRC/KRC）；《潮间带》《雪人》都没真逐字
+  （网易云 App 自己下载的 LrcDownload/3419557853 里 `yrc=""`、`yrcVersion=0`、`karaokeLyric=""`）
+  → 《潮间带》走假逐字；《雪人》无正确词（除非本地 lrc/内嵌）
+- 混淆名自动发现：升级 QQ 音乐后首次启动需扫描 APK 的 dex（约 0.6~0.8s/进程，一次），随后走缓存；
+  若新版改了锚点字符串或新增逻辑（不在上述结构规则内），可能回退旧硬编码导致对应 hook 失效，
+  可 bump `QqDiscovery.ALGO_VERSION` 并调整 `TargetDiscovery` 规则
+- 逐字仍是 QRC/假逐字（无真 yrc 时）；SuperLyric 同步受 PublishGuard 的标题/时长一致性约束
