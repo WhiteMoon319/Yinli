@@ -6,7 +6,7 @@
 
 ## 下载
 
-- **[音璃 2.0-beta15 安装包](https://github.com/WhiteMoon319/Yinli/releases/latest)** · 版本号 21 · Android 13 及以上
+- **[音璃 2.0-beta15 安装包](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.0-beta15)** · 版本号 21 · Android 13 及以上
   - SHA-256：`5c3b88bfa0b03774b8da4160ff1b9603d384b0b265d4488551b3a5222dd14780`
 - 旧版安装包与 1.5 基线保存在本机非共享目录。Android 可能拒绝降级，通常先在音璃设置里关闭相应功能即可。卸载音璃会丢失私有目录内的修改与缓存。
 
