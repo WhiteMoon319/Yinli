@@ -229,7 +229,7 @@ class SettingsActivity : ComponentActivity() {
     private fun diagnostics() {
         val pref = prefs()
         val text = buildString {
-            appendLine("音璃 2.0-beta17 · Android ${android.os.Build.VERSION.SDK_INT}")
+            appendLine("音璃 2.0-beta18 · Android ${android.os.Build.VERSION.SDK_INT}")
             for (k in listOf("main", "service", "log")) appendLine(pref.getString(k, "暂无记录"))
             appendLine("选项")
             settings.keys().forEach { if ('.' !in it) appendLine("$it=${settings.opt(it)}") }

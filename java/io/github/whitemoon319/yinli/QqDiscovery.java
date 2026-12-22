@@ -17,7 +17,7 @@ final class QqDiscovery {
 
     static final String TARGET_PACKAGE = "com.tencent.qqmusic";
     /** 发现算法版本：逻辑有变时 +1，强制丢弃旧缓存。 */
-    private static final int ALGO_VERSION = 4;
+    private static final int ALGO_VERSION = 5;
 
     private static volatile Targets sTargets;
 
