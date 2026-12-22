@@ -1,0 +1,115 @@
+package io.github.whitemoon319.yinli
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.os.Binder
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.util.AtomicFile
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+
+internal const val QQ = "com.tencent.qqmusic"
+internal const val AUTH = "io.github.whitemoon319.yinli.settings"
+internal val configUri = Uri.parse("content://$AUTH/config")
+internal val currentUri = Uri.parse("content://$AUTH/current")
+internal val reportUri = Uri.parse("content://$AUTH/report")
+internal val validKey = Regex("[0-9a-f]{40}")
+internal fun keyFor(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(20)
+    .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+internal fun json(s: String?) = runCatching { JSONObject(s.orEmpty()) }.getOrElse { JSONObject() }
+internal fun JSONObject.txt(k: String, default: String = "") = optString(k, default).takeUnless { it == "null" } ?: default
+internal fun JSONObject.enabled(k: String) = optBoolean(k, k in defaultOn)
+private val defaultOn = setOf("edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic")
+internal fun JSONObject.order(k: String, default: String = "") = txt(k, default).split(',', '，', '、', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+internal fun Context.prefs() = getSharedPreferences("yinli2", Context.MODE_PRIVATE)
+internal fun Context.options() = json(prefs().getString("options", null))
+internal fun Context.commitOptions(data: JSONObject) {
+    prefs().edit().putString("options", data.toString()).apply()
+    contentResolver.notifyChange(configUri, null)
+}
+internal fun Context.record(kind: String, id: String): File {
+    require(validKey.matches(id) && kind in setOf("cover", "manual", "lyrics", "art"))
+    val dir = File(filesDir, "yinli/$kind")
+    dir.mkdirs()
+    return File(dir, id)
+}
+internal fun File.store(bytes: ByteArray) {
+    val file = AtomicFile(this)
+    val out = file.startWrite()
+    try { out.write(bytes); file.finishWrite(out) } catch (e: Throwable) { file.failWrite(out); throw e }
+}
+internal fun File.asJson() = if (isFile && length() <= 900000) runCatching { json(readText()) }.getOrElse { JSONObject() } else JSONObject()
+internal fun File.trimCache(maxBytes: Long) {
+    val files = listFiles()?.filter { it.isFile && validKey.matches(it.name) } ?: return
+    var bytes = files.sumOf { it.length() }
+    if (bytes <= maxBytes) return
+    for (file in files.sortedBy { it.lastModified() }) {
+        val size = file.length()
+        if (file.delete()) bytes -= size
+        if (bytes <= maxBytes * 9 / 10) break
+    }
+}
+
+/** Only this app and the process in the configured LSPosed scope can communicate here. */
+class SettingsProvider : ContentProvider() {
+    override fun onCreate() = true
+    private fun trusted(): Context {
+        val ctx = requireNotNull(context)
+        val uid = Binder.getCallingUid()
+        if (uid != Process.myUid() && (callingPackage != QQ || ctx.packageManager.getPackageUid(QQ, 0) != uid)) {
+            throw SecurityException("仅限音璃和 QQ 音乐")
+        }
+        return ctx
+    }
+    @Synchronized override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        val ctx = trusted()
+        val pref = ctx.prefs()
+        val reply = Bundle()
+        when (method) {
+            "options" -> reply.putString("data", pref.getString("options", "{}"))
+            "report" -> {
+                require(arg == "main" || arg == "service" || arg == "song" || arg == "event" || arg == "lyricState")
+                val text = extras?.getString("data")?.takeIf { it.length < 4096 } ?: return reply
+                if (arg == "song" || arg == "lyricState") {
+                    if (arg == "lyricState" && json(text).txt("key") != json(pref.getString("song",null)).txt("key")) return reply
+                    if (pref.getString(arg,null) == text) return reply
+                }
+                val edit = pref.edit()
+                if (arg == "event") {
+                    val lines = pref.getString("log", "").orEmpty().lines().takeLast(29)
+                    edit.putString("log", (lines + text.take(200)).joinToString("\n"))
+                } else edit.putString(arg, text)
+                edit.apply()
+                ctx.contentResolver.notifyChange(reportUri, null)
+            }
+            "lyrics" -> {
+                require(arg != null && validKey.matches(arg))
+                val bytes = extras?.getByteArray("doc")?.takeIf { it.size <= 420000 } ?: return reply
+                if (!ctx.options().enabled("offline")) return reply
+                val f = ctx.record("lyrics", arg)
+                f.store(bytes)
+                f.parentFile?.trimCache(12L * 1024 * 1024)
+                ctx.contentResolver.notifyChange(reportUri, null)
+            }
+            else -> throw IllegalArgumentException("未知操作")
+        }
+        return reply
+    }
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val ctx = trusted()
+        val parts = uri.pathSegments
+        require(uri.authority == AUTH && parts.size == 2 && parts[0] in setOf("manual", "cover") && mode == "r")
+        return ParcelFileDescriptor.open(ctx.record(parts[0], parts[1]), ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+    override fun query(u: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+    override fun getType(u: Uri): String? = null
+    override fun insert(u: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
+    override fun update(u: Uri, values: ContentValues?, s: String?, a: Array<out String>?): Int = throw UnsupportedOperationException()
+    override fun delete(u: Uri, s: String?, a: Array<out String>?): Int = throw UnsupportedOperationException()
+}

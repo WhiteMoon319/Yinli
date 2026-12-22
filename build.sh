@@ -45,7 +45,7 @@ cp "$UNSIGNED" "$OUT_DIR/work.apk"
 
 # Stage on the same filesystem. Hard links become per-session symlinks under PRoot.
 STAGE="$(mktemp -d "$OUT_DIR/.signed-XXXXXXXX")"
-trap 'rm -f "$STAGE/Yinli.apk" "$STAGE/QQMusicLocalLyric.apk"; rmdir "$STAGE" 2>/dev/null || true' EXIT
+trap 'rm -f "$STAGE/Yinli.apk"; rmdir "$STAGE" 2>/dev/null || true' EXIT
 
 KS_FILE="${KS_FILE:-/opt/android-sdk/keystore/debug.keystore}"
 KS_PASS="${KS_PASS:-android}"
@@ -63,12 +63,9 @@ else
         --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" --ks-key-alias "$KS_ALIAS" --key-pass "pass:$KEY_PASS"
     rm -f "$STAGE/aligned.apk"
 fi
-cp "$STAGE/Yinli.apk" "$STAGE/QQMusicLocalLyric.apk"
-python3 - "$STAGE" "$OUT_DIR" <<'PYTHON'
-from pathlib import Path
+python3 - "$STAGE/Yinli.apk" "$OUT_DIR/Yinli.apk" <<'PYTHON'
 import os, sys
-for filename in ('Yinli.apk', 'QQMusicLocalLyric.apk'):
-    os.replace(Path(sys.argv[1]) / filename, Path(sys.argv[2]) / filename)
+os.replace(sys.argv[1], sys.argv[2])
 PYTHON
 ls -la "$OUT"
 unzip -l "$OUT" | grep -E 'META-INF/xposed|classes.*dex' || true

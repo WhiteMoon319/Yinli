@@ -2,11 +2,11 @@
 
 # LSPosed reads this class name from META-INF/xposed/java_init.list and loads it
 # reflectively. Keep the entry point and its libxposed overrides intact.
--keep class io.github.qqmusiclrc.ModuleMain { *; }
+-keep class io.github.whitemoon319.yinli.ModuleMain { *; }
 
 # Manifest components are instantiated/invoked by the Android framework.
--keep class io.github.qqmusiclrc.SettingsActivity { *; }
--keep class io.github.qqmusiclrc.SettingsProvider { *; }
+-keep class io.github.whitemoon319.yinli.SettingsActivity { *; }
+-keep class io.github.whitemoon319.yinli.SettingsProvider { *; }
 
 # The bundled SuperLyric API talks to SuperLyric over binder and references the
 # hidden framework class android.os.ServiceManager, which is absent from android.jar.

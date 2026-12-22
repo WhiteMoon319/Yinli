@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "io.github.qqmusiclrc"
+    namespace = "io.github.whitemoon319.yinli"
     compileSdk = 37
     buildToolsVersion = "36.0.0"
     defaultConfig {
-        applicationId = "io.github.qqmusiclrc"
+        applicationId = "io.github.whitemoon319.yinli"
         minSdk = 33
         targetSdk = 35
-        versionCode = 21
-        versionName = "2.0-beta15"
+        versionCode = 23
+        versionName = "2.0-beta17"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

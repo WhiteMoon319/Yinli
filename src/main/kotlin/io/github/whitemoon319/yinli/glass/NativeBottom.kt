@@ -1,0 +1,234 @@
+package io.github.whitemoon319.yinli.glass
+
+import io.github.whitemoon319.yinli.GestureNavigation
+import io.github.whitemoon319.yinli.Yinli
+import io.github.whitemoon319.yinli.enabled
+
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import io.github.whitemoon319.yinli.GlassLog
+import kotlin.math.roundToInt
+
+/** Match the controller's own view subtree. Never look for a song title or a button elsewhere. */
+internal class NativeBottom private constructor(
+    val nav: ViewGroup,
+    private val clip: ViewGroup,
+    val frame: FrameLayout,
+    val host: FrameLayout,
+    val page: View,
+    private val skin: View,
+) {
+    companion object {
+        private fun ViewGroup.child(name: String): View? {
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child.javaClass.simpleName == name) return child
+            }
+            return null
+        }
+
+        fun find(nav: ViewGroup): NativeBottom? {
+            val clip = nav.parent as? ViewGroup ?: return null
+            if (clip.javaClass.simpleName != "ClipBottomConstraintLayout") return null
+            val frame = clip.parent as? FrameLayout ?: return null
+            val host = frame.parent as? FrameLayout ?: return null
+            val page = host.child("StackLayout") ?: return null
+            val skin = (0 until clip.childCount).map { clip.getChildAt(it) }
+                .firstOrNull { it is ViewGroup && it.child("ClipTopFrameLayout") != null } ?: return null
+            return NativeBottom(nav, clip, frame, host, page, skin)
+        }
+    }
+
+    private val d = nav.resources.displayMetrics.density
+    private val desktop = DesktopInsets(page, nav)
+    private val glass = Yinli.enabled("glass")
+    private val playerGlass = Yinli.enabled("playerGlass")
+    private val originalX = nav.translationX
+    private val originalY = frame.translationY
+    private val originalAccess = nav.importantForAccessibility
+    private val skinClip = skin.clipBounds
+    private val empty = Rect()
+    private val bounds = Rect()
+    private var player: Player? = null
+    private var lastProbe = -1L
+    private var changed = false
+    private var nextAudit = 0L
+    private var lastRootHeight = -1
+    private var lastClipY = Float.NaN
+    private val hiddenViews = ArrayList<View>()
+    private val savedBackgrounds = HashMap<View, Drawable?>()
+    private var surfaceHidden = false
+    private var savedSkinVisibility = skin.visibility
+    private var savedSkinAlpha = skin.alpha
+
+    private fun hideBackground(view: View) {
+        if (!hiddenViews.contains(view)) {
+            hiddenViews.add(view)
+            savedBackgrounds[view] = view.background
+        } else if (view.background != null) {
+            // The host can apply a new skin while we are active; remember its latest plate.
+            savedBackgrounds[view] = view.background
+        }
+        if (view.background != null) view.background = null
+    }
+
+    private fun hideOriginalSurface() {
+        if (!surfaceHidden) {
+            surfaceHidden = true
+            savedSkinVisibility = skin.visibility
+            savedSkinAlpha = skin.alpha
+        }
+        // Hide QQ Music's original rounded bottom plate and skin behind the glass.
+        if (skin.visibility != View.INVISIBLE) skin.visibility = View.INVISIBLE
+        if (skin.alpha != 0f) skin.alpha = 0f
+        hideBackground(clip)
+        hideBackground(frame)
+        if (glass) hideBackground(nav)
+        hideBackground(skin)
+        if (playerGlass) player?.background?.let { hideBackground(it) }
+    }
+
+    private fun restoreOriginalSurface() {
+        if (!surfaceHidden) return
+        if (skin.visibility == View.INVISIBLE) skin.visibility = savedSkinVisibility
+        if (skin.alpha == 0f) skin.alpha = savedSkinAlpha
+        for (i in hiddenViews.indices.reversed()) {
+            val view = hiddenViews[i]
+            if (view.background == null) view.background = savedBackgrounds[view]
+        }
+        hiddenViews.clear()
+        savedBackgrounds.clear()
+        surfaceHidden = false
+    }
+
+    private class Player(val box: FrameLayout, val root: View, val background: View?) {
+        val corners = ArtworkCorners(root)
+        val sx = root.scaleX
+        val sy = root.scaleY
+        val x = root.translationX
+        val y = root.translationY
+        val originalClip = background?.clipBounds
+        var changed = false
+
+        fun restore() {
+            if (!changed) return
+            changed = false
+            corners.restore()
+            root.scaleX = sx
+            root.scaleY = sy
+            root.translationX = x
+            root.translationY = y
+            background?.clipBounds = originalClip
+        }
+    }
+
+    private fun findPlayer(): Player? {
+        for (i in 0 until clip.childCount) {
+            val box = clip.getChildAt(i) as? FrameLayout ?: continue
+            val root = box.child("MinibarRootLayout") ?: continue
+            val background = (0 until box.childCount).map { box.getChildAt(it) }.firstOrNull {
+                it !== root && it is ViewGroup && it.child("MiniBarContentChangeImageView") != null
+            }
+            GlassLog.i("native player bound, background=${background != null}")
+            return Player(box, root, background)
+        }
+        return null
+    }
+
+    private fun mask(view: View) {
+        if (!view.getClipBounds(bounds) || !bounds.isEmpty) view.clipBounds = empty
+    }
+
+    /** Keep QQ Music's visibility, alpha and animation state intact. Only the controls stay on top. */
+    fun update(main: Boolean, now: Long, layoutChanged: Boolean, previous: Bars): Bars {
+        if (!nav.isAttachedToWindow || nav.width <= 0 || nav.height <= 0 || !frame.isShown ||
+            !clip.isShown || clip.alpha <= 0.01f || frame.alpha <= 0.01f || host.height <= 0) {
+            return if (previous.nav || previous.player) Bars(false, false) else previous
+        }
+        if (!changed) {
+            changed = true
+            if (glass) nav.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        // QQ re-applies visibility and alpha after a tab switch. Moving only the native row
+        // out of the parent also removes its invisible tap targets without changing selection.
+        val offscreen = host.width.toFloat() + nav.width
+        if (glass && nav.translationX != offscreen) nav.translationX = offscreen
+        val showNav = main && nav.isShown && clip.translationY < nav.height * 0.5f &&
+            frame.top + clip.y + nav.top < host.height
+        if (player?.root?.isAttachedToWindow == false) {
+            player?.restore()
+            player = null
+            lastProbe = -1
+        }
+        if (player == null && (lastProbe < 0 || now - lastProbe >= 500L)) {
+            lastProbe = now
+            player = findPlayer()
+        }
+        if (main && layoutChanged) desktop.apply(now)
+        val p = player
+        val showPlayer = p != null && p.root.isShown && p.root.width > 0 && p.root.height > 0 &&
+            p.root.alpha > 0.1f && p.box.alpha > 0.1f && p.box.translationY < p.box.height * 0.5f &&
+            frame.top + clip.y + p.box.y + p.root.top < host.height
+        // Most frames only move lyrics, the playback ring or the tab indicator.
+        // Revisit transforms on layout / transition, and occasionally for host skin changes.
+        if (!layoutChanged && now < nextAudit && previous.nav == showNav && previous.player == showPlayer &&
+            lastClipY == clip.y && lastRootHeight == (p?.root?.height ?: 0) &&
+            (!surfaceHidden || (skin.visibility == View.INVISIBLE && skin.alpha == 0f))) return previous
+        lastClipY = clip.y
+        lastRootHeight = p?.root?.height ?: 0
+        nextAudit = now + 350L
+        if (showNav || showPlayer) {
+            hideOriginalSurface()
+            mask(skin)
+        } else {
+            restoreOriginalSurface()
+            if (skin.getClipBounds(bounds) && bounds.isEmpty) skin.clipBounds = skinClip
+        }
+        var expandedPx = 0
+        if (showPlayer && playerGlass) {
+            p.changed = true
+            p.background?.let(::mask)
+            // The 54dp square artwork starts at the top left of the 68dp native touch area.
+            // Scale the actual root, so MotionEvent coordinates follow the artwork and buttons.
+            val inset = (BarSize.side.value + 8f) * d
+            val scale = ((host.width - 2f * inset + 10f * d) / p.root.width).coerceIn(0.72f, 1f)
+            if (p.root.scaleX != scale) p.root.scaleX = scale
+            if (p.root.scaleY != scale) p.root.scaleY = scale
+            val dx = inset - (frame.left + clip.left + p.box.left + p.root.left) - p.root.pivotX * (1f - scale)
+            if (p.root.translationX != dx) p.root.translationX = dx
+            // QQ replaces the compact scene on long press and resizes MinibarRootLayout.
+            // Anchor the control row to the bottom, growing only the top of the pane.
+            val extra = (p.root.height - 68f * d).coerceAtLeast(0f)
+            expandedPx = (extra * scale).roundToInt()
+            if (expandedPx == 0) p.corners.apply(scale, layoutChanged) else p.corners.restore()
+            val center = host.height - GestureNavigation.overlap(host) - (BarSize.playerBottom(showNav).value + BarSize.playerHeight.value / 2f) * d
+            val artCenter = p.root.pivotY * (1f - scale) + (minOf(27f * d, p.root.height / 2f) + extra) * scale
+            val nativeCenter = frame.top + clip.y + p.box.top + p.root.top + artCenter
+            // Shift the common parent, leaving QQ Music's own animated Y properties alone.
+            val dy = (center - nativeCenter).coerceIn(-28f * d, 8f * d)
+            if (glass) {
+                if (frame.translationY != dy) frame.translationY = dy
+            } else if (p.root.translationY != dy) p.root.translationY = dy
+        } else {
+            p?.restore()
+            if (frame.translationY != originalY) frame.translationY = originalY
+        }
+        if (previous.nav == showNav && previous.player == showPlayer && previous.expandedPx == expandedPx) return previous
+        return Bars(showNav, showPlayer, expandedPx)
+    }
+
+    fun restore() {
+        desktop.restore()
+        player?.restore()
+        restoreOriginalSurface()
+        if (!changed) return
+        changed = false
+        frame.translationY = originalY
+        nav.translationX = originalX
+        nav.importantForAccessibility = originalAccess
+        skin.clipBounds = skinClip
+    }
+}

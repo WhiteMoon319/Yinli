@@ -2,7 +2,7 @@
 
 音璃（原名「QQ音乐本地歌词」）是一个面向 QQ 音乐 20.7.5.8 的 LSPosed 模块，基于 **libxposed API 102**。它为 QQ 音乐加上液态玻璃导航与迷你播放器、独立的竖屏播放页和逐字歌词，同时提供多音源补词、封面增强、界面精简、SuperLyric 歌词同步等功能。
 
-包名 `io.github.qqmusiclrc`，签名与旧版一致，可直接覆盖安装。
+包名 `io.github.whitemoon319.yinli`，签名与旧版一致，可直接覆盖安装。
 
 ## 下载
 
@@ -84,7 +84,7 @@ bash build.sh
 
 ## 项目结构
 
-- `java/io/github/qqmusiclrc/` — Hook 与歌词核心
+- `java/io/github/whitemoon319/yinli/` — Hook 与歌词核心
   - `ModuleMain.java` — libxposed 入口，含 `onHotReloading` / `onHotReloaded` 热重载
   - `HookInstaller.java` — 安装各项 hook
   - `QqDiscovery.java` / `TargetDiscovery.java` / `DexScan.java` / `Targets.java` — 运行时扫描宿主 APK 的 dex，按结构规则发现混淆后的类与方法，失败时回退到 20.7.5.8 的硬编码值
@@ -92,12 +92,12 @@ bash build.sh
   - `SuperLyricBridge.java` — 发布到 SuperLyric
   - `CoverInjector.java` / `MinibarCoverInjector.java` / `EmbeddedCover.java` — 封面注入
   - `Songs.java` / `Utils.java` — 宿主字段读取与日志等工具
-- `src/main/kotlin/io/github/qqmusiclrc/` — 模块界面与设置
+- `src/main/kotlin/io/github/whitemoon319/yinli/` — 模块界面与设置
   - `SettingsActivity.kt` / `Records.kt` — Miuix 设置页、记录存储与 Provider 同步
   - `Yinli.kt` / `Library.kt` — 歌曲状态、封面取色、音源、缓存与导出
   - `HostUi.kt` / `GestureNavigation.kt` / `DesktopHeader.kt` / `Decorations.kt` — 界面生命周期、手势区、顶栏、「我的」净化与账号区重建
   - `PlayerPanel.kt` / `PlayerSheet.kt` / `LyricsCanvas.kt` / `WordTimeline.kt` — 竖屏播放器、菜单与歌词渲染
-- `src/main/kotlin/io/github/qqmusiclrc/glass/` — 液态玻璃界面（Compose，基于 Miuix）
+- `src/main/kotlin/io/github/whitemoon319/yinli/glass/` — 液态玻璃界面（Compose，基于 Miuix）
 - `libs/SuperLyricApi-4.0.jar`、`provided/libxposed-api-102.jar` — 随仓库提供的依赖
 - `meta/META-INF/xposed/` — `module.prop`、`java_init.list`、`scope.list`（`autoHotReload=true`、`staticScope=true`）
 - `docs/technical-notes.md` — Hook 点、运行时 dex 发现规则、歌词/封面注入等技术记录

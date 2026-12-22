@@ -50,7 +50,7 @@
 | 底部播放控制器 | `BottomPlayController` 锚点、`ClipBottomConstraintLayout` 字段和 `k0(boolean)` 确定 `bottomPlayClass` 与 `bottomPlayMainMethod` |
 | lyric k / 行列字段 | k 类 = helper.b 返回类型（不再写死包名）；k 的 lines 字段 / type 字段按名字优先 `e`/`a` 否则按类型（List/int）；行对象的逐字列表优先 `g`，改名时按元素结构（带 String + 两个 long）兜底 |
 
-- **缓存**：结果写入 `/data/user/0/com.tencent.qqmusic/files/qqmlrc_targets.txt`，key =
+- **缓存**：结果写入 `/data/user/0/com.tencent.qqmusic/files/yinli_targets.txt`，key =
   `versionCode + lastUpdateTime + ALGO_VERSION`；同版本后续进程/热重载直接 cache hit，不再扫 dex。
 - **回退**：任一部分发现失败/缓存校验失败 → 该部分使用 20.7.5.8 硬编码值（模块不至于完全失效）。
 - **实测**：设备首次发现主进程 636ms、`:QQPlayerService` 746ms（仅解压 scans 到 classes19/20 两个 dex）；
@@ -154,11 +154,11 @@
   `https://y.gtimg.cn/music/photo_new/T002R800x800M000….jpg` 原样保留）
 - 封面来源：
   1. 本地音频内嵌封面：FLAC `PICTURE` 块 / MP3 `APIC` / MP4 `covr` / 同目录同名或 cover/folder/album 图片
-     → 写到 `<app cache>/qqmlrc_cover/c_<hash>.jpg|png` → 返回 `file://…` URL
+     → 写到 `<app cache>/yinli_cover/c_<hash>.jpg|png` → 返回 `file://…` URL
   2. 网易云封面：`/api/song/detail?ids=[id]` → `songs[0].album.picUrl`（随搜词结果缓存）
 - 实测《潮间带》（原 URL 空）：
   ```
-  cover albumpic.b.e: orig empty -> file:///data/user/0/com.tencent.qqmusic/cache/qqmlrc_cover/c_f5cf1016.jpg song=潮间带
+  cover albumpic.b.e: orig empty -> file:///data/user/0/com.tencent.qqmusic/cache/yinli_cover/c_f5cf1016.jpg song=潮间带
   cover albumpic.c.a: orig=file:///.../c_f5cf1016.jpg
   cover image.b.l:   orig=file:///.../c_f5cf1016.jpg
   ```

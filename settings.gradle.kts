@@ -12,4 +12,4 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "qqmusiclrc"
+rootProject.name = "yinli"
