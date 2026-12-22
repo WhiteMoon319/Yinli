@@ -1,0 +1,290 @@
+package io.github.whitemoon319.yinli
+
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.SeekBar
+import kotlin.math.abs
+
+/**
+ * Runtime view discovery for QQ Music's player page.
+ *
+ * The player layout is obfuscated again on every QQ Music release: resource id
+ * names (aec/acj/...) move to unrelated widgets, so they must not be used to
+ * find controls. Instead, discover the native widgets from their public type
+ * and on-screen geometry:
+ *   - the transport bar is the bottom row of five clickable controls whose
+ *     middle (play/pause) button is clearly larger than the four side buttons;
+ *   - the seek bar is the widest visible SeekBar on the page;
+ *   - the native page itself is the full-screen TouchEventAwareFrameLayout
+ *     that hosts everything (and is a sibling of our own overlay).
+ */
+internal class PlayerControls(private val buttons: List<View>) {
+    val loop: View get() = buttons[0]
+    val previous: View get() = buttons[1]
+    val play: View get() = buttons[2]
+    val next: View get() = buttons[3]
+    val queue: View get() = buttons[4]
+
+    fun named(name: String?): View? = when (name) {
+        "循环" -> loop
+        "上一首" -> previous
+        "播放" -> play
+        "下一首" -> next
+        "队列" -> queue
+        else -> null
+    }
+}
+
+/** True when this view is [ancestor] or lies inside it. */
+internal fun View.isInside(ancestor: View?): Boolean {
+    if (ancestor == null) return false
+    var v: View? = this
+    while (v != null) {
+        if (v === ancestor) return true
+        v = v.parent as? View
+    }
+    return false
+}
+
+private fun View.rectIn(root: View): Rect? {
+    if (width <= 0 || height <= 0 || !isShown) return null
+    val r = Rect()
+    if (!getGlobalVisibleRect(r)) return null
+    val base = Rect()
+    if (!root.getGlobalVisibleRect(base)) return null
+    if (!r.intersect(base)) return null
+    r.offset(-base.left, -base.top)
+    return if (r.width() > 0 && r.height() > 0) r else null
+}
+
+/**
+ * The native NewPlayerActivity content wrapper. Our PlayerPanel is added to
+ * android.R.id.content as a sibling, so starting here never sees our own
+ * Glyph/SeekBar widgets when rediscovering controls later.
+ */
+internal fun View.playerPageRoot(): View? {
+    if (width <= 0 || height <= 0) return null
+    val self = this
+    var best: View? = null
+    for (v in self.nodes(40)) {
+        if (v === self || !v.isShown) continue
+        if (!v.javaClass.name.contains("TouchEventAwareFrameLayout")) continue
+        val r = Rect()
+        if (!v.getGlobalVisibleRect(r)) continue
+        if (r.width() >= self.width * 0.88f && r.height() >= self.height * 0.85f) {
+            best = v
+            break
+        }
+    }
+    return best
+}
+
+/** All clickable leaves inside [group], dropping outer clickable wrappers. */
+private fun clickableLeaves(group: ViewGroup): List<View> {
+    val all = ArrayList<View>()
+    fun collect(v: ViewGroup) {
+        for (i in 0 until v.childCount) {
+            val c = v.getChildAt(i) ?: continue
+            if (c.visibility != View.VISIBLE || !c.isShown) continue
+            if (c.isClickable) all.add(c)
+            if (c is ViewGroup) collect(c)
+        }
+    }
+    collect(group)
+    if (all.size <= 1) return all
+    val set = HashSet(all)
+    val nested = HashSet<View>()
+    for (c in all) {
+        var p = c.parent
+        while (p is View && p !== group) {
+            if (set.contains(p)) nested.add(p)
+            p = p.parent
+        }
+    }
+    return all.filter { !nested.contains(it) }
+}
+
+/**
+ * Discover the transport bar from structure:
+ * five clickable controls in one horizontal band in the lower half of the
+ * page, ordered left-to-right as loop / previous / play / next / queue, with
+ * a clearly larger middle button. The row of page-action buttons above it has
+ * five equally-sized buttons, so it is rejected by the middle-size test.
+ */
+internal fun View.playerControls(): PlayerControls? {
+    val page = playerPageRoot() ?: this
+    val base = Rect()
+    if (!page.getGlobalVisibleRect(base)) return null
+    val rw = base.width()
+    val rh = base.height()
+    if (rw <= 0 || rh <= 0) return null
+    val minH = (rh * 0.032f).toInt().coerceAtLeast(1)
+    val maxH = (rh * 0.145f).toInt().coerceAtLeast(minH + 1)
+
+    var best: List<View>? = null
+    var bestScore = Float.NEGATIVE_INFINITY
+    var bestDepth = -1
+
+    fun inspect(group: ViewGroup, depth: Int) {
+        if (group.width < rw * 0.72f || group.height !in minH..maxH) return
+        val targets = clickableLeaves(group)
+        if (targets.size != 5) return
+        val entries = ArrayList<Pair<View, Rect>>(5)
+        for (t in targets) {
+            val r = t.rectIn(page) ?: return
+            entries.add(t to r)
+        }
+        entries.sortBy { it.second.centerX() }
+        val cx = entries.map { it.second.centerX().toFloat() }
+        val cy = entries.map { it.second.centerY().toFloat() }
+        if (cy.maxOrNull()!! - cy.minOrNull()!! > rh * 0.055f) return
+        if (cx[0] > rw * 0.36f || cx[4] < rw * 0.64f) return
+        if (abs(cx[2] - rw * 0.5f) > rw * 0.14f) return
+        for (i in 0..3) if (cx[i + 1] - cx[i] < rw * 0.075f) return
+        if (cy[2] < rh * 0.45f) return
+        val sideWidth = (entries[0].second.width() + entries[1].second.width() +
+                entries[3].second.width() + entries[4].second.width()) / 4f
+        if (sideWidth <= 0f) return
+        val middle = entries[2].second
+        val ratio = middle.width() / sideWidth
+        if (ratio < 1.12f) return
+        // Prefer the lowest valid row (the transport row sits below page actions).
+        val score = cy[2] / rh + ratio * 0.02f
+        if (score > bestScore + 1e-4f || (abs(score - bestScore) <= 1e-4f && depth > bestDepth)) {
+            bestScore = score
+            bestDepth = depth
+            best = entries.map { it.first }
+        }
+    }
+
+    fun walk(v: View, depth: Int) {
+        if (v !== page && !v.isShown) return
+        if (v is ViewGroup) {
+            if (v !== page && v.visibility == View.VISIBLE) inspect(v, depth)
+            for (i in 0 until v.childCount) {
+                val c = v.getChildAt(i) ?: continue
+                if (c.visibility == View.VISIBLE) walk(c, depth + 1)
+            }
+        }
+    }
+    walk(page, 0)
+    return best?.let { PlayerControls(it) }
+}
+
+/** The widest visible native SeekBar on the player page. */
+internal fun View.playerSeekBar(): SeekBar? {
+    val page = playerPageRoot() ?: this
+    val base = Rect()
+    if (!page.getGlobalVisibleRect(base)) return null
+    val rw = base.width()
+    var best: SeekBar? = null
+    var bestScore = 0L
+    for (v in page.visibleNodes()) {
+        if (v !is SeekBar || !v.isShown) continue
+        val r = v.rectIn(page) ?: continue
+        if (r.width() < rw * 0.35f) continue
+        val score = r.width().toLong() * r.height()
+        if (score > bestScore) {
+            bestScore = score
+            best = v
+        }
+    }
+    return best
+}
+
+/**
+ * The native top-left collapse/back target. Prefer the small clickable view in
+ * the top-left corner; falls back to finishing the activity if the host no
+ * longer has one.
+ */
+internal fun View.playerCollapseButton(): View? {
+    val page = playerPageRoot() ?: this
+    val base = Rect()
+    if (!page.getGlobalVisibleRect(base)) return null
+    val rw = base.width()
+    val rh = base.height()
+    var best: View? = null
+    var bestScore = Float.MAX_VALUE
+    for (v in page.visibleNodes()) {
+        if (v === page || !v.isClickable || !v.isShown || !v.isEnabled) continue
+        val r = v.rectIn(page) ?: continue
+        val cx = r.centerX().toFloat()
+        val cy = r.centerY().toFloat()
+        if (cx > rw * 0.28f || cy > rh * 0.22f || cy < rh * 0.005f) continue
+        if (r.width() < rw * 0.025f || r.width() > rw * 0.22f) continue
+        if (r.height() > rh * 0.16f) continue
+        val score = cx / rw + cy / rh
+        if (score < bestScore) {
+            bestScore = score
+            best = v
+        }
+    }
+    return best
+}
+
+/**
+ * Best-effort native album cover bitmap. Only used to fill a missing cover;
+ * never let it replace a cover we already resolved ourselves.
+ */
+internal fun View.playerCoverBitmap(exclude: View? = null): Bitmap? {
+    val page = playerPageRoot() ?: return null
+    val base = Rect()
+    if (!page.getGlobalVisibleRect(base)) return null
+    val minSide = base.width() * 0.18f
+    var best: Bitmap? = null
+    var bestArea = 0
+    for (v in page.visibleNodes()) {
+        if (exclude != null && v.isInside(exclude)) continue
+        if (v !is ImageView || !v.isShown) continue
+        val r = v.rectIn(page) ?: continue
+        if (r.width() < minSide || r.height() < minSide) continue
+        val aspect = r.width().toFloat() / r.height().coerceAtLeast(1)
+        if (aspect < 0.75f || aspect > 1.33f) continue
+        val bmp = runCatching { v.bitmapFromImage() }.getOrNull() ?: continue
+        if (bmp.width < 64 || bmp.height < 64) continue
+        val area = r.width() * r.height()
+        if (area > bestArea) {
+            bestArea = area
+            best = bmp
+        }
+    }
+    return best
+}
+
+/** Minibar album cover on the main page (only fills a missing cover). */
+internal fun View.minibarCoverBitmap(): Bitmap? {
+    val base = Rect()
+    if (!getGlobalVisibleRect(base)) return null
+    var best: Bitmap? = null
+    var bestArea = 0
+    for (v in visibleNodes()) {
+        if (v !is ImageView || !v.isShown) continue
+        var p = v.parent
+        var inMinibar = false
+        var hops = 0
+        while (p is View && hops++ < 14) {
+            val n = p.javaClass.simpleName
+            if (n.contains("MinibarRootLayout")) {
+                inMinibar = true
+                break
+            }
+            p = p.parent
+        }
+        if (!inMinibar) continue
+        val r = v.rectIn(this) ?: continue
+        if (r.width() < dp(36) || r.width() > dp(96)) continue
+        val aspect = r.width().toFloat() / r.height().coerceAtLeast(1)
+        if (aspect < 0.78f || aspect > 1.28f) continue
+        val bmp = runCatching { v.bitmapFromImage() }.getOrNull() ?: continue
+        if (bmp.width < 48 || bmp.height < 48) continue
+        val area = bmp.width * bmp.height
+        if (area > bestArea) {
+            bestArea = area
+            best = bmp
+        }
+    }
+    return best
+}

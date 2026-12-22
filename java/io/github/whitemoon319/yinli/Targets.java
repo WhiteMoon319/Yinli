@@ -52,8 +52,9 @@ final class Targets {
     // 首页底部导航容器（MainDeskNavigateContainer）
     String deskNavClass;
     String deskNavSelectMethod; // setSelectedItem(I)V
-    String bottomPlayClass;     // com.tencent.qqmusic.ui.minibar.t (BottomPlayController)
-    String bottomPlayMainMethod; // k0(Z)V 记录当前顶页是否 MainDesktopFragment
+    String bottomPlayClass;     // BottomPlayController (结构发现，不写死类名)
+    String bottomPlayMainMethod; // (Z)V setter: records whether top page is MainDesktopFragment
+    String bottomPlayMainField;  // boolean field written by the setter
 
     // 首页 minibar 封面（Bitmap 缓存单例）
     String minibarHelperClass;      // com.tencent.qqmusic.ui.minibar.n1
@@ -130,6 +131,7 @@ final class Targets {
         t.deskNavSelectMethod = "setSelectedItem";
         t.bottomPlayClass = "com.tencent.qqmusic.ui.minibar.t";
         t.bottomPlayMainMethod = "k0";
+        t.bottomPlayMainField = "o";
 
         t.minibarHelperClass = "com.tencent.qqmusic.ui.minibar.n1";
         t.minibarSongPicMethod = "x";
@@ -198,6 +200,7 @@ final class Targets {
         if (notEmpty(scanned.deskNavSelectMethod)) legacy.deskNavSelectMethod = scanned.deskNavSelectMethod;
         if (notEmpty(scanned.bottomPlayClass)) legacy.bottomPlayClass = scanned.bottomPlayClass;
         if (notEmpty(scanned.bottomPlayMainMethod)) legacy.bottomPlayMainMethod = scanned.bottomPlayMainMethod;
+        if (notEmpty(scanned.bottomPlayMainField)) legacy.bottomPlayMainField = scanned.bottomPlayMainField;
         if (notEmpty(scanned.minibarHelperClass)) legacy.minibarHelperClass = scanned.minibarHelperClass;
         if (notEmpty(scanned.minibarSongPicMethod)) legacy.minibarSongPicMethod = scanned.minibarSongPicMethod;
 
@@ -281,6 +284,7 @@ final class Targets {
                 put(w, "deskNavSelectMethod", deskNavSelectMethod);
                 put(w, "bottomPlayClass", bottomPlayClass);
                 put(w, "bottomPlayMainMethod", bottomPlayMainMethod);
+                put(w, "bottomPlayMainField", bottomPlayMainField);
                 put(w, "minibarHelperClass", minibarHelperClass);
                 put(w, "minibarSongPicMethod", minibarSongPicMethod);
                 put(w, "playEnvClass", playEnvClass);
@@ -358,6 +362,7 @@ final class Targets {
             t.deskNavSelectMethod = emptyToNull(m.get("deskNavSelectMethod"));
             t.bottomPlayClass = emptyToNull(m.get("bottomPlayClass"));
             t.bottomPlayMainMethod = emptyToNull(m.get("bottomPlayMainMethod"));
+            t.bottomPlayMainField = emptyToNull(m.get("bottomPlayMainField"));
             t.minibarHelperClass = emptyToNull(m.get("minibarHelperClass"));
             t.minibarSongPicMethod = emptyToNull(m.get("minibarSongPicMethod"));
             t.playEnvClass = emptyToNull(m.get("playEnvClass"));

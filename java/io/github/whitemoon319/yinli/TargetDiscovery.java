@@ -271,6 +271,7 @@ final class TargetDiscovery {
                 && out.imageLoaderClass != null
                 && out.minibarHelperClass != null && out.minibarSongPicMethod != null
                 && out.deskNavClass != null && out.bottomPlayClass != null
+                && out.bottomPlayMainField != null
                 && out.playEnvClass != null && out.serviceHolderClass != null
                 && out.likeInteractorClass != null && out.autoCloseClass != null
                 && out.queueDialogClass != null
@@ -767,27 +768,55 @@ final class TargetDiscovery {
         for (DexScan.ClassInfo ci : d.findClassesReferencing(hash(idxs))) {
             String dn = ci.dotted();
             if (dn == null || dn.contains("$")) continue;
-            boolean hasClipBottomField = false;
+            boolean clipField = false, styleField = false;
             for (DexScan.FieldInfo f : ci.fields()) {
-                if (CLIP_BOTTOM_LAYOUT_DESC.equals(f.type)) {
-                    hasClipBottomField = true;
-                    break;
-                }
+                if (CLIP_BOTTOM_LAYOUT_DESC.equals(f.type)) clipField = true;
+                if ("Lcom/tencent/qqmusic/ui/minibar/BottomPlayControllerStyle;".equals(f.type)) styleField = true;
             }
-            if (!hasClipBottomField) continue;
-            boolean hasK0 = false;
-            for (DexScan.MethodInfo m : ci.methods()) {
-                if ("k0".equals(m.name) && m.params.length == 1 && "Z".equals(m.params[0])
-                        && "V".equals(m.ret)) {
-                    hasK0 = true;
-                    break;
+            if (!clipField || !styleField) continue;
+            // The MainDesktopFragment flag is the instance Z field on this controller
+            // with both a direct (Z)V setter (iput-boolean) and a ()Z getter
+            // (iget-boolean). Obfuscated names change per release, so match structure only.
+            for (DexScan.FieldInfo f : ci.fields()) {
+                if (f.isStatic || !"Z".equals(f.type)) continue;
+                String setter = null, getter = null;
+                int setters = 0;
+                for (DexScan.MethodInfo m : ci.methods()) {
+                    if (m.codeOff == 0 || m.isStatic()) continue;
+                    if (m.params.length == 1 && "Z".equals(m.params[0]) && "V".equals(m.ret)) {
+                        boolean writes = false;
+                        for (DexScan.Event e : d.events(m)) {
+                            if (e.kind == DexScan.EV_FIELD && e.field != null
+                                    && ci.desc.equals(e.field.cls) && f.name.equals(e.field.name)
+                                    && e.op == 0x5c) {
+                                writes = true;
+                                break;
+                            }
+                        }
+                        if (writes) {
+                            setter = m.name;
+                            setters++;
+                        }
+                    } else if (m.params.length == 0 && "Z".equals(m.ret)) {
+                        boolean reads = false;
+                        for (DexScan.Event e : d.events(m)) {
+                            if (e.kind == DexScan.EV_FIELD && e.field != null
+                                    && ci.desc.equals(e.field.cls) && f.name.equals(e.field.name)
+                                    && e.op == 0x55) {
+                                reads = true;
+                                break;
+                            }
+                        }
+                        if (reads) getter = m.name;
+                    }
                 }
+                if (setter == null || getter == null || setters != 1) continue;
+                out.bottomPlayClass = dn;
+                out.bottomPlayMainMethod = setter;
+                out.bottomPlayMainField = f.name;
+                log("bottomPlay=" + dn + "#" + setter + " field=" + f.name + " getter=" + getter);
+                return;
             }
-            if (!hasK0) continue;
-            out.bottomPlayClass = dn;
-            out.bottomPlayMainMethod = "k0";
-            log("bottomPlay=" + dn + "#k0");
-            return;
         }
     }
 

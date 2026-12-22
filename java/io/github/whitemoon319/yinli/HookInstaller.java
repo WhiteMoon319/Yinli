@@ -171,7 +171,8 @@ final class HookInstaller {
                 if (t.bottomPlayClass != null) {
                     Object ctrl = findFieldValueByType(act, t.bottomPlayClass);
                     if (ctrl != null) {
-                        Object ov = Utils.getField(Utils.field(ctrl.getClass(), "o"), ctrl);
+                        String fld = t.bottomPlayMainField != null ? t.bottomPlayMainField : "o";
+                        Object ov = Utils.getField(Utils.field(ctrl.getClass(), fld), ctrl);
                         if (ov instanceof Boolean) {
                             GlassNavOverlay.onMainFragmentChanged(ctrl, (Boolean) ov);
                         }

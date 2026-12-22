@@ -36,29 +36,6 @@ internal fun View.visibleNodes(): Sequence<View> = sequence {
         if (c.visibility == View.VISIBLE) yieldAll(c.visibleNodes())
     }
 }
-/**
- * 播放页底部控制栏：按结构重建（不依赖混淆资源 ID）。
- * 找到播放动画（LottieAnimationView）所在的容器，取其内 5 个可点击控件的横向顺序
- * 循环 / 上一首 / 播放 / 下一首 / 队列。找不到时返回空列表，调用方回退到资源 ID。
- */
-internal fun View.playerControlBar(): List<View> = runCatching {
-    val nodes = visibleNodes().toList()
-    val anim = nodes.firstOrNull { it.javaClass.name.contains("LottieAnimationView") && it.isShown }
-        ?: return@runCatching emptyList()
-    var bar: ViewGroup? = anim.parent as? ViewGroup
-    while (bar != null) {
-        // 同一横坐标取最内层的可点击控件（外层容器也带 clickable）。
-        val byLeft = LinkedHashMap<Int, View>()
-        for (v in bar.visibleNodes()) {
-            if (v === bar || !v.isShown || !v.isClickable || v.width <= 0) continue
-            byLeft[v.left] = v
-        }
-        val items = byLeft.entries.sortedBy { it.key }.map { it.value }
-        if (items.size == 5) return@runCatching items
-        bar = bar.parent as? ViewGroup
-    }
-    emptyList()
-}.getOrElse { emptyList() }
 internal fun View.nodes(depth: Int = 32): Sequence<View> = sequence {
     yield(this@nodes)
     if (this@nodes is ViewGroup && depth > 0) for (i in 0 until childCount) {
@@ -171,7 +148,7 @@ private class Page(private val act: Activity) {
     private val attachPlayer = Runnable {
         if (active && !desktop && !bypass && !Yinli.stopped && Yinli.enabled("player") && player == null && !act.isFinishing) runCatching {
             val content = act.findViewById<ViewGroup>(android.R.id.content) ?: return@runCatching
-            val play = root.child("aec") ?: root.playerControlBar().getOrNull(2) ?: return@runCatching
+            val play = root.playerControls()?.play ?: return@runCatching
             if (!play.isShown || root.width > root.height) return@runCatching
             val panel = PlayerPanel(act) { bypass = true; removePlayer() }
             player = panel
@@ -183,9 +160,11 @@ private class Page(private val act: Activity) {
     }
     private val coverRead = Runnable {
         if (active && !Yinli.stopped && (Yinli.enabled("dynamic") || Yinli.enabled("player"))) runCatching {
-            val original = if (desktop) root.child("hg7") else root.child("v4")
-            val image = original?.bitmapFromImage() ?: root.child(if (desktop) "hg1" else "i84")?.bitmapFromImage()
-            if (image != null && (Yinli.track.cover == null || image.width > (Yinli.track.cover?.width ?: 0))) Yinli.nativeCover(image)
+            // Structurally locate the native artwork; never overwrite a cover we
+            // already resolved ourselves (only fills a missing one).
+            val image = if (desktop) root.minibarCoverBitmap()
+                else (root.playerPageRoot() ?: root).playerCoverBitmap(exclude = player)
+            if (image != null && Yinli.track.cover == null) Yinli.nativeCover(image)
         }
     }
     fun newSong() {
@@ -206,7 +185,7 @@ private class Page(private val act: Activity) {
     }
     private fun schedulePlayer() {
         if (!desktop && !bypass && Yinli.enabled("player")) {
-            root.postDelayed(attachPlayer, 180); root.postDelayed(attachPlayer, 850)
+            root.postDelayed(attachPlayer, 180); root.postDelayed(attachPlayer, 850); root.postDelayed(attachPlayer, 1750)
         }
     }
     fun pause() {
@@ -262,8 +241,8 @@ private class MinibarSwipe(val native: Window.Callback, val root: View) : Window
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             claimed = false; candidate = null
             downX = event.rawX; downY = event.rawY
-            val bar = root.child("g0d")
-            if (bar != null && bar.kind == "MinibarRootLayout" && bar.height <= bar.dp(76) && bar.getGlobalVisibleRect(hit) && hit.contains(downX.toInt(),downY.toInt())) candidate = bar
+            val bar = findMinibar()
+            if (bar != null && bar.getGlobalVisibleRect(hit) && hit.contains(downX.toInt(),downY.toInt())) candidate = bar
         }
         if (claimed) return true
         val v = candidate
@@ -273,10 +252,7 @@ private class MinibarSwipe(val native: Window.Callback, val root: View) : Window
             else if (dy > v.dp(24) && dy > dx*1.7f) {
                 // Only the visible song cell opens NewPlayerActivity. Its outer container
                 // may expand the alternate mini player when the native skin changes.
-                val pager=v.child("hg0") as? ViewGroup
-                val open = pager?.let { group -> (0 until group.childCount).map { group.getChildAt(it) }
-                    .firstOrNull { page -> page.isClickable && page.isShown && page.getGlobalVisibleRect(hit) && hit.width()>group.width*.45f } }
-                    ?: v.child("hg3")?.takeIf { it.isClickable } ?: v.child("hg_")?.takeIf { it.isClickable }
+                val open = findMinibarOpen(v)
                 if (open != null && open.isShown) {
                     val cancel = MotionEvent.obtain(event); cancel.action = MotionEvent.ACTION_CANCEL
                     try { native.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
@@ -287,5 +263,40 @@ private class MinibarSwipe(val native: Window.Callback, val root: View) : Window
             }
         }
         return native.dispatchTouchEvent(event)
+    }
+
+    /** 按类型/位置找首页 minibar，不依赖混淆资源 ID。 */
+    private fun findMinibar(): View? {
+        val base = Rect()
+        if (!root.getGlobalVisibleRect(base)) return null
+        for (v in root.visibleNodes()) {
+            if (v.javaClass.simpleName != "MinibarRootLayout") continue
+            if (!v.isShown || v.height <= 0 || v.width < root.width * 0.5f) continue
+            if (v.height > v.dp(76)) continue
+            val r = Rect()
+            if (!v.getGlobalVisibleRect(r) || r.width() <= 0) continue
+            return v
+        }
+        return null
+    }
+
+    /** 点击 minibar 里覆盖整条歌曲区域的可点击子控件（避开小图标按钮）。 */
+    private fun findMinibarOpen(bar: View): View? {
+        val base = Rect()
+        if (!bar.getGlobalVisibleRect(base)) return null
+        var best: View? = null
+        var bestArea = 0L
+        for (v in bar.visibleNodes()) {
+            if (v === bar || !v.isClickable || !v.isShown || !v.isEnabled) continue
+            val r = Rect()
+            if (!v.getGlobalVisibleRect(r)) continue
+            if (r.width() < base.width() * 0.45f || r.height() < base.height() * 0.35f) continue
+            val area = r.width().toLong() * r.height()
+            if (area > bestArea) {
+                bestArea = area
+                best = v
+            }
+        }
+        return best
     }
 }

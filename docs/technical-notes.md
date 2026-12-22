@@ -47,7 +47,7 @@
 | 封面入口 | 锚点 `*music/photo_new`（子串）所在的 `$inner` 构建类 → 其 outer 类（`albumpic.b`）里所有 `(SongInfo,int)String` 方法（e/i/o）；同 dex 里调用 outer/inner 的 `(SongInfo,int)String` 方法（`albumpic.c#a/#c`）；锚点 `AlbumImageLoader` 类的 `(SongInfo,int)String`（`image.b#l`） |
 | 首页 minibar 封面 helper | 锚点 `MinibarImageLoaderHelper` → 顶层类中静态 `(SongInfo)V` 且代码含 `getSongPic` 日志的方法（`minibar.n1#x`） |
 | 主页导航 | `MainDeskNavigateContainer` 锚点、`LinearLayout` 父类、`getItem(int)` 与 `setSelectedItem(int)` 确定 `deskNavClass` 和 `deskNavSelectMethod` |
-| 底部播放控制器 | `BottomPlayController` 锚点、`ClipBottomConstraintLayout` 字段和 `k0(boolean)` 确定 `bottomPlayClass` 与 `bottomPlayMainMethod` |
+| 底部播放控制器 | `BottomPlayController` 锚点 + `ClipBottomConstraintLayout` 与 `BottomPlayControllerStyle` 类型字段；再找同时具备 `(Z)V` iput-boolean setter 与 `()Z` iget-boolean getter 的实例布尔字段，得出控制器类、setter 方法和字段名（不写死 `k0`/`o`） |
 | lyric k / 行列字段 | k 类 = helper.b 返回类型（不再写死包名）；k 的 lines 字段 / type 字段按名字优先 `e`/`a` 否则按类型（List/int）；行对象的逐字列表优先 `g`，改名时按元素结构（带 String + 两个 long）兜底 |
 
 - **缓存**：结果写入 `/data/user/0/com.tencent.qqmusic/files/yinli_targets.txt`，key =
@@ -59,7 +59,17 @@
   `model.a→model.z`、`model.d→model.w`、`helper.c→helper.v`、`manager.h→manager.m`、`manager.h$n→manager.m$t`，
   扫描结果正确给出新类名与全部成员（core=true）。
 - **不变假设**：`SongInfo` 类名（`com.tencent.qqmusicplayerprocess.songinfo.SongInfo`）与各锚点日志字符串保持稳定；
-  底栏还依赖 `getSelectedItem`、条目方法 `g/i`、控制器 `k0/o` 和页面布局。QQ 音乐变更这些入口后需重新核对。
+  底栏还依赖 `getSelectedItem`、条目方法 `g/i`、控制器布尔字段的 `(Z)V`/`()Z` 结构和页面结构。QQ 音乐变更这些入口后需重新核对。
+
+## 视图层运行时结构发现（2.1 / QQ 音乐 21.0.7.8）
+
+21.0.7.8 重排了混淆资源 ID，新增的 ViewHolder 也会延迟按 ID 查找子视图；因此播放页、首页/我的页面和队列不再按 `R.id` 名称定位：
+
+- **播放页**（`HostViews.kt`）：以全屏 `TouchEventAwareFrameLayout` 为页面根（与音璃 `PlayerPanel` 是兄弟节点），在底部寻找横向排列的 5 个可点击叶子控件；中间按钮明显大于两侧（播放键）且位于下半屏，即识别为 循环/上一首/播放/下一首/队列。进度条取最宽的可见 `SeekBar`；收起按钮取左上角小可点击控件；封面取最大近方形可见图片。播放键/进度条/模式/原生根都不再回退旧资源 ID。
+- **首页/我的净化**（`Decorations.kt`）：分类标签按 `*TabView*` 容器筛选标题文本；顶栏按 `TranslationListenableRelativeLayout` 找到 `*SearchInputAnimationView` 的可点击祖先，按全宽 `ImageView` 找背景图；账号卡由 `LightTextView` 向上找到 `RecyclerView` 直接子项，以头像 `AsyncEffectImageView` 与用户名几何关系确定头像、昵称、箭头并重建 `AccountPanel`。
+- **账号卡重建**：把保留的头像/角标/昵称/箭头移入 `AccountPanel`，其余原生子视图隐藏但**保留在视图树中**，让宿主 ViewHolder 的延迟 `findView` 仍能返回非空；不摘除子视图。
+- **队列玻璃**（`QueueStyle`）：打开时及每帧 `OnPreDrawListener` 遍历面板，按几何结构隐藏全宽无子控件的细条（原生分隔/阴影）、清除全宽底板背景；给 `RecyclerView` 安装子视图挂载监听，翻页/回收绑定的新行在附加时同步清底板，避免快速滚动闪黑底。
+- **边缘手势/顶栏/迷你播放器**：`GestureNavigation` 以 `TouchEventAwareFrameLayout` 和 `ClipBottomConstraintLayout` 定位；`DesktopHeader`/`NativeBottom` 以类名与层级关系定位，不写死混淆 ID。
 
 ## 自动匹配与当前歌曲
 

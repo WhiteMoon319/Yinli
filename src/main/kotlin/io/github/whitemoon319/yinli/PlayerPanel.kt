@@ -20,22 +20,13 @@ import kotlin.math.sin
 internal class PlayerPanel(private val act:Activity, private val nativePage:()->Unit) : FrameLayout(act) {
     private val options = Yinli.config
     private val host = act.window.decorView
-    private val controls = mapOf("循环" to "acj", "上一首" to "aeh", "播放" to "aec", "下一首" to "aeb", "队列" to "aci", "收藏" to "i4w", "更多" to "abp")
     private val remote = Playback(act.classLoader)
-    // Resource ids are QQ Music 20.7.5.8 obfuscated names. If a host update renames them,
-    // rebuild the control bar from structure: the bar containing the play animation,
-    // then left-to-right order 循环 / 上一首 / 播放 / 下一首 / 队列.
-    private val controlBar:List<View> by lazy { host.playerControlBar() }
-    private fun control(name:String):View? {
-        host.child(controls.getValue(name))?.let { return it }
-        val bar = controlBar
-        if (bar.isEmpty()) return null
-        val index = when(name) { "循环" -> 0; "上一首" -> 1; "播放" -> 2; "下一首" -> 3; "队列" -> bar.lastIndex; else -> return null }
-        return bar.getOrNull(index)
-    }
-    private val nativeSeek:SeekBar? by lazy { (host.child("ht8") as? SeekBar) ?: host.visibleNodes().filterIsInstance<SeekBar>().firstOrNull { it.isShown } }
-    private val fallbackTitle:TextView? by lazy { (host.child("kfb") as? TextView) ?: host.visibleNodes().filterIsInstance<TextView>().firstOrNull { it.isShown && !it.text.isNullOrBlank() && it.text.length > 1 } }
-    private val fallbackArtist:TextView? by lazy { host.child("k57") as? TextView }
+    // 控件位置完全由运行时结构发现决定（类型 + 屏幕几何），不依赖混淆资源 ID。
+    // 页面根是宿主自己的 TouchEventAwareFrameLayout，和我们的 PlayerPanel 是兄弟节点。
+    private val pageRoot:View? by lazy { host.playerPageRoot() }
+    private val nativeControls:PlayerControls? by lazy { (pageRoot ?: host).playerControls() }
+    private fun control(name:String):View? = nativeControls?.named(name)
+    private val nativeSeek:SeekBar? by lazy { (pageRoot ?: host).playerSeekBar() }
     private val backdrop = ImageView(act).apply { scaleType=ImageView.ScaleType.CENTER_CROP; setRenderEffect(RenderEffect.createBlurEffect(dp(48).toFloat(),dp(48).toFloat(),Shader.TileMode.CLAMP)) }
     private val wash = View(act)
     private val body = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL }
@@ -47,7 +38,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     private val miniTitle=label("",16,255,true)
     private val miniArtist=label("",13,175)
     private val miniLike=Glyph(act,"收藏")
-    private val selectedActions=options.order("actions",actionNames.joinToString(",")).filter { it in controls }.ifEmpty { actionNames }
+    private val selectedActions=options.order("actions",actionNames.joinToString(",")).filter { it in actionNames }.ifEmpty { actionNames }
     private var likedNow:Boolean?=null
     private var readLikeAt=0L
     private var startX=0f
@@ -76,7 +67,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     private val row = LinearLayout(act).apply { gravity=Gravity.CENTER }
     private val seek = SeekBar(act).apply { max=10000; splitTrack=false; setPadding(dp(8),0,dp(8),0); thumbTintList=ColorStateList.valueOf(Color.WHITE); progressBackgroundTintList=ColorStateList.valueOf(0x48ffffff) }
     private var sheet:PlayerSheet?=null
-    private val nativeMode:View? by lazy { host.child("acj") }
+    private val nativeMode:View? by lazy { control("循环") }
     private val modeButton=Glyph(act,"循环")
     private var currentMode:PlaybackMode?=null
     private var modeCheck=0L
@@ -107,7 +98,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     private val worker = Executors.newSingleThreadExecutor { Thread(it,"YinliClock").apply { isDaemon = true } }
     private var inFlight=false
     private var oldAccessibility:Int? = null
-    private val nativeRoot:View? by lazy { host.child("hda") ?: host.visibleNodes().firstOrNull { it.javaClass.name.contains("TouchEventAwareFrameLayout") } }
+    private val nativeRoot:View? by lazy { pageRoot ?: host.visibleNodes().firstOrNull { it.javaClass.name.contains("TouchEventAwareFrameLayout") } }
     private fun label(s:String, size:Int, a:Int, heavy:Boolean=false) = TextView(act).apply {
         text = s; textSize = size.toFloat(); setTextColor(alpha(Color.WHITE,a)); setSingleLine(true); ellipsize=TextUtils.TruncateAt.END
         typeface = Typeface.create(Typeface.DEFAULT, if (heavy) 650 else 450,false); includeFontPadding=false
@@ -122,7 +113,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
         isClickable=true; setBackgroundColor(0xff0f141a.toInt())
         addView(backdrop,-1,-1); addView(wash,-1,-1); addView(body,-1,-1)
         body.item(header,-1,dp(62))
-        header.item(Glyph(act,"收起").apply { setOnClickListener { if (lyrics) displayLyrics(false) else if (host.child("lw7")?.performClick()!=true) act.finish() } },dp(43),dp(46))
+        header.item(Glyph(act,"收起").apply { setOnClickListener { if (lyrics) displayLyrics(false) else if ((pageRoot ?: host).playerCollapseButton()?.performClick() != true) act.finish() } },dp(43),dp(46))
         header.item(mode,0,-1,1f)
         header.item(mini,0,-1,1f)
         mini.item(miniCover,dp(43),dp(43))
@@ -415,8 +406,8 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
             wash.background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(alpha(dark,157),alpha(dark,185),0xf90d111a.toInt()))
             seek.progressTintList=ColorStateList.valueOf(mix(accent,Color.WHITE,.4f))
         }
-        title.text=song.title.ifBlank { fallbackTitle?.text?.toString().orEmpty().ifBlank { "正在播放" } }
-        artist.text=song.artist.ifBlank { fallbackArtist?.text?.toString().orEmpty() }
+        title.text=song.title.ifBlank { "正在播放" }
+        artist.text=song.artist
         miniTitle.text=title.text;miniArtist.text=artist.text
         mode.text=song.album.ifBlank { "正在播放" }
         hint.text=song.audio;hint.visibility=if (hint.text.isNullOrBlank()) GONE else VISIBLE

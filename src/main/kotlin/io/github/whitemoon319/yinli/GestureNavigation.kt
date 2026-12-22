@@ -55,8 +55,11 @@ internal class GestureNavigation(private val activity:Activity) : ViewTreeObserv
         val mode=if (desktop && !root.dark()) light else 0
         if (ctl!=null && ctl.systemBarsAppearance and light != mode) ctl.setSystemBarsAppearance(mode,light)
         if (!desktop) return
-        val host=root.child("g0t") ?: return
-        val frame=host.child("g0r") ?: return
+        val host=root.nodes(8).firstOrNull { it.javaClass.simpleName == "TouchEventAwareFrameLayout" && it.isShown } ?: return
+        val clip=host.nodes(8).firstOrNull { it.javaClass.simpleName == "ClipBottomConstraintLayout" } ?: return
+        var up:View=clip
+        while (up.parent !== host) { up = up.parent as? View ?: return }
+        val frame=up
         if (frame.parent!==host) return
         if (frame!==bar) {
             restoreBar()

@@ -90,24 +90,106 @@ internal class QueueStyle(private val panel: View, private val source: View?, pr
     private val radius = panel.dp(26).toFloat()
     private val surface = Frost(panel,radius)
     private val saved = HashMap<View, Drawable?>()
+    private val hiddenSep = HashMap<View, Int>()
+    private val watched = WeakHashMap<View, Pair<Class<*>, Any>>()
+    private var lastSweep = 0L
     private val update = Runnable { if (panel.isAttachedToWindow && panel.background === surface) surface.update(source,true) }
+    private val watch = ViewTreeObserver.OnPreDrawListener {
+        val now = SystemClock.uptimeMillis()
+        if (panel.isAttachedToWindow && panel.background === surface && now - lastSweep >= 60L) {
+            lastSweep = now
+            runCatching { sweep() }
+        }
+        true
+    }
+
+    /**
+     * Runtime structural clean-up of the dialog's own chrome (no resource ids):
+     *  - full-width containers carrying a background plate become transparent so
+     *    the Frost surface is visible through the whole sheet;
+     *  - full-width childless thin Views (native divider/shadow strips) are hidden
+     *    without changing layout;
+     *  - every RecyclerView child is cleaned synchronously when attached/bound so
+     *    fling/scroll never shows a native row plate for a frame.
+     */
+    private fun sweep() {
+        if (!panel.isAttachedToWindow || panel.width <= 0) return
+        for (v in panel.nodes(20)) {
+            if (v === panel) continue
+            if (v.javaClass.name.contains("RecyclerView")) attachRecycler(v)
+            val full = v.width >= panel.width * .78f
+            if (!full || v is ImageView || v is TextView) continue
+            val children = (v as? ViewGroup)?.childCount ?: 0
+            if (v.width >= panel.width * .90f && v.height in 1..panel.dp(24) && children == 0) {
+                if (v.visibility == View.VISIBLE) {
+                    hiddenSep.putIfAbsent(v, v.visibility)
+                    v.visibility = View.INVISIBLE
+                }
+                continue
+            }
+            val bg = v.background ?: continue
+            if (v.height >= panel.height * .45f || v.height >= panel.dp(40)) {
+                if (!saved.containsKey(v)) saved[v] = bg
+                v.background = null
+            }
+        }
+    }
+
+    private fun dropBackground(v: View) {
+        if (v is ImageView || v is TextView) return
+        val bg = v.background ?: return
+        if (!saved.containsKey(v)) saved[v] = bg
+        v.background = null
+    }
+
+    /** Called as a RecyclerView row is attached (after binding, before it is drawn). */
+    private fun clearItemPlates(item: View) {
+        dropBackground(item)
+        val group = item as? ViewGroup ?: return
+        for (i in 0 until group.childCount) {
+            val c = group.getChildAt(i) ?: continue
+            if (c is ViewGroup) dropBackground(c)
+        }
+    }
+
+    private fun attachRecycler(rv: View) {
+        if (watched.containsKey(rv)) return
+        try {
+            val iface = Class.forName("androidx.recyclerview.widget.RecyclerView\$OnChildAttachStateChangeListener",
+                false, rv.javaClass.classLoader)
+            val proxy = java.lang.reflect.Proxy.newProxyInstance(rv.javaClass.classLoader, arrayOf(iface)) { _, method, args ->
+                if (method.name == "onChildViewAttachedToWindow" && args != null && args.isNotEmpty()) {
+                    (args[0] as? View)?.let { runCatching { clearItemPlates(it) } }
+                }
+                null
+            }
+            rv.javaClass.getMethod("addOnChildAttachStateChangeListener", iface).invoke(rv, proxy)
+            watched[rv] = iface to proxy
+        } catch (_: Throwable) {
+        }
+    }
+
     fun apply() {
         panel.addOnAttachStateChangeListener(this)
         if (lp != null) {
             lp.leftMargin += panel.dp(10); lp.rightMargin += panel.dp(10); lp.bottomMargin += panel.dp(8)
             panel.layoutParams = lp
         }
-        for (v in panel.nodes(4)) if (v !== panel && v.width >= panel.width*.9f && v.height >= panel.height*.45f && v.background != null) {
-            saved[v]=v.background; v.background=null
-        }
         panel.outlineProvider = panel.rounded(radius); panel.clipToOutline = true
-        panel.background = surface; surface.update(null,false); panel.postDelayed(update,260)
+        panel.background = surface
+        panel.viewTreeObserver.addOnPreDrawListener(watch)
+        sweep(); lastSweep = SystemClock.uptimeMillis()
+        surface.update(null,false); panel.postDelayed(update,260)
         GlassLog.i("queue glass ${panel.kind} ${panel.width}x${panel.height}")
     }
     fun close() {
         panel.removeCallbacks(update); panel.removeOnAttachStateChangeListener(this)
+        runCatching { panel.viewTreeObserver.removeOnPreDrawListener(watch) }
+        watched.forEach { (rv, p) -> runCatching { rv.javaClass.getMethod("removeOnChildAttachStateChangeListener", p.first).invoke(rv, p.second) } }
+        watched.clear()
         if (panel.background === surface) panel.background = original
         panel.outlineProvider=outline; panel.clipToOutline=clipped
+        hiddenSep.forEach { (v, vis) -> if (v.visibility == View.INVISIBLE) v.visibility = vis }; hiddenSep.clear()
         saved.forEach { (v,d) -> if (v.background == null) v.background = d }; saved.clear()
         if (lp != null) { lp.leftMargin=margins[0];lp.rightMargin=margins[1];lp.bottomMargin=margins[2];panel.layoutParams=lp }
     }
@@ -160,72 +242,63 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
     private data class Detached(val parent: ViewGroup, val index: Int, val params: ViewGroup.LayoutParams? = null)
     private val detached = HashMap<View, Detached>()
     private val panels = WeakHashMap<View, AccountPanel>()
+    private val panelNames = WeakHashMap<View, TextView>()
     private val relocated = HashMap<View, Detached>()
     private val moved = WeakHashMap<View, Float>()
     private class Shape(val provider: ViewOutlineProvider?, val clip: Boolean, val mine: ViewOutlineProvider)
-    private val shapes = WeakHashMap<View,Shape>()
-    private val headers = HashMap<View,DesktopHeader>()
-    private val vip = setOf("VipEarningModeEntranceView","AdVipView","VipEarningModeEntrancePagView","VipGiftView","VipBannerView")
-    private val vipIds = listOf("jls","mye","myr","myu","myv","h_x","myh").map(root::hostId).filter { it > 0 }.toSet()
-    private val imageIds = listOf("bdp","bdv","bdw","bcx","bdl","bdm","bdn","bdo").map(root::hostId).filter { it > 0 }.toSet()
-    private val worthRounding = Regex("(Album|PlayList|SongList|Cover).*(ImageView|CoverView|ImageLayout)",RegexOption.IGNORE_CASE)
+    private val shapes = WeakHashMap<View, Shape>()
+    private val headers = HashMap<View, DesktopHeader>()
+    private val myPages = WeakHashMap<View, Boolean>()
+    private val worthRounding = Regex("(Album|PlayList|SongList|Cover).*(ImageView|CoverView|ImageLayout)", RegexOption.IGNORE_CASE)
     private var running = false
-    private var folded=false
+    private var folded = false
     private val collect = Runnable { applyNow() }
+    private val resample = Runnable { if (running) runCatching { headers.values.forEach { it.sync() } } }
+
+    private fun allNodes(v: View): Sequence<View> = sequence {
+        yield(v)
+        if (v is ViewGroup) for (i in 0 until v.childCount) {
+            val c = v.getChildAt(i) ?: continue
+            yieldAll(allNodes(c))
+        }
+    }
+
+    private fun mainPager(): View? {
+        for (v in allNodes(root)) {
+            if (v.javaClass.simpleName.contains("MainDeskViewPager") && v.isShown) return v
+        }
+        return null
+    }
+
+    private fun pageOf(v: View): View? {
+        var cur: View = v
+        while (true) {
+            val p = cur.parent as? View ?: return null
+            if (p.javaClass.simpleName.contains("ViewPager")) return cur
+            cur = p
+        }
+    }
+
+    private fun isMinePage(page: View): Boolean = myPages.getOrPut(page) {
+        allNodes(page).any { it is TextView && it.javaClass.simpleName == "LightTextView" }
+    }
+
     private fun applyNow() {
         if (!running || root.windowVisibility != View.VISIBLE) return
-        folded=false
-        if (opts.enabled("mine") || opts.enabled("vip")) runCatching { discover() }.onFailure { GlassLog.w("pane scan $it") }
-        runCatching { applyViews() }.onFailure { GlassLog.w("layout skipped $it") }
-        // A collapsed holder can bring another recommendation into the viewport.
+        folded = false
+        runCatching { applyViews() }.onFailure { GlassLog.w("cleanup scan $it") }
         if (folded && running) {
-            root.removeCallbacks(collect); root.postDelayed(collect,68L)
+            root.removeCallbacks(collect); root.postDelayed(collect, 68L)
         }
     }
-    // A ViewPager can re-show an INVISIBLE child while switching tabs without a new
-    // layout pass. Re-assert our requested visibility before that frame is drawn.
+
     private fun enforce() {
         for (v in detached.keys) if (v.parent != null) detach(v)
-        for ((v,target) in targets) {
+        for ((v, target) in targets) {
             if (v.visibility == View.VISIBLE && target != View.VISIBLE) v.visibility = target
         }
-        if (opts.enabled("mine") || opts.enabled("vip")) sweep()
     }
-    // Pages can be rebound while offscreen: visibility-filtered traversal misses
-    // freshly inflated VIP ornaments until the frame has already been composed.
-    private val minePanes = WeakHashMap<View, Boolean>()
-    // h03 also exists on the Home page; only the pane with h_v/haw is My Music.
-    private fun discover() {
-        val pager = root.child("main_desk_fragment_pager") ?: return
-        val heading = root.hostId("h03")
-        val stack = ArrayDeque<View>()
-        stack.add(pager)
-        while (stack.isNotEmpty()) {
-            val v = stack.removeLast()
-            if (v.id == heading && v.child("h_v")?.child("haw") != null) { minePanes[v] = true; continue }
-            if (v is ViewGroup) for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
-        }
-    }
-    private fun sweep() {
-        val card = root.hostId("mxo")
-        for (round in 0..2) {
-            if (minePanes.isEmpty()) discover()
-            if (minePanes.isEmpty()) return
-            var dropped = false
-            for (pane in minePanes.keys.toList()) {
-                if (!pane.isAttachedToWindow) { minePanes.remove(pane); dropped = true; continue }
-                val stack = ArrayDeque<View>()
-                stack.add(pane)
-                while (stack.isNotEmpty()) {
-                    val v = stack.removeLast()
-                    if (v.id == card) { account(v); continue }
-                    if (v is ViewGroup) for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
-                }
-            }
-            if (!dropped) return
-        }
-    }
-    private val resample = Runnable { if (running) runCatching { updateHeader() } }
+
     fun start() {
         if (running) return
         running = true
@@ -237,29 +310,27 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
         }
         applyNow()
     }
-    override fun onGlobalLayout() {
-        if (running) applyNow()
-    }
+
+    override fun onGlobalLayout() { if (running) applyNow() }
     override fun onPreDraw(): Boolean {
         if (running && root.windowVisibility == View.VISIBLE) enforce()
         return true
     }
     override fun onScrollChanged() {
-        if (headers.isNotEmpty() && root.handler?.hasCallbacks(resample) != true) root.postDelayed(resample, if (opts.enabled("eco")) 280L else 95L)
+        if (headers.isNotEmpty() && root.handler?.hasCallbacks(resample) != true) {
+            root.postDelayed(resample, if (opts.enabled("eco")) 280L else 95L)
+        }
     }
-    private fun updateHeader() {
-        headers.values.forEach { it.sync() }
-    }
-    private fun hide(v: View?, collapse:Boolean = true) {
+
+    private fun hide(v: View?, collapse: Boolean = true) {
         v ?: return
         val state = if (collapse) View.GONE else View.INVISIBLE
-        targets[v]=state
+        targets[v] = state
         if (v.visibility != View.VISIBLE) return
-        hidden.putIfAbsent(v,v.visibility); v.visibility = state
+        hidden.putIfAbsent(v, v.visibility)
+        v.visibility = state
     }
-    // A ViewPager resume can re-show the VIP ornaments after pre-draw. Detach them so
-    // a host rebind or animation cannot make them visible for a frame. Keep the
-    // original parent/index to restore on hot reload or when the feature is disabled.
+
     private fun detach(v: View?) {
         v ?: return
         val parent = v.parent as? ViewGroup ?: return
@@ -268,93 +339,140 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
         detached.putIfAbsent(v, Detached(parent, index, v.layoutParams))
         parent.removeViewAt(index)
     }
-    // RecyclerView's LayoutManager can continue measuring even a GONE child at its
-    // adapter height. Return that space, and undo our changes when a holder leaves.
-    private data class Height(val before:Int,var applied:Int)
-    private val heights = WeakHashMap<View,Height>()
-    private val offsets = WeakHashMap<View,Float>()
-    private val colors = WeakHashMap<TextView,ColorStateList>()
-    private data class Paint(val background: Drawable?, val foreground: Drawable?)
-    private val cleared = WeakHashMap<View,Paint>()
-    private val logged = WeakHashMap<View,Boolean>()
-    private fun clearPaint(v:View) {
-        if (!cleared.containsKey(v)) cleared.put(v, Paint(v.background, v.foreground))
-        if (v.background != null) v.background = null
-        if (v.foreground != null) v.foreground = null
-    }
+
+    private data class Height(val before: Int, var applied: Int)
+    private val heights = WeakHashMap<View, Height>()
     private val shrinking = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v:View) = Unit
-        override fun onViewDetachedFromWindow(v:View) { restoreHeight(v) }
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) { restoreHeight(v) }
     }
-    private fun size(v:View, height:Int) {
+
+    private fun size(v: View, height: Int) {
         val lp = v.layoutParams ?: return
         if (lp.height == height) return
         val state = heights.getOrPut(v) {
             v.addOnAttachStateChangeListener(shrinking)
-            Height(lp.height,height)
+            Height(lp.height, height)
         }
         state.applied = height
         lp.height = height
         v.layoutParams = lp
     }
-    private fun restoreHeight(v:View) {
+
+    private fun restoreHeight(v: View) {
         val state = heights.remove(v) ?: return
         v.removeOnAttachStateChangeListener(shrinking)
-        val lp=v.layoutParams ?: return
-        if (lp.height==state.applied) {
-            lp.height=state.before
-            if (v.isAttachedToWindow) v.layoutParams=lp
+        val lp = v.layoutParams ?: return
+        if (lp.height == state.applied) {
+            lp.height = state.before
+            if (v.isAttachedToWindow) v.layoutParams = lp
         }
-        if (state.applied==0 && v.visibility==View.GONE) hidden.remove(v)?.let { v.visibility=it }
+        if (state.applied == 0 && v.visibility == View.GONE) hidden.remove(v)?.let { v.visibility = it }
         targets.remove(v)
     }
-    private fun fold(row:View?) {
-        if (row == null || (row.parent as? View)?.id != root.hostId("gf7")) return
-        // h03 also exists on the Home page. Only the My Music pane has h_v/haw.
-        var page = row.parent as? View
-        while (page!=null && page.id!=root.hostId("h03") && page.id!=root.hostId("main_desk_fragment_pager")) page=page.parent as? View
-        val pane=page ?: return
-        if (pane.id!=root.hostId("h03") || pane.child("h_v")?.child("haw")==null) return
-        collapse(row)
-    }
-    private fun collapse(row:View) {
-        if (row.layoutParams.height!=0) folded=true
-        size(row,0)
+
+    private fun fold(row: View?) {
+        row ?: return
+        if (row.layoutParams?.height != 0) folded = true
+        size(row, 0)
         hide(row)
     }
-    private fun promoSection(row:View) {
-        val list=row.parent as? ViewGroup ?: return
-        if (list.kind!="MusicHallCellRecyclerView" || list.id!=root.hostId("gf7")) return
-        val index=list.indexOfChild(row)
-        val heading=if (row is RelativeLayout) row else list.getChildAt(index-1) ?: return
-        if (heading !is RelativeLayout || heading.child("gki")==null) return
-        val title=(heading.child("gkb") as? TextView)?.text?.toString()?.trim()?.replace(" ","") ?: return
-        if (title !in setOf("VIP专属歌曲推荐","VIP专属歌曲","VIP专属推荐","VIP专属歌单推荐","会员专属歌曲推荐")) return
-        val grid=if (heading===row) list.getChildAt(index+1) else row
-        if (grid!=null && grid.kind=="BlockGridRecyclerView" && grid.child("gds")!=null) collapse(grid)
-        collapse(heading)
-    }
-    private fun account(card:View) {
-        val holder = card as? ViewGroup ?: return
-        // Register the pane (h03 also exists on Home; only one has h_v/haw).
-        var pane: View? = card
-        while (pane != null && !(pane.id == root.hostId("h03") && pane.child("h_v")?.child("haw") != null)) pane = pane.parent as? View
-        if (pane != null) minePanes[pane] = true
 
+    private fun translate(v: View, delta: Float) {
+        moved.putIfAbsent(v, v.translationX)
+        if (v.translationX != delta) v.translationX = delta
+    }
+
+    private data class Paint(val background: Drawable?, val foreground: Drawable?)
+    private val cleared = WeakHashMap<View, Paint>()
+    private fun clearPaint(v: View) {
+        if (!cleared.containsKey(v)) cleared.put(v, Paint(v.background, v.foreground))
+        if (v.background != null) v.background = null
+        if (v.foreground != null) v.foreground = null
+    }
+
+    private fun tabItems(view: View): List<Pair<String, View>> {
+        var best: List<Pair<String, View>> = emptyList()
+        for (g in allNodes(view).filterIsInstance<ViewGroup>()) {
+            if (g.childCount < 2) continue
+            val items = ArrayList<Pair<String, View>>()
+            for (i in 0 until g.childCount) {
+                val c = g.getChildAt(i) ?: continue
+                if (c.visibility == View.GONE) continue
+                val text = allNodes(c).filterIsInstance<TextView>()
+                    .firstOrNull { !it.text.isNullOrBlank() && it.text.length in 1..12 }
+                    ?.text?.toString()?.trim() ?: continue
+                items.add(text to c)
+            }
+            if (items.size > best.size) best = items
+        }
+        return best
+    }
+
+    private fun tabs(view: View) {
+        val titles = tabItems(view)
+        if (titles.isEmpty()) return
+        if (titles.size > 1) Yinli.reportTabs(titles.joinToString(",") { it.first }, true)
+        if (!needed) return
+        val sorted = order.mapNotNull { s -> titles.firstOrNull { it.first == s } }.ifEmpty { titles }.filterNot {
+            (it.first in listOf("直播", "看直播") && opts.enabled("live")) ||
+                (it.first in listOf("商城", "音乐商城") && opts.enabled("shop"))
+        }
+        if (sorted.isEmpty()) return
+        val removed = titles.filter { it !in sorted }
+        if (removed.isNotEmpty()) {
+            if (removed.any { it.second.isSelected || allNodes(it.second).any { v -> v.isSelected } }) {
+                sorted.first().second.performClick()
+            }
+            // INVISIBLE keeps the LinearLayout slot stable so translation math below stays exact.
+            removed.forEach { hide(it.second, false) }
+            root.removeCallbacks(collect); root.postDelayed(collect, 450L)
+        }
+        if (order.isEmpty()) return
+        var x = 0f
+        for ((_, v) in sorted) {
+            translate(v, x - v.left)
+            x += v.width
+        }
+    }
+
+    private fun tabsFix(view: View) = tabs(view)
+
+    private val usernameClass = "LightTextView"
+
+    private fun isUsername(v: View): Boolean =
+        v is TextView && v.javaClass.simpleName == usernameClass && !v.text.isNullOrBlank() && v.isShown
+
+    private fun accountCardOf(name: View): View? {
+        var cur: View = name
+        while (true) {
+            val p = cur.parent as? View ?: return null
+            if (p.javaClass.simpleName.contains("RecyclerView")) return cur
+            cur = p
+        }
+    }
+
+    private fun rectIn(v: View, ancestor: View): Rect {
+        val a = IntArray(2); val b = IntArray(2)
+        v.getLocationInWindow(a); ancestor.getLocationInWindow(b)
+        return Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + v.width, a[1] - b[1] + v.height)
+    }
+
+    private fun account(card: View, initialName: TextView? = null) {
+        val holder = card as? ViewGroup ?: return
         val h = card.dp(84)
         val row = card.parent as? ViewGroup
         val built = panels[card]
         if (built != null) {
-            // The whole native account card is gone; keep only our rebuilt panel.
             if (built.parent !== card) {
-                for (i in holder.childCount - 1 downTo 0) detach(holder.getChildAt(i))
                 val w = built.measuredWidth.takeIf { it > 0 } ?: (root.resources.displayMetrics.widthPixels - card.dp(29))
                 holder.addView(built, ViewGroup.LayoutParams(w, h))
-            } else if (holder.childCount > 1) {
-                for (i in holder.childCount - 1 downTo 0) {
-                    val child = holder.getChildAt(i)
-                    if (child !== built) detach(child)
-                }
+            }
+            // Keep every native child attached (the host ViewHolder lazy-finds them by id),
+            // but hidden. Their visibility is enforced again before each frame.
+            for (i in 0 until holder.childCount) {
+                val child = holder.getChildAt(i)
+                if (child !== built) hide(child)
             }
             clearPaint(card)
             size(card, h)
@@ -363,21 +481,61 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
             return
         }
 
-        val avatar = card.child("ha_")
-        val name = card.child("my_music_username") as? TextView
-        if (avatar == null || name == null) {
-            // Mid-inflation: keep any native decoration out of the frame until we can rebuild.
-            detach(card.child("mxr"))
-            for (item in listOf("mxs","mxv","mxu","hab","h_x","mye","myh","myr","myu","myv")) detach(card.child(item))
-            clearPaint(card)
-            return
-        }
-        val badge = card.child("haa")
-        val arrow = card.child("fmx")
-        val info = card.child("b2s")
+        val nodes = card.nodes(14).filter { it.isShown && it.width > 0 && it.height > 0 }.toList()
+        val name = (nodes.filterIsInstance<TextView>().firstOrNull {
+            it.javaClass.simpleName == usernameClass && !it.text.isNullOrBlank()
+        } ?: initialName) ?: return
 
-        // The native account children are data carriers and click targets only now.
-        // Move the four kept pieces into our own panel and detach every native layer.
+        // Avatar: QQ uses AsyncEffectImageView in the top-left of the account row.
+        val avatar = nodes.filterIsInstance<ImageView>().filter {
+            it !== name && it.javaClass.simpleName.contains("AsyncEffectImageView") &&
+                it.width >= card.width * 0.10f && it.width <= card.width * 0.45f &&
+                it.height >= card.height * 0.20f && it.height <= card.height * 0.95f &&
+                abs(it.width - it.height) <= minOf(it.width, it.height) * 0.25f &&
+                rectIn(it, card).left <= card.width * 0.45f
+        }.maxByOrNull { it.width.toLong() * it.height }
+            ?: nodes.filterIsInstance<ImageView>().filter {
+                it !== name && it.width >= card.width * 0.10f &&
+                    abs(it.width - it.height) <= minOf(it.width, it.height) * 0.25f &&
+                    rectIn(it, card).left <= card.width * 0.30f && rectIn(it, card).top < card.height * 0.45f
+            }.maxByOrNull { it.width.toLong() * it.height }
+            ?: run {
+                clearPaint(card)
+                return
+            }
+
+        val avRect = rectIn(avatar, card)
+        val badge = nodes.filterIsInstance<ImageView>().filter {
+            it !== avatar && it !== name &&
+                it.javaClass.simpleName == "ImageView" &&
+                it.width in 1..(avatar.width * 0.5f).toInt() &&
+                it.height in 1..(avatar.height * 0.5f).toInt() &&
+                rectIn(it, card).centerX() >= avRect.left + avRect.width() / 2 &&
+                rectIn(it, card).centerY() >= avRect.top + avRect.height() / 2
+        }.minByOrNull {
+            val r = rectIn(it, card)
+            abs(r.right - avRect.right) + abs(r.bottom - avRect.bottom)
+        }
+
+        val nr = rectIn(name, card)
+        val arrow = nodes.filterIsInstance<ImageView>().filter {
+            it !== avatar && it !== badge && it !== name &&
+                it.width in 1..(card.width * 0.14f).toInt() && it.height in 1..(card.height * 0.35f).toInt() &&
+                rectIn(it, card).left >= nr.right - name.width * 0.15f &&
+                rectIn(it, card).left <= nr.right + card.width * 0.18f &&
+                rectIn(it, card).centerY() in nr.top - name.height / 2..nr.bottom + name.height / 2
+        }.minByOrNull {
+            val r = rectIn(it, card)
+            abs(r.left - nr.right) + abs(r.centerY() - nr.centerY())
+        }
+
+        var info: View? = null
+        var climb = name.parent as? View
+        while (climb != null && climb !== card) {
+            if (climb.isClickable) { info = climb; break }
+            climb = climb.parent as? View
+        }
+
         val kept = listOfNotNull(avatar, badge, name, arrow)
         val origins = HashMap<View, Detached>()
         for (v in kept) {
@@ -387,10 +545,8 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
         for (v in kept) (v.parent as? ViewGroup)?.removeView(v)
 
         val children = (0 until holder.childCount).map { holder.getChildAt(it) }
-        for ((index, child) in children.withIndex()) {
-            if (child.parent !== holder) continue
-            detached.putIfAbsent(child, Detached(holder, index, child.layoutParams))
-            holder.removeView(child)
+        for (child in children) {
+            if (child !== holder && child.parent === holder) hide(child)
         }
         relocated.putAll(origins)
 
@@ -417,6 +573,7 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
         val width = card.width.takeIf { it > 0 } ?: (root.resources.displayMetrics.widthPixels - card.dp(29))
         holder.addView(panel, ViewGroup.LayoutParams(width, h))
         panels[card] = panel
+        panelNames[card] = name
         clearPaint(card)
         info?.let(::clearPaint)
         size(card, h)
@@ -425,127 +582,204 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
             if (row.childCount == 1) size(row, h)
         }
         applyNameColor(card)
-        if (!logged.containsKey(card)) {
-            logged[card] = true
-            GlassLog.i("account rebuilt ${card.width}x${card.height} panel=${width}x${h}")
-        }
+        GlassLog.i("account rebuilt ${card.width}x${card.height} panel=${width}x${h}")
     }
 
     private fun applyNameColor(card: View) {
-        val name = card.child("my_music_username") as? TextView ?: return
+        val name = panelNames[card] ?: card.nodes(12).filterIsInstance<TextView>().firstOrNull {
+            it.javaClass.simpleName == usernameClass && !it.text.isNullOrBlank()
+        } ?: return
         colors.putIfAbsent(name, name.textColors)
         val fg = if (root.dark()) 0xfff2f3f7.toInt() else 0xff202127.toInt()
         if (name.currentTextColor != fg) name.setTextColor(fg)
     }
-    private fun translate(v:View,delta:Float) {
-        moved.putIfAbsent(v,v.translationX)
-        if (v.translationX != delta) v.translationX = delta
+
+    private val colors = WeakHashMap<TextView, ColorStateList>()
+    private val logged = WeakHashMap<View, Boolean>()
+
+    private fun directChildOfRecycler(v: View): View? {
+        var cur: View = v
+        while (true) {
+            val p = cur.parent as? View ?: return null
+            if (p.javaClass.simpleName.contains("RecyclerView")) return cur
+            cur = p
+        }
     }
-    private fun tabs(view:View) {
-        val titles = view.nodes(5).filter { it.id == root.hostId("tab_item") }.mapNotNull { v ->
-            (v.child("ldr") as? TextView)?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { it to v }
-        }.toList()
-        if (titles.isEmpty()) return
-        if (titles.size > 1 && hidden.keys.none { it.id == root.hostId("tab_item") }) Yinli.reportTabs(titles.joinToString(",") { it.first },true)
-        if (!needed) return
-        val sorted = order.mapNotNull { s -> titles.firstOrNull { it.first == s } }.ifEmpty { titles }.filterNot {
-            (it.first in listOf("直播","看直播") && opts.enabled("live")) || (it.first == "商城" && opts.enabled("shop"))
-        }
-        if (sorted.isEmpty()) return
-        val removed = titles.filter { it !in sorted }
-        if (removed.isNotEmpty()) {
-            if (removed.any { it.second.isSelected || it.second.child("ldr")?.isSelected == true }) sorted.first().second.performClick()
-            removed.forEach { hide(it.second) }
-            root.removeCallbacks(collect);root.postDelayed(collect,450L)
-        }
-        if (order.isEmpty()) return
-        var x=0f
-        val selection = view.child("l49")
-        for ((_,v) in sorted) {
-            val delta=x-v.left; translate(v,delta)
-            if (selection != null && (v.isSelected || v.child("ldr")?.isSelected == true)) {
-                val now = selection.x
-                if (abs(now-x)>1) translate(selection, x-selection.left)
+
+    private fun isVipPromoTitle(text: String?): Boolean {
+        val t = text?.trim()?.replace(" ", "") ?: return false
+        if (t.isEmpty() || t.length > 24) return false
+        return t == "VIP专属歌曲推荐" || t == "VIP专属歌曲" || t == "VIP专属推荐" ||
+            t == "VIP专属歌单推荐" || t == "会员专属歌曲推荐" ||
+            t.contains("VIP专属") || t.contains("会员专属")
+    }
+
+    private fun foldPromoSection(tv: TextView) {
+        val header = directChildOfRecycler(tv) ?: return
+        val list = header.parent as? ViewGroup ?: return
+        val index = list.indexOfChild(header)
+        if (index < 0) return
+        fold(header)
+        for (j in index + 1 until minOf(list.childCount, index + 3)) {
+            val next = list.getChildAt(j) ?: continue
+            val n = next.kind
+            if (n.contains("BlockGrid") || n.contains("BlockRoom") || n.contains("RecyclerView")) {
+                fold(next)
+                break
             }
-            x+=v.width
+            if (next is ViewGroup && next.height > root.dp(80)) break
         }
     }
+
+    private fun foldMineSection(tv: TextView) {
+        if (tv.text?.toString()?.trim() != "大家都爱听") return
+        val header = directChildOfRecycler(tv) ?: return
+        val list = header.parent as? ViewGroup ?: return
+        val index = list.indexOfChild(header)
+        if (index < 0) return
+        fold(header)
+        for (j in index + 1 until minOf(list.childCount, index + 4)) {
+            val next = list.getChildAt(j) ?: continue
+            if (next is ViewGroup && (next.kind.contains("BlockGrid") || next.kind.contains("BlockRoom") || next.kind.contains("RecyclerView"))) {
+                fold(next)
+                break
+            }
+            if (next is ViewGroup && next.height > root.dp(120)) break
+        }
+    }
+
+    private fun insideTabView(v: View): Boolean {
+        var p = v.parent as? View
+        var hops = 0
+        while (p != null && hops++ < 8) {
+            val n = p.javaClass.simpleName
+            if (n.contains("TabView") || n.contains("TabItem") || n.contains("TitleTab")) return true
+            p = p.parent as? View
+        }
+        return false
+    }
+
+    private fun mineRule(v: View) {
+        val name = v.kind
+        if (v is HorizontalScrollView && !name.contains("Entrance")) {
+            fold(v.parent as? View)
+            return
+        }
+        if (name == "HippyWormholeImplView") {
+            fold(v.parent as? View)
+            return
+        }
+        if (v is TextView && v.text?.toString()?.trim() == "大家都爱听") {
+            foldMineSection(v)
+        }
+    }
+
+    private fun hideMessageBadges(v: View) {
+        for (c in allNodes(v)) {
+            if (c === v) continue
+            val n = c.kind
+            if (n.contains("Badge") || (n == "ImageView" && c.width in 1..root.dp(24))) hide(c)
+        }
+    }
+
+    private fun roundImage(v: ImageView) {
+        if (v.width < root.dp(38) || abs(v.width - v.height) >= v.width * 0.15f) return
+        var p = v.parent
+        while (p is View) {
+            if (p is AccountPanel) return
+            p = p.parent
+        }
+        val name = v.kind
+        val async = name.startsWith("Async") || name == "AsyncEffectImageView"
+        if (!(worthRounding.containsMatchIn(name) || (async && v.width > root.dp(44)))) return
+        if (v.contentDescription?.contains("头像") == true) return
+        if (!shapes.containsKey(v)) {
+            val provider = v.rounded(minOf(v.width * .21f, root.dp(22).toFloat()))
+            shapes[v] = Shape(v.outlineProvider, v.clipToOutline, provider)
+            v.outlineProvider = provider; v.clipToOutline = true
+        }
+    }
+
     private fun applyViews() {
-        val pager = root.child("main_desk_fragment_pager") ?: return
+        val pager = mainPager() ?: return
+        val current = pager.nodes(60).toList()
         val mine = opts.enabled("mine"); val promo = opts.enabled("vip") || mine
-        val top = opts.enabled("topGlass")
-        for (v in pager.nodes()) {
+        val top = opts.enabled("topGlass"); val hint = opts.enabled("hint")
+        for (v in current) {
+            if (v is ViewGroup && (v.kind.contains("RadarTopTab") || v.kind.contains("MainDeskTitleTab"))) {
+                tabsFix(v)
+            }
+        }
+        if (!needed) return
+        val myPage = current.firstOrNull { isUsername(it) }?.let(::pageOf)
+
+        // Rebuild the account card structurally whenever a LightTextView is present.
+        if (promo) {
+            val seen = HashSet<View>()
+            for (v in current) {
+                if (!isUsername(v)) continue
+                val card = accountCardOf(v) ?: continue
+                if (!seen.add(card)) continue
+                account(card, v as TextView)
+            }
+        }
+
+        val myPageRef = myPage
+        for (v in current) {
+            if (!v.isAttachedToWindow) continue
             val name = v.kind
-            if (name == "MainDeskTitleTabViewNew") { tabs(v); continue }
-            if (!needed) continue
-            if ((top || opts.enabled("hint")) && v.id == root.hostId("dw6") && name == "TranslationListenableRelativeLayout") {
-                headers.getOrPut(v) { DesktopHeader(v,top,opts.enabled("hint")) }.apply(::hide,::size)
+            if ((top || hint) && name == "TranslationListenableRelativeLayout") {
+                headers.getOrPut(v) { DesktopHeader(v, top, hint) }.apply(::hide, ::size)
             }
-            when {
-                opts.enabled("vip") && v is RelativeLayout && (v.parent as? View)?.id==root.hostId("gf7") && v.child("gki")!=null -> promoSection(v)
-                opts.enabled("vip") && name=="BlockGridRecyclerView" && v.child("gds")!=null -> promoSection(v)
-                promo && v.id == root.hostId("mxo") -> account(v)
-                promo && (name in vip || v.id in vipIds) -> hide(v)
-                opts.enabled("dots") && name == "MessageCenterView" -> {
-                    hide(v.child("e1u"));hide(v.child("naj"))
-                }
-                opts.enabled("hint") && name == "SearchInputAnimationView" -> hide(v,false)
-                opts.enabled("dots") && (name.contains("RedDot") || name.startsWith("BadgeView") || name.contains("RedPoint")) -> hide(v)
-                opts.enabled("tips") && (name.contains("GuideBubble") || name.contains("FloatPendant") || name.contains("FloatingAd") || name.contains("BubbleTip")) -> hide(v)
-                opts.enabled("live") && (name.contains("LiveEntrance") || name.contains("LiveTabView")) -> hide(v)
-                opts.enabled("shop") && (name.contains("MallEntrance") || name.contains("ShopEntrance")) -> hide(v)
-                mine && v.id == root.hostId("lfr") && v is HorizontalScrollView -> {
-                    val row = v.parent as? View
-                    fold(row)
-                }
-                mine && name == "HippyWormholeImplView" && v.id == root.hostId("b_d") -> fold(v.parent as? View)
-                mine && name == "BlockGridRecyclerView" && v.child("h9s")!=null -> fold(v)
-                mine && v.id == root.hostId("exc") && (v.child("gkh") as? TextView)?.text?.toString()?.trim() == "大家都爱听" -> {
-                    // The header shares its layout with 最近播放. Match the header text and
-                    // the adjacent recommendations, even when they arrive on separate passes.
-                    val list = v.parent as? ViewGroup ?: continue
-                    val next = list.getChildAt(list.indexOfChild(v)+1)
-                    fold(v)
-                    if (next?.kind == "BlockGridRecyclerView" && next.child("gf9")!=null) fold(next)
-                }
-                mine && name == "BlockGridRecyclerView" && v.child("gf9")!=null && v.child("gkb")!=null -> {
-                    val list=v.parent as? ViewGroup ?: continue
-                    val previous=list.getChildAt(list.indexOfChild(v)-1)
-                    if (previous?.id==root.hostId("exc") && (previous.child("gkh") as? TextView)?.text?.toString()?.trim()=="大家都爱听") fold(v)
-                }
-                v is TextView && v.width < root.dp(165) && v.text.length in 2..6 -> {
-                    val text = v.text.toString().trim()
-                    val match = (opts.enabled("live") && text in listOf("直播","看直播","直播广场")) ||
-                        (opts.enabled("shop") && text in listOf("商城","音乐商城","积分商城","周边商城")) ||
-                        (promo && text in listOf("签到","每日签到","开通会员","会员中心","升级会员","开通绿钻"))
-                    if (match && (v.parent as? View)?.id != root.hostId("tab_item")) {
-                        val box = v.parent as? View
-                        if (box != null && box.isClickable && box.width <= root.width*.41f && box.height <= root.dp(110)) hide(box)
-                        else if (v.isClickable) hide(v)
-                    }
-                }
-                opts.enabled("round") && v.width >= root.dp(38) && abs(v.width-v.height) < v.width*.15f && (v.id in imageIds || v is ImageView && (worthRounding.containsMatchIn(name) || (name.startsWith("Async") && v.width > root.dp(52) && v.contentDescription?.contains("头像") != true))) -> {
-                    if (!shapes.containsKey(v)) {
-                        val provider = v.rounded(minOf(v.width*.21f, root.dp(22).toFloat()))
-                        shapes[v]=Shape(v.outlineProvider,v.clipToOutline,provider); v.outlineProvider=provider; v.clipToOutline=true
-                    }
+            if (hint && name.contains("SearchInputAnimationView")) hide(v, false)
+            if (dotsEnabled() && name == "MessageCenterView") hideMessageBadges(v)
+            if (dotsEnabled() && (name.contains("RedDot") || name.contains("Badge") || name.contains("RedPoint"))) hide(v)
+            if (opts.enabled("tips") && (name.contains("GuideBubble") || name.contains("FloatPendant") ||
+                    name.contains("FloatingAd") || name.contains("BubbleTip") || name.contains("GuideView"))) hide(v)
+            if (opts.enabled("live") && (name.contains("LiveEntrance") || name.contains("LiveTabView"))) hide(v)
+            if (opts.enabled("shop") && (name.contains("MallEntrance") || name.contains("ShopEntrance"))) hide(v)
+            if (promo && (name.contains("VipEarningModeEntrance") || name == "AdVipView" ||
+                    name.contains("VipGiftView") || name.contains("VipBannerView"))) hide(v)
+            if (promo && v is TextView && isVipPromoTitle(v.text?.toString())) foldPromoSection(v)
+            if (promo && v is View && isUsername(v)) { /* handled above */ }
+            if (mine && myPageRef != null && pageOf(v) === myPageRef) mineRule(v)
+            if (opts.enabled("round") && v is ImageView) roundImage(v)
+            if (v is TextView && v.isShown && v.width < root.dp(165) && v.text?.length in 2..6) {
+                val text = v.text.toString().trim()
+                val match = (opts.enabled("live") && text in listOf("直播", "看直播", "直播广场")) ||
+                    (opts.enabled("shop") && text in listOf("商城", "音乐商城", "积分商城", "周边商城")) ||
+                    (promo && text in listOf("签到", "每日签到", "开通会员", "会员中心", "升级会员", "开通绿钻"))
+                if (match && !insideTabView(v)) {
+                    val box = v.parent as? View
+                    if (box is ViewGroup && box.isClickable && box.width <= root.width * .41f && box.height <= root.dp(110)) hide(box)
+                    else if (v.isClickable) hide(v)
                 }
             }
         }
-        headers.entries.removeAll { (v,header) ->
-            if (v.isAttachedToWindow) false else { header.close();true }
+
+        headers.entries.removeAll { (v, header) ->
+            if (v.isAttachedToWindow) false else { header.close(); true }
         }
-        if (top) updateHeader()
+        if (top) resample.run()
     }
+
+    private fun dotsEnabled() = opts.enabled("dots")
+
     fun stop() {
-        running=false
+        running = false
         root.removeCallbacks(collect); root.removeCallbacks(resample)
         val tree = root.viewTreeObserver
-        if (tree.isAlive) { tree.removeOnGlobalLayoutListener(this); tree.removeOnPreDrawListener(this); tree.removeOnScrollChangedListener(this) }
+        if (tree.isAlive) {
+            tree.removeOnGlobalLayoutListener(this)
+            tree.removeOnPreDrawListener(this)
+            tree.removeOnScrollChangedListener(this)
+        }
     }
+
     fun close() {
         stop()
         val stalePanels = panels.values.toList(); panels.clear()
+        panelNames.clear()
         val originals = HashMap<View, Detached>()
         originals.putAll(detached); detached.clear()
         for ((v, d) in relocated) originals.putIfAbsent(v, d)
@@ -557,7 +791,7 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
         for (pane in stalePanels) (pane.parent as? ViewGroup)?.removeView(pane)
         val restore = originals.entries.groupBy({ it.value.parent }, { it.key to it.value })
         for ((parent, items) in restore) {
-            for ((v,d) in items.sortedBy { it.second.index }) {
+            for ((v, d) in items.sortedBy { it.second.index }) {
                 if (v.parent == null) {
                     d.params?.let { v.layoutParams = it }
                     parent.addView(v, d.index.coerceIn(0, parent.childCount))
@@ -565,14 +799,18 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
             }
         }
         heights.keys.toList().forEach(::restoreHeight)
-        colors.forEach { (v,c) -> v.setTextColor(c) };colors.clear()
-        offsets.forEach { (v,y) -> v.translationY=y };offsets.clear()
-        hidden.forEach { (v,state) -> v.visibility = state }; hidden.clear()
-        cleared.forEach { (v,p) -> if (v.background == null) v.background = p.background; if (v.foreground == null) v.foreground = p.foreground }; cleared.clear()
+        colors.forEach { (v, c) -> v.setTextColor(c) }; colors.clear()
+        hidden.forEach { (v, state) -> v.visibility = state }; hidden.clear()
+        cleared.forEach { (v, p) ->
+            if (v.background == null) v.background = p.background
+            if (v.foreground == null) v.foreground = p.foreground
+        }; cleared.clear()
         logged.clear()
         targets.clear()
-        moved.forEach { (v,x) -> v.translationX = x }; moved.clear()
-        shapes.forEach { (v,s) -> if (v.outlineProvider === s.mine) { v.outlineProvider = s.provider; v.clipToOutline = s.clip } }; shapes.clear()
+        moved.forEach { (v, x) -> v.translationX = x }; moved.clear()
+        shapes.forEach { (v, s) ->
+            if (v.outlineProvider === s.mine) { v.outlineProvider = s.provider; v.clipToOutline = s.clip }
+        }; shapes.clear()
         headers.values.forEach { it.close() }; headers.clear()
     }
 }
