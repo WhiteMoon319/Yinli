@@ -12,6 +12,7 @@ import android.os.Process
 import android.util.AtomicFile
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 
 internal const val QQ = "com.tencent.qqmusic"
@@ -87,6 +88,32 @@ class SettingsProvider : ContentProvider() {
                 } else edit.putString(arg, text)
                 edit.apply()
                 ctx.contentResolver.notifyChange(reportUri, null)
+            }
+            "log" -> {
+                // 模块进程（主进程/播放服务）的运行日志，落盘到设置应用私有目录，供完整日志导出。
+                val bytes = extras?.getByteArray("lines") ?: return reply
+                val file = File(ctx.filesDir, "yinli/logs/" + (arg ?: "main") + ".log")
+                file.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
+                try {
+                    if (file.length() > 900_000) {
+                        val tail = file.readBytes().let { if (it.size > 300_000) it.copyOfRange(it.size - 300_000, it.size) else it }
+                        file.writeBytes(tail)
+                    }
+                    FileOutputStream(file, true).use { it.write(bytes) }
+                } catch (_: Throwable) { }
+            }
+            "lyriclog" -> {
+                // 歌词注入/匹配事件（来自 QQ 进程）。
+                val text = arg.orEmpty()
+                val file = File(ctx.filesDir, "yinli/logs/lyrics.log")
+                file.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
+                try {
+                    if (file.length() > 600_000) {
+                        val tail = file.readBytes().let { if (it.size > 200_000) it.copyOfRange(it.size - 200_000, it.size) else it }
+                        file.writeBytes(tail)
+                    }
+                    FileOutputStream(file, true).use { it.write((text.take(4000) + "\n").toByteArray()) }
+                } catch (_: Throwable) { }
             }
             "lyrics" -> {
                 require(arg != null && validKey.matches(arg))

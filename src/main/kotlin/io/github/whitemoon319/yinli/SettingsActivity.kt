@@ -228,13 +228,72 @@ class SettingsActivity : ComponentActivity() {
     }
     private fun diagnostics() {
         val pref = prefs()
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
         val text = buildString {
-            appendLine("音璃 2.0-beta18 · Android ${android.os.Build.VERSION.SDK_INT}")
-            for (k in listOf("main", "service", "log")) appendLine(pref.getString(k, "暂无记录"))
-            appendLine("选项")
+            appendLine("===== 音璃完整日志 =====")
+            appendLine("导出时间: $now")
+            appendLine("音璃: ${appVersion()} · 包名 ${packageName}")
+            appendLine("Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+            appendLine("QQ音乐: ${qqVersion()}")
+            appendLine("LSPosed 作用域: com.tencent.qqmusic")
+            appendLine()
+            appendLine("===== 适配记录 =====")
+            for (k in listOf("main", "service")) {
+                val j = json(pref.getString(k, null))
+                if (j.length() == 0) { appendLine("$k: 暂无记录"); continue }
+                appendLine("[$k]")
+                appendLine(" 版本=${j.txt("version")} 时间=${fmtTime(j.optLong("time"))}")
+                appendLine(" 能力=${j.txt("cap")}")
+                if (j.txt("tabs").isNotEmpty()) appendLine(" 标签=${j.txt("tabs")}")
+                if (j.txt("top").isNotEmpty()) appendLine(" 首页分类=${j.txt("top")}")
+            }
+            appendLine()
+            appendLine("===== 功能开关 =====")
             settings.keys().forEach { if ('.' !in it) appendLine("$it=${settings.opt(it)}") }
+            appendLine()
+            appendLine("===== 事件日志 =====")
+            appendLine(pref.getString("log", "暂无记录"))
+            appendLine()
+            appendLine("===== 歌词/匹配事件 =====")
+            appendLine(readLogFile("lyrics.log", 80_000))
+            appendLine()
+            appendLine("===== 模块运行日志 =====")
+            appendLine(readLogFile("main.log", 180_000))
+            appendLine()
+            appendLine("===== 播放服务日志 =====")
+            appendLine(readLogFile("service.log", 120_000))
+            appendLine()
+            appendLine("===== 当前歌曲状态 =====")
+            val song = json(pref.getString("song", null))
+            if (song.length() == 0) appendLine("暂无")
+            else appendLine("歌名=${song.txt("title")} 歌手=${song.txt("artist")} 时长=${song.optLong("duration")} 音频=${song.txt("audio")}")
+            val state = json(pref.getString("lyricState", null))
+            appendLine("歌词状态=${state.txt("text", "暂无")}")
         }
-        pending = text.toByteArray(); save.launch("Yinli-diagnostics.txt")
+        pending = text.toByteArray(); save.launch("Yinli-log-${java.text.SimpleDateFormat("MMdd-HHmm", java.util.Locale.US).format(java.util.Date())}.txt")
+    }
+
+    private fun appVersion(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+    }.getOrNull() ?: ""
+
+    private fun qqVersion(): String = runCatching {
+        packageManager.getPackageInfo(QQ, 0).versionName.orEmpty()
+    }.getOrNull() ?: "未知"
+
+    private fun fmtTime(ms: Long): String = if (ms <= 0) "?"
+        else java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(ms))
+
+    /** 读取落盘的日志文件尾部。 */
+    private fun readLogFile(name: String, maxBytes: Int): String {
+        val f = java.io.File(filesDir, "yinli/logs/$name")
+        if (!f.isFile) return "暂无记录"
+        return runCatching {
+            val bytes = f.readBytes()
+            val tail = if (bytes.size > maxBytes) bytes.copyOfRange(bytes.size - maxBytes, bytes.size) else bytes
+            val s = String(tail, Charsets.UTF_8)
+            (if (bytes.size > maxBytes) "…（仅保留末尾 ${maxBytes / 1024}KB）\n" else "") + s
+        }.getOrElse { "读取失败: $it" }
     }
 
     @Composable private fun group(title: String, body: @Composable ColumnScope.() -> Unit) {
@@ -395,7 +454,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                     "性能与诊断" -> {
                         group("渲染") { toggle("eco", "省电模式", "降低采样频率，关闭姿态监听和封面呼吸") }
-                        group("适配记录") { row("主进程", status); row("歌词和界面", main.txt("cap", "暂无记录")); val service = json(prefs().getString("service",null)); row("播放服务", service.txt("cap", "暂无记录")); row("导出诊断日志", "包含版本、适配记录和功能开关，不含歌名或文件路径", { diagnostics() }); row("重置界面与功能开关", "保留每首歌的设置", { val data = JSONObject(); settings.keys().forEach { if ('.' in it) data.put(it, settings.get(it)) }; settings = data; commitOptions(data) }) }
+                        group("适配记录") { row("主进程", status); row("歌词和界面", main.txt("cap", "暂无记录")); val service = json(prefs().getString("service",null)); row("播放服务", service.txt("cap", "暂无记录")); row("导出完整日志", "版本、适配记录、功能开关与主进程/播放服务运行日志，不含文件路径", { diagnostics() }); row("重置界面与功能开关", "保留每首歌的设置", { val data = JSONObject(); settings.keys().forEach { if ('.' in it) data.put(it, settings.get(it)) }; settings = data; commitOptions(data) }) }
                     }
                 }
                 Spacer(Modifier.height(34.dp))

@@ -145,11 +145,70 @@ internal object Yinli {
     @JvmStatic fun start(targets: Targets, mainProcess: Boolean) {
         this.targets = targets
         primary = mainProcess
+        installLogSink(targets)
         capabilities = "歌词定位 ${if (targets.isCoreDiscovered) "完成" else "回退"} · 封面 ${targets.coverOuterMethods.size} 个入口" +
             " · 播放页 ${if (targets.playEnvClass != null && targets.likeInteractorClass != null && targets.serviceHolderClass != null) "发现" else "回退"}" +
             if (primary) " · 导航 ${targets.deskNavSelectMethod ?: "未找到"} · 控制器 ${targets.bottomPlayMainMethod ?: "未找到"}" else ""
         main.post { attach(0) }
     }
+    private var sink: Utils.LogSink? = null
+    private val pendingLogs = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    private var logFlusher: java.util.Timer? = null
+    private var logHeaderSent = false
+
+    /** 把模块进程日志（含启动早期缓存）持续写入设置应用私有目录。 */
+    private fun installLogSink(targets: Targets) {
+        if (sink != null) return
+        val tag = if (primary) "main" else "service"
+        val header = buildString {
+            appendLine("===== 音璃 ${buildVersionName()} · ${if (primary) "主进程" else "播放服务"} · " +
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()))
+            appendLine("发现: 歌词=${if (targets.isCoreDiscovered) "完成" else "回退"} 播放页=${targets.playEnvClass} " +
+                "${targets.likeInteractorClass} ${targets.autoCloseClass} ${targets.queueDialogClass}")
+        }
+        val s = object : Utils.LogSink {
+            override fun onLog(line: String) {
+                // 设置进程不可达时（如 MIUI 自启动拦截）日志会暂存内存，限制上限避免堆积。
+                while (pendingLogs.size >= 20_000) pendingLogs.poll()
+                pendingLogs.add(line)
+            }
+        }
+        sink = s
+        val early = Utils.installSink(s)
+        if (early.isNotBlank()) pendingLogs.add(early.trimEnd())
+        logFlusher = java.util.Timer("YinliLog", true).also { timer ->
+            timer.schedule(object : java.util.TimerTask() {
+                override fun run() {
+                    if (stopped || sink == null) return
+                    // context 尚未就绪时不要消耗队列，等下一轮再写（保留启动早期的发现日志）。
+                    val ctx = context ?: return
+                    if (pendingLogs.isEmpty() && logHeaderSent) return
+                    val sb = StringBuilder()
+                    val taken = ArrayList<String>()
+                    while (true) {
+                        val line = pendingLogs.poll() ?: break
+                        taken.add(line)
+                        sb.append(line).append('\n')
+                        if (sb.length > 120_000) break
+                    }
+                    val body = if (!logHeaderSent) header + sb else sb.toString()
+                    val ok = runCatching {
+                        ctx.contentResolver.call(configUri, "log", tag,
+                            Bundle().apply { putByteArray("lines", body.toByteArray()) })
+                        true
+                    }.getOrDefault(false)
+                    if (ok) logHeaderSent = true
+                    else for (i in taken.indices.reversed()) pendingLogs.add(taken[i])
+                }
+            }, 1200L, 1500L)
+        }
+    }
+
+    private fun buildVersionName(): String = try {
+        val ctx = context ?: return "2.0-beta20"
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty()
+    } catch (t: Throwable) { "2.0-beta18" }
+
     private fun attach(attempt: Int) {
         if (stopped) return
         val app = runCatching { Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? Application }.getOrNull()
@@ -259,6 +318,8 @@ internal object Yinli {
     fun retry() { if (!stopped) main.postDelayed(refresh, 250) }
     @JvmStatic fun close() {
         stopped = true
+        logFlusher?.cancel(); logFlusher = null
+        sink?.let { Utils.clearSink(it) }; sink = null
         main.removeCallbacksAndMessages(null)
         runCatching { context?.contentResolver?.unregisterContentObserver(observer) }
         if (primary) runCatching { context?.contentResolver?.unregisterContentObserver(songObserver) }

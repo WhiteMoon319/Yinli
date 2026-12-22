@@ -19,6 +19,9 @@ import io.github.whitemoon319.yinli.glass.GlassNavOverlay;
 public class ModuleMain extends XposedModule {
 
     private static final String TAG = "QQMusicLrc";
+
+    private static void record(String msg) { Utils.record("I", msg); }
+    private static void record(String msg, Throwable t) { Utils.recordError(msg, t); }
     private static final String TARGET_PACKAGE = "com.tencent.qqmusic";
 
     static volatile XposedModule sInstance;
@@ -26,8 +29,9 @@ public class ModuleMain extends XposedModule {
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
         sInstance = this;
-        log(Log.INFO, TAG, "module loaded, process=" + param.getProcessName()
-                + ", api=" + getApiVersion());
+        String msg = "module loaded, process=" + param.getProcessName() + ", api=" + getApiVersion();
+        log(Log.INFO, TAG, msg);
+        record(msg);
     }
 
     @Override
@@ -35,6 +39,7 @@ public class ModuleMain extends XposedModule {
         sInstance = this;
         String pkg = param.getPackageName();
         log(Log.INFO, TAG, "onPackageReady: " + pkg);
+        record("onPackageReady: " + pkg);
         if (!TARGET_PACKAGE.equals(pkg)) return;
         install(param.getClassLoader());
     }
@@ -74,6 +79,7 @@ public class ModuleMain extends XposedModule {
             }
             log(Log.INFO, TAG, "onHotReloaded: unhooked " + oldCount + " old handles, process="
                     + param.getProcessName() + ", saved=" + param.getSavedInstanceState());
+            record("onHotReloaded: unhooked " + oldCount + " old handles, process=" + param.getProcessName());
 
             Context app = currentApp();
             if (app == null) {
@@ -96,8 +102,10 @@ public class ModuleMain extends XposedModule {
         try {
             HookInstaller.install(this, cl);
             log(Log.INFO, TAG, "hooks installed");
+            record("hooks installed");
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "install hooks failed", t);
+            record("install hooks failed: " + t, t);
         }
     }
 

@@ -14,6 +14,10 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.Date;
+import java.util.Locale;
 
 /**
  * 通用小工具：日志、反射、文本解码。
@@ -22,10 +26,71 @@ final class Utils {
     static final String TAG = "QQMusicLrc";
     static final boolean DEBUG = true;
 
+    /** 模块内日志环形缓冲：启动时先缓存，Yinli 安装 sink 后批量上报到设置进程落盘。 */
+    public interface LogSink { void onLog(String line); }
+    private static final int LOG_CAP = 4000;
+    private static final ArrayDeque<String> sLogs = new ArrayDeque<>();
+    private static volatile LogSink sSink;
+    private static final SimpleDateFormat LOG_TIME =
+            new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);
+
     private Utils() {}
+
+    static String stamp() {
+        try { return LOG_TIME.format(new Date()); } catch (Throwable t) { return ""; }
+    }
+
+    private static void append(String level, String msg) {
+        String line = stamp() + " " + level + " " + msg;
+        LogSink sink;
+        synchronized (sLogs) {
+            if (sSink == null) {
+                if (sLogs.size() >= LOG_CAP) sLogs.removeFirst();
+                sLogs.addLast(line);
+                return;
+            }
+            sink = sSink;
+        }
+        try { sink.onLog(line); } catch (Throwable ignored) {}
+    }
+
+    /** 安装上报 sink，返回此前缓存的日志。 */
+    public static String installSink(LogSink sink) {
+        synchronized (sLogs) {
+            StringBuilder sb = new StringBuilder();
+            for (String s : sLogs) sb.append(s).append('\n');
+            sLogs.clear();
+            sSink = sink;
+            return sb.toString();
+        }
+    }
+
+    public static void clearSink(LogSink sink) {
+        synchronized (sLogs) {
+            if (sSink == sink) sSink = null;
+        }
+    }
+
+    /** 只记录，不写入 LSPosed 日志（用于入口事件）。 */
+    static void record(String level, String msg) {
+        if (!DEBUG) return;
+        append(level, msg);
+    }
+
+    static void recordError(String msg, Throwable t) {
+        if (!DEBUG) return;
+        StringBuilder sb = new StringBuilder(msg);
+        if (t != null) {
+            sb.append(" | ").append(t);
+            StackTraceElement[] st = t.getStackTrace();
+            for (int i = 0; i < Math.min(st.length, 8); i++) sb.append("\n    at ").append(st[i]);
+        }
+        append("E", sb.toString());
+    }
 
     static void log(String msg) {
         if (!DEBUG) return;
+        append("I", msg);
         try {
             Log.i(TAG, msg);
         } catch (Throwable ignored) {
@@ -37,6 +102,7 @@ final class Utils {
     }
 
     static void logE(String msg, Throwable t) {
+        recordError(msg, t);
         try {
             Log.e(TAG, msg, t);
         } catch (Throwable ignored) {
@@ -48,6 +114,7 @@ final class Utils {
     }
 
     static void logW(String msg) {
+        append("W", msg);
         try {
             Log.w(TAG, msg);
         } catch (Throwable ignored) {
