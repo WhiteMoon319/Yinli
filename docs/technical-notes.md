@@ -80,6 +80,8 @@
 
 - `FakeQrc.timedText` 只解析副歌词时间戳和文字。`Timing.lines` 将 `tlyric` 和 `romalrc` 的每一句分配给最近的主句，容差为 1200 ms。多个候选争用一行时保留时间差最小的一条。`Timing.shiftText` 同步平移时间戳。
 - `LyricsCanvas` 以主歌词文字块的中心作为滚动目标，副歌词只参与行高计算。隐藏与原文重复的副歌词。拖动时用二分查找定位选中行，点击行或底部时间按钮才调用宿主定位。松手 2400 ms 后恢复跟随，取消手势或切歌时清除预览。
+- 新样式参考 [Folia 的多模式设计](https://github.com/chthollyphile/folia-major/tree/main/src/components/visualizer) 中绘光、雾笺和商籁的视觉方向。`LyricScene` 使用 Android Canvas 绘制灯光、雨滴和排版装饰，未引入网页渲染器。`PlayerPanel` 传入封面色，在歌词页菜单临时切换样式。`lyricStyle` 保存默认值 `classic`、`spot`、`rain` 或 `poster`，未知值回退经典。切换会重排文字、清空模糊缓存并保留播放时间。
+- `WordTimeline` 依据词起止时间计算上浮曲线。跨行的词仅保留高亮。舞台装饰跟随已有播放时钟，拖动浏览暂时隐藏。`lyricMotion` 控制强度，`lyricLift` 控制逐字上浮。强度为 0、开启省电模式或系统关闭动画时停用新增的位移和粒子效果，保留样式排版和原有歌词跟随逻辑。
 - 本地导入：当前歌曲页支持系统文件选择器导入 LRC/YRC/KRC 文本（自动识别 UTF-8/UTF-16/GB18030 编码并校验时间轴）或粘贴剪贴板歌词，写入 `manual` 记录。输入和转换后文档分别限制为 420000 字节。仅含 YRC 的旧记录也会生成行级回退。长按歌词「生成歌词卡片」在后台绘制 PNG 并通过 MediaStore 保存/分享。
 - KRC 真逐字：酷狗匹配时优先调用 `krcs.kugou.com/download?fmt=krc`，Base64 解码后按 4 字节 `krc1` 头 + 16 字节循环 XOR 解密（必要时 zlib 解压），把 `[start,dur]<offset,dur,0>字` 行转成 YRC 与 LRC；失败时回退普通 LRC。本地导入也支持 `.krc` 文件。
 - 歌词字号和行距分别读取 `lyricSize` 和 `lyricGap`。「性能与诊断」可从 GitHub Releases API 检查更新。
