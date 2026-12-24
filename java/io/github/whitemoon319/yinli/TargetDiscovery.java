@@ -207,7 +207,7 @@ final class TargetDiscovery {
                         log("extractLike error: " + t);
                     }
                 }
-                if (anchors.containsKey(A_PLAY_ENV)) {
+                if (out.playEnvClass == null || out.serviceHolderClass == null) {
                     try {
                         extractPlayback(d);
                     } catch (Throwable t) {
@@ -908,15 +908,29 @@ final class TargetDiscovery {
             for (DexScan.ClassInfo ci : d.classes()) {
                 String dn = ci.dotted();
                 if (dn == null) continue;
+                DexScan.MethodInfo best = null;
+                int bestScore = Integer.MIN_VALUE;
                 for (DexScan.MethodInfo m : ci.methods()) {
-                    if (m.isStatic() && m.params.length == 0 && playApi.equals(m.ret)) {
-                        out.playEnvClass = dn;
-                        out.playEnvMethod = m.name;
-                        log("playEnv=" + dn + "#" + m.name + " api=" + out.playApiClass);
-                        break;
+                    if (!m.isStatic() || m.params.length != 0 || !playApi.equals(m.ret)) continue;
+                    int score = 0;
+                    if (m.name.toLowerCase().contains("env")) score += 2;
+                    for (DexScan.Event e : d.events(m)) {
+                        if (e.kind == DexScan.EV_STR && e.str != null) {
+                            if (e.str.contains("playEnv()")) score += 4;
+                            if (e.str.contains("IfConnected")) score -= 5;
+                        }
+                    }
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = m;
                     }
                 }
-                if (out.playEnvClass != null) break;
+                if (best != null) {
+                    out.playEnvClass = dn;
+                    out.playEnvMethod = best.name;
+                    log("playEnv=" + dn + "#" + best.name + " api=" + out.playApiClass);
+                    break;
+                }
             }
         }
         if (serviceApi != null) {

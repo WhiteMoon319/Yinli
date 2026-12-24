@@ -48,10 +48,13 @@
 | 首页 minibar 封面 helper | 锚点 `MinibarImageLoaderHelper` → 顶层类中静态 `(SongInfo)V` 且代码含 `getSongPic` 日志的方法（`minibar.n1#x`） |
 | 主页导航 | `MainDeskNavigateContainer` 锚点、`LinearLayout` 父类、`getItem(int)` 与 `setSelectedItem(int)` 确定 `deskNavClass` 和 `deskNavSelectMethod` |
 | 底部播放控制器 | `BottomPlayController` 锚点 + `ClipBottomConstraintLayout` 与 `BottomPlayControllerStyle` 类型字段；再找同时具备 `(Z)V` iput-boolean setter 与 `()Z` iget-boolean getter 的实例布尔字段，得出控制器类、setter 方法和字段名（不写死 `k0`/`o`） |
+| 播放环境与循环次数接口 | 在每个含锚点的 dex 上尝试提取；接口同时声明无参 `getPlaySong()->SongInfo`、`getPlayMode()->int` 与 `getOneShotMultiRepeatCount/RemainCount()->int`（21.0.7.8 中接口名/方法名已变化，不再依赖旧 `playEnv` 精确字符串锚点）。环境入口取返回该接口的静态无参方法，优先日志含 `playEnv()` 且不含 `IfConnected` 的实现。 |
+| 播放服务接口 | 接口同时声明无参 `getCurrTime/getDuration()->long` 与 `getPlaySpeed()->float`；取其静态字段的持有类与字段名。 |
 | lyric k / 行列字段 | k 类 = helper.b 返回类型（不再写死包名）；k 的 lines 字段 / type 字段按名字优先 `e`/`a` 否则按类型（List/int）；行对象的逐字列表优先 `g`，改名时按元素结构（带 String + 两个 long）兜底 |
 
 - **缓存**：结果写入 `/data/user/0/com.tencent.qqmusic/files/yinli_targets.txt`，key =
   `versionCode + lastUpdateTime + ALGO_VERSION`；同版本后续进程/热重载直接 cache hit，不再扫 dex。
+- **2.1.1**：播放接口提取不再要求某 dex 精确包含旧 `playEnv` 锚点，只要该 dex 有任一锚点就尝试提取；环境入口按返回接口与 `playEnv()`/`IfConnected` 日志优先级选择。`ALGO_VERSION=7` 强制重新扫描旧缓存。
 - **回退**：任一部分发现失败/缓存校验失败 → 该部分使用 20.7.5.8 硬编码值（模块不至于完全失效）。
 - **实测**：设备首次发现主进程 636ms、`:QQPlayerService` 746ms（仅解压 scans 到 classes19/20 两个 dex）；
   之后热重载日志 `discovery: cache hit (...)`。
