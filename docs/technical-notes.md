@@ -78,10 +78,13 @@
 
 ## 自动匹配与当前歌曲
 
-- 翻译/音译：网易云歌词接口同时读取 `tlyric` 与 `romalrc`，写入歌词文档的 `tlyric`/`romalrc` 字段；`Timing.lines` 按行起点（±1.2 秒容差）把翻译/音译匹配到主歌词行，`LyricsCanvas` 在主行下方以较小字号绘制，可由「显示翻译歌词」「显示音译歌词」开关控制；`Timing.shiftText` 会在时间偏移时同步平移。
-- 本地导入：当前歌曲页支持系统文件选择器导入 LRC/YRC/KRC 文本（自动识别 UTF-8/UTF-16/GB18030 编码并校验时间轴）或粘贴剪贴板歌词，写入 `manual` 记录；长按歌词「生成歌词卡片」在后台绘制 PNG 并通过 MediaStore 保存/分享。
+- `FakeQrc.timedText` 只解析副歌词时间戳和文字。`Timing.lines` 将 `tlyric` 和 `romalrc` 的每一句分配给最近的主句，容差为 1200 ms。多个候选争用一行时保留时间差最小的一条。`Timing.shiftText` 同步平移时间戳。
+- `LyricsCanvas` 以主歌词文字块的中心作为滚动目标，副歌词只参与行高计算。隐藏与原文重复的副歌词。拖动时用二分查找定位选中行，点击行或底部时间按钮才调用宿主定位。松手 2400 ms 后恢复跟随，取消手势或切歌时清除预览。
+- 本地导入：当前歌曲页支持系统文件选择器导入 LRC/YRC/KRC 文本（自动识别 UTF-8/UTF-16/GB18030 编码并校验时间轴）或粘贴剪贴板歌词，写入 `manual` 记录。输入和转换后文档分别限制为 420000 字节。仅含 YRC 的旧记录也会生成行级回退。长按歌词「生成歌词卡片」在后台绘制 PNG 并通过 MediaStore 保存/分享。
 - KRC 真逐字：酷狗匹配时优先调用 `krcs.kugou.com/download?fmt=krc`，Base64 解码后按 4 字节 `krc1` 头 + 16 字节循环 XOR 解密（必要时 zlib 解压），把 `[start,dur]<offset,dur,0>字` 行转成 YRC 与 LRC；失败时回退普通 LRC。本地导入也支持 `.krc` 文件。
-- 其他：歌词字号/行距分别读取 `lyricSize`/`lyricGap`；「音源与缓存」支持导出/导入 ZIP 备份（`options.json` + `manual/` + `cover/`）；「性能与诊断」可从 GitHub Releases API 检查更新。
+- 歌词字号和行距分别读取 `lyricSize` 和 `lyricGap`。「性能与诊断」可从 GitHub Releases API 检查更新。
+- `Backup` 使用 ZIP 备份 `options.json` 和有绑定的 `manual/`、`cover/` 文件。压缩包最多 24 MB，展开内容最多 64 MB，绑定文件最多 2048 个。导入在私有临时目录核对路径、大小、CRC、配置引用与内容，再合并设置并刷新绑定时间。遇到可捕获的文件或配置写入失败会尝试回滚。进程被强制终止时无法保证多文件回滚。
+- `tests/LyricsSmoke.java` 使用合成文本、独立配置和临时目录，在 Android 软件画布上验证字号、拖动、点击、时间轴和备份恢复。运行方法见 [测试说明](../tests/README.md)。
 
 `LyricInjector.loadedDocument` 读取现有播放加载器的主歌词，先检查歌曲标识。`Yinli.completeLyrics` 在初次识别、播放页打开或歌词页进入时补查，必要时向已勾选的来源发起后台匹配。后台结果按曲目标识写入，换歌后不更新其他歌曲的界面。原生歌词的时间修正只处理本次显示或导出，缓存保留原始时间。
 
