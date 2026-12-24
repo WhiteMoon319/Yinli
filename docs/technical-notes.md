@@ -55,6 +55,7 @@
 - **缓存**：结果写入 `/data/user/0/com.tencent.qqmusic/files/yinli_targets.txt`，key =
   `versionCode + lastUpdateTime + ALGO_VERSION`；同版本后续进程/热重载直接 cache hit，不再扫 dex。
 - **2.1.1**：播放接口提取不再要求某 dex 精确包含旧 `playEnv` 锚点，只要该 dex 有任一锚点就尝试提取；环境入口按返回接口与 `playEnv()`/`IfConnected` 日志优先级选择。`ALGO_VERSION=7` 强制重新扫描旧缓存。
+- **2.1.3**：发现缓存改为临时文件原子替换；设置 Provider 读取失败时按 4s→8s→…→30s 退避重试；进程判定无法确认时按非主进程处理。
 - **回退**：任一部分发现失败/缓存校验失败 → 该部分使用 20.7.5.8 硬编码值（模块不至于完全失效）。
 - **实测**：设备首次发现主进程 636ms、`:QQPlayerService` 746ms（仅解压 scans 到 classes19/20 两个 dex）；
   之后热重载日志 `discovery: cache hit (...)`。
@@ -72,7 +73,7 @@
 - **首页/我的净化**（`Decorations.kt`）：分类标签按 `*TabView*` 容器筛选标题文本；顶栏按 `TranslationListenableRelativeLayout` 找到 `*SearchInputAnimationView` 的可点击祖先，按全宽 `ImageView` 找背景图；账号卡由 `LightTextView` 向上找到 `RecyclerView` 直接子项，以头像 `AsyncEffectImageView` 与用户名几何关系确定头像、昵称、箭头并重建 `AccountPanel`。
 - **账号卡重建**：把保留的头像/角标/昵称/箭头移入 `AccountPanel`，其余原生子视图隐藏但**保留在视图树中**，让宿主 ViewHolder 的延迟 `findView` 仍能返回非空；不摘除子视图。
 - **队列玻璃**（`QueueStyle`）：打开时及每帧 `OnPreDrawListener` 遍历面板，按几何结构隐藏全宽无子控件的细条（原生分隔/阴影）、清除全宽底板背景；给 `RecyclerView` 安装子视图挂载监听，翻页/回收绑定的新行在附加时同步清底板，避免快速滚动闪黑底。
-- **播放页收藏与更多**（2.1.2）：`PlayerPanel` 的「更多操作」与收藏按钮不再缺失入口，改为从原生播放页根遍历可点击叶子并按尺寸/形状筛选图标：`更多` 取播放控制栏正上方那一排等距图标的最右项，`收藏` 取右侧中部、位于该行上方的同尺寸图标；不依赖资源 ID 或混淆类名。
+- **播放页收藏与更多**（2.1.2）：`PlayerPanel` 的「更多操作」与收藏按钮不再缺失入口，改为从原生播放页根遍历可点击叶子并按尺寸/形状筛选图标：`更多` 取播放控制栏正上方那一排等距图标的最右项，`收藏` 取右侧中部、位于该行上方的同尺寸图标；不依赖资源 ID 或混淆类名。2.1.3 起两者共用一次图标扫描，并清理 `DesktopInsets` 残留的旧版资源 ID 与未使用的 `HostUi.hostId/child`，桌面父容器改按父子结构判断。
 - **边缘手势/顶栏/迷你播放器**：`GestureNavigation` 以 `TouchEventAwareFrameLayout` 和 `ClipBottomConstraintLayout` 定位；`DesktopHeader`/`NativeBottom` 以类名与层级关系定位，不写死混淆 ID。
 
 ## 自动匹配与当前歌曲
