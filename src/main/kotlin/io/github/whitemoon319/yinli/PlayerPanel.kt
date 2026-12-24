@@ -390,12 +390,12 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
                     canvas.drawRoundRect(coverRect,48f,48f,Paint(Paint.ANTI_ALIAS_FLAG).apply { color=alpha(accent,200) })
                 }
                 canvas.drawRoundRect(coverRect,48f,48f,Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE; strokeWidth=2f; color=0x40ffffff })
-                val titlePaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE; textSize=54f; typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD,false); textAlign=Paint.Align.CENTER }
-                canvas.drawText(title.take(24),w*.5f,top+side+88f,titlePaint)
-                val artistPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=0xb8ffffff.toInt(); textSize=34f; typeface=Typeface.create(Typeface.DEFAULT,Typeface.NORMAL,false); textAlign=Paint.Align.CENTER }
-                canvas.drawText(artist.take(36),w*.5f,top+side+142f,artistPaint)
+                val titlePaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE; textSize=54f; typeface=Typeface.create(Typeface.DEFAULT,700,false); textAlign=Paint.Align.CENTER }
+                canvas.drawText(TextUtils.ellipsize(title,titlePaint,w-140f,TextUtils.TruncateAt.END).toString(),w*.5f,top+side+88f,titlePaint)
+                val artistPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=0xb8ffffff.toInt(); textSize=34f; typeface=Typeface.create(Typeface.DEFAULT,400,false); textAlign=Paint.Align.CENTER }
+                canvas.drawText(TextUtils.ellipsize(artist,artistPaint,w-140f,TextUtils.TruncateAt.END).toString(),w*.5f,top+side+142f,artistPaint)
                 val content=text.trim().take(240)
-                val lyricPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE; textSize=58f; typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD,false) }
+                val lyricPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE; textSize=58f; typeface=Typeface.create(Typeface.DEFAULT,700,false) }
                 val layout=StaticLayout.Builder.obtain(content,0,content.length,lyricPaint,w-180)
                     .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false).setLineSpacing(18f,1f)
                     .setMaxLines(6).setEllipsize(TextUtils.TruncateAt.END).build()
@@ -413,9 +413,10 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
                 try {
                     val out=resolver.openOutputStream(uri) ?: error("无法写入图片")
                     out.use { if (!bmp.compress(Bitmap.CompressFormat.PNG,100,it)) error("图片编码失败") }
+                    values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0)
+                    check(resolver.update(uri,values,null,null)>0) { "无法保存图片" }
                 } catch (t:Throwable) { resolver.delete(uri,null,null); throw t }
-                values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); resolver.update(uri,values,null,null)
-                bmp.recycle()
+                finally { bmp.recycle() }
                 act.runOnUiThread {
                     if (act.isFinishing || act.isDestroyed) { toast("歌词卡片已保存到相册"); return@runOnUiThread }
                     val send=Intent(Intent.ACTION_SEND).apply {

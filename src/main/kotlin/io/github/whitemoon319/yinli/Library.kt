@@ -25,18 +25,18 @@ internal fun web(url: String, limit: Int = 1100000): ByteArray {
         if (url.contains("kuwo.cn/")) conn.setRequestProperty("Referer", "https://www.kuwo.cn/")
         if (url.contains("music.163.com/")) conn.setRequestProperty("Referer", "https://music.163.com/")
         require(conn.responseCode in 200..299)
-        return conn.inputStream.use { input ->
-            val result = java.io.ByteArrayOutputStream()
-            val tmp = ByteArray(16384)
-            while (true) {
-                val n = input.read(tmp)
-                if (n < 0) break
-                require(result.size() + n <= limit)
-                result.write(tmp, 0, n)
-            }
-            result.toByteArray()
-        }
+        return conn.inputStream.use { it.readLimited(limit) }
     } finally { conn.disconnect() }
+}
+internal fun java.io.InputStream.readLimited(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(16384)
+    while (true) {
+        val n = read(buffer)
+        if (n < 0) return out.toByteArray()
+        require(n > 0 && n <= limit - out.size()) { "文件过大或读取失败" }
+        out.write(buffer, 0, n)
+    }
 }
 internal fun stamp(ms: Long): String {
     val n = ms.coerceAtLeast(0)
@@ -55,21 +55,23 @@ internal object Krc {
         if (bytes.size < 8 || bytes[0] != 'k'.code.toByte() || bytes[1] != 'r'.code.toByte() || bytes[2] != 'c'.code.toByte() || bytes[3] != '1'.code.toByte()) return null
         val raw = ByteArray(bytes.size - 4)
         for (i in raw.indices) raw[i] = (bytes[i + 4].toInt() xor key[i % key.size].toInt()).toByte()
-        val data = if (raw.size > 2 && (raw[0].toInt() and 255) == 0x78) runCatching { inflate(raw) }.getOrNull() ?: raw else raw
+        val data = if (raw.size > 2 && (raw[0].toInt() and 255) == 0x78) (runCatching { inflate(raw) }.getOrNull() ?: return null) else raw
         return runCatching { String(data, Charsets.UTF_8) }.getOrNull()
     }
     private fun inflate(src: ByteArray): ByteArray {
         val inflater = java.util.zip.Inflater()
-        inflater.setInput(src)
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(16384)
-        while (!inflater.finished()) {
-            val n = inflater.inflate(buf)
-            if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-            out.write(buf, 0, n)
-        }
-        inflater.end()
-        return out.toByteArray()
+        try {
+            inflater.setInput(src)
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16384)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                require(n > 0 || inflater.finished()) { "KRC 数据不完整" }
+                require(out.size() + n <= 420_000) { "KRC 解压后过大" }
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        } finally { inflater.end() }
     }
     /** 返回 (YRC 文本, LRC 文本)。 */
     fun parse(text: String): Pair<String, String>? {
@@ -172,9 +174,16 @@ internal object Library {
 internal fun NeteaseClient.Result.document(source: String) = JSONObject().put("source", source)
     .put("lrc", lrc.orEmpty()).put("yrc", yrc.orEmpty()).put("cover", coverUrl.orEmpty())
     .put("tlyric", tlyric.orEmpty()).put("romalrc", romalrc.orEmpty())
-internal fun JSONObject.result(): NeteaseClient.Result? = if (txt("lrc").isBlank() && txt("yrc").isBlank()) null else
-    NeteaseClient.Result(txt("lrc"), txt("yrc").ifBlank { null }, txt("cover").ifBlank { null },
+internal fun JSONObject.result(): NeteaseClient.Result? {
+    val yrc = txt("yrc").ifBlank { null }
+    val lrc = txt("lrc").ifBlank {
+        if (yrc == null) return null
+        // Previously imported YRC files may have no line-level fallback.
+        Timing.render(SuperLyricBridge.linesFromYrc(yrc), "lrc")
+    }
+    return NeteaseClient.Result(lrc, yrc, txt("cover").ifBlank { null },
         txt("tlyric").ifBlank { null }, txt("romalrc").ifBlank { null })
+}
 
 internal object Timing {
     fun lines(doc: JSONObject, duration: Long, shift: Long = 0): List<Line> {
@@ -196,33 +205,34 @@ internal object Timing {
     /** 把翻译/音译 LRC 按行起点就近匹配到主歌词行（容差 ±1.2s）。 */
     private fun attachTag(lines: List<Line>, tagged: String?, phonetic: Boolean): List<Line> {
         if (tagged.isNullOrBlank() || lines.isEmpty()) return lines
-        val tags = runCatching { FakeQrc.fromLrc(tagged, 0L) }.getOrDefault(emptyList())
-            .filter { !it.text.isNullOrBlank() }.sortedBy { it.start }
+        val tags = FakeQrc.timedText(tagged)
         if (tags.isEmpty()) return lines
-        var j = 0
-        return lines.map { l ->
-            val existing = if (phonetic) l.phonetic else l.translation
-            if (!existing.isNullOrBlank()) return@map l
-            while (j < tags.size && tags[j].start < l.start - 1200L) j++
-            var best = -1
-            var bestDiff = 1201L
-            var k = j
-            while (k < tags.size && tags[k].start <= l.start + 1200L) {
-                val d = kotlin.math.abs(tags[k].start - l.start)
-                if (d < bestDiff) { bestDiff = d; best = k }
-                k++
+        // Match from the subtitle side so a fast preceding line cannot take an exact match.
+        val ordered = lines.sortedBy { it.start }
+        val distance = LongArray(ordered.size) { 1201L }
+        val labels = arrayOfNulls<String>(ordered.size)
+        var i = 0
+        for (tag in tags) {
+            while (i < ordered.lastIndex && kotlin.math.abs(ordered[i+1].start-tag.start) <=
+                kotlin.math.abs(ordered[i].start-tag.start)) i++
+            val delta = kotlin.math.abs(ordered[i].start-tag.start)
+            if (delta in 0 until distance[i]) {
+                distance[i] = delta
+                labels[i] = tag.text.trim().take(200)
             }
-            if (best < 0) return@map l
-            val tag = tags[best].text.trim().take(200).takeIf { it.isNotEmpty() } ?: return@map l
-            j = best + 1
-            if (phonetic) Line(l.text, l.start, l.end, l.words, l.translation, tag)
+        }
+        return ordered.mapIndexed { index, l ->
+            val tag = labels[index] ?: return@mapIndexed l
+            val existing = if (phonetic) l.phonetic else l.translation
+            if (!existing.isNullOrBlank()) l
+            else if (phonetic) Line(l.text, l.start, l.end, l.words, l.translation, tag)
             else Line(l.text, l.start, l.end, l.words, tag, l.phonetic)
         }
     }
 
     fun shiftText(text: String?, shift: Long): String? {
         if (text.isNullOrBlank() || shift == 0L) return text
-        val lines = runCatching { FakeQrc.fromLrc(text, 0L) }.getOrDefault(emptyList())
+        val lines = FakeQrc.timedText(text)
         if (lines.isEmpty()) return text
         return buildString {
             lines.forEach { append(stamp((it.start + shift).coerceAtLeast(0))).append(it.text).append('\n') }

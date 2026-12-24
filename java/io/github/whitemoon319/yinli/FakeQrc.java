@@ -55,7 +55,7 @@ final class FakeQrc {
         }
     }
 
-    private static final class Raw {
+    static final class Raw {
         final long start;
         final String text;
 
@@ -65,50 +65,60 @@ final class FakeQrc {
         }
     }
 
+    // Translation and pronunciation only need timestamps, never estimated words.
+    static List<Raw> timedText(String lrc) {
+        long offset = 0;
+        Matcher om = OFFSET_TAG.matcher(lrc);
+        if (om.find()) {
+            try {
+                offset = Long.parseLong(om.group(1));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        ArrayList<Raw> raws = new ArrayList<>();
+        long expanded = 0;
+        for (String rawLine : lrc.split("\\r?\\n")) {
+            String line = rawLine;
+            if (line == null) continue;
+            Matcher m = TIME_TAG.matcher(line);
+            ArrayList<Long> times = new ArrayList<>();
+            int lastEnd = 0;
+            while (m.find()) {
+                Long ts = parseTime(m);
+                if (ts != null) times.add(ts);
+                lastEnd = m.end();
+            }
+            if (times.isEmpty()) continue;
+            String text = line.substring(lastEnd).trim();
+            if (text.isEmpty()) continue;
+            // A repeated timestamp expands the same text into multiple word timelines.
+            expanded += (long) times.size() * text.length();
+            if (expanded > 420_000 || raws.size() + times.size() > 6000) return new ArrayList<>();
+            for (Long ts : times) raws.add(new Raw(ts + offset, text));
+        }
+
+
+        raws.sort(Comparator.comparingLong(r -> r.start));
+
+        // 去掉完全重复的（同时间同文本）
+        ArrayList<Raw> uniq = new ArrayList<>();
+        for (Raw r : raws) {
+            if (!uniq.isEmpty()) {
+                Raw p = uniq.get(uniq.size() - 1);
+                if (p.start == r.start && p.text.equals(r.text)) continue;
+            }
+            uniq.add(r);
+        }
+        return uniq;
+    }
+
     /** 把 LRC 文本解析成带假逐字的行列表；没有任何时间行时返回空列表。 */
     static List<Ln> fromLrc(String lrc, long songDurationMs) {
         ArrayList<Ln> out = new ArrayList<>();
         if (lrc == null) return out;
         try {
-            long offset = 0;
-            Matcher om = OFFSET_TAG.matcher(lrc);
-            if (om.find()) {
-                try {
-                    offset = Long.parseLong(om.group(1));
-                } catch (Throwable ignored) {
-                }
-            }
-
-            ArrayList<Raw> raws = new ArrayList<>();
-            for (String rawLine : lrc.split("\\r?\\n")) {
-                String line = rawLine;
-                if (line == null) continue;
-                Matcher m = TIME_TAG.matcher(line);
-                ArrayList<Long> times = new ArrayList<>();
-                int lastEnd = 0;
-                while (m.find()) {
-                    Long ts = parseTime(m);
-                    if (ts != null) times.add(ts);
-                    lastEnd = m.end();
-                }
-                if (times.isEmpty()) continue;
-                String text = line.substring(lastEnd).trim();
-                if (text.isEmpty()) continue;
-                for (Long ts : times) raws.add(new Raw(ts + offset, text));
-            }
-            if (raws.isEmpty()) return out;
-
-            raws.sort(Comparator.comparingLong(r -> r.start));
-
-            // 去掉完全重复的（同时间同文本）
-            ArrayList<Raw> uniq = new ArrayList<>();
-            for (Raw r : raws) {
-                if (!uniq.isEmpty()) {
-                    Raw p = uniq.get(uniq.size() - 1);
-                    if (p.start == r.start && p.text.equals(r.text)) continue;
-                }
-                uniq.add(r);
-            }
+            List<Raw> uniq = timedText(lrc);
             int n = uniq.size();
             for (int i = 0; i < n; i++) {
                 Raw cur = uniq.get(i);
