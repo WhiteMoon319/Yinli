@@ -31,16 +31,24 @@ final class NeteaseClient {
     private static final String UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-    /** 一次取词的结果：lrc 一定有（否则不缓存），yrc 可能为 null，coverUrl 可能为 null */
+    /** 一次取词的结果：lrc 一定有（否则不缓存），yrc/tlyric/romalrc/coverUrl 可能为 null */
     static final class Result {
         final String lrc;
         final String yrc;
         final String coverUrl;
+        final String tlyric;
+        final String romalrc;
 
         Result(String lrc, String yrc, String coverUrl) {
+            this(lrc, yrc, coverUrl, null, null);
+        }
+
+        Result(String lrc, String yrc, String coverUrl, String tlyric, String romalrc) {
             this.lrc = lrc;
             this.yrc = yrc;
             this.coverUrl = coverUrl;
+            this.tlyric = tlyric;
+            this.romalrc = romalrc;
         }
     }
 
@@ -177,9 +185,9 @@ final class NeteaseClient {
 
     static Result fetchById(long id) {
         try {
-            String lrc = fetchLegacyLrc(id);
-            if (lrc == null || lrc.trim().isEmpty()) return null;
-            return new Result(lrc, fetchV1Yrc(id), fetchCoverUrl(id));
+            String[] bundle = fetchLegacyLrcBundle(id);
+            if (bundle == null || bundle[0].trim().isEmpty()) return null;
+            return new Result(bundle[0], fetchV1Yrc(id), fetchCoverUrl(id), bundle[1], bundle[2]);
         } catch (Throwable t) {
             Utils.log("netease fetchById " + id + " failed: " + t);
             return null;
@@ -204,7 +212,8 @@ final class NeteaseClient {
         }
     }
 
-    private static String fetchLegacyLrc(long id) throws Exception {
+    /** 一次请求取回 lrc + 翻译(tlyric) + 音译(romalrc)，后两项可能为 null。 */
+    private static String[] fetchLegacyLrcBundle(long id) throws Exception {
         String url = "https://music.163.com/api/song/lyric?id=" + id + "&lv=1&kv=1&tv=-1&rv=1";
         String body = httpGet(url);
         if (body == null || body.isEmpty()) return null;
@@ -212,6 +221,16 @@ final class NeteaseClient {
         JSONObject lrc = root.optJSONObject("lrc");
         if (lrc == null) return null;
         String text = lrc.optString("lyric", "");
+        if (text.trim().isEmpty()) return null;
+        String trans = optLyric(root, "tlyric");
+        String roma = optLyric(root, "romalrc");
+        return new String[]{text, trans, roma};
+    }
+
+    private static String optLyric(JSONObject root, String key) {
+        JSONObject obj = root.optJSONObject(key);
+        if (obj == null) return null;
+        String text = obj.optString("lyric", "");
         return text.trim().isEmpty() ? null : text;
     }
 

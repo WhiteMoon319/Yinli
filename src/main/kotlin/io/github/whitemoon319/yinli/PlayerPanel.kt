@@ -8,6 +8,10 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.text.TextUtils
 import android.view.*
 import android.widget.*
@@ -337,7 +341,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     }
     private fun actions(text:String) {
         if (!options.enabled("lyricActions") || text.isBlank()) return
-        menu(text,listOf("复制歌词","翻译此行","分享此行")) { idx ->
+        menu(text,listOf("复制歌词","翻译此行","分享此行","生成歌词卡片")) { idx ->
             when(idx) {
                 0 -> { act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("歌词",text)); toast("已复制") }
                 1 -> {
@@ -348,9 +352,81 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
                         }
                     }
                 }
-                else -> act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"$text\n《${song.title}》 ${song.artist}"),"分享歌词"))
+                2 -> act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"$text\n《${song.title}》 ${song.artist}"),"分享歌词"))
+                else -> shareCard(text)
             }
         }
+    }
+    private fun shareCard(text:String) {
+        val title=song.title.ifBlank { "正在播放" }
+        val artist=song.artist
+        val accent=song.accent
+        val source=song.cover
+        toast("正在生成歌词卡片…")
+        Thread {
+            try {
+                val w=1080; val h=1440
+                val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+                val canvas=Canvas(bmp)
+                val backdrop=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader=LinearGradient(0f,0f,0f,h.toFloat(),intArrayOf(mix(accent,0xff141821.toInt(),.45f),0xff0b0f14.toInt(),0xff080b10.toInt()),floatArrayOf(0f,.55f,1f),Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f,0f,w.toFloat(),h.toFloat(),backdrop)
+                val halo=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader=RadialGradient(w*.5f,h*.17f,w*.58f,alpha(accent,95),alpha(accent,0),Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f,0f,w.toFloat(),h*.7f,halo)
+                val side=430f; val left=(w-side)*.5f; val top=110f
+                val coverRect=RectF(left,top,left+side,top+side)
+                val cover=source?.takeIf { !it.isRecycled }?.let { b ->
+                    runCatching { if (b.config==Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888,false) else b }.getOrNull()
+                }
+                if (cover!=null) {
+                    val clip=Path().apply { addRoundRect(coverRect,48f,48f,Path.Direction.CW) }
+                    val saved=canvas.save(); canvas.clipPath(clip)
+                    canvas.drawBitmap(cover,null,coverRect,Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap=true })
+                    canvas.restoreToCount(saved)
+                } else {
+                    canvas.drawRoundRect(coverRect,48f,48f,Paint(Paint.ANTI_ALIAS_FLAG).apply { color=alpha(accent,200) })
+                }
+                canvas.drawRoundRect(coverRect,48f,48f,Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE; strokeWidth=2f; color=0x40ffffff })
+                val titlePaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE; textSize=54f; typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD,false); textAlign=Paint.Align.CENTER }
+                canvas.drawText(title.take(24),w*.5f,top+side+88f,titlePaint)
+                val artistPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=0xb8ffffff.toInt(); textSize=34f; typeface=Typeface.create(Typeface.DEFAULT,Typeface.NORMAL,false); textAlign=Paint.Align.CENTER }
+                canvas.drawText(artist.take(36),w*.5f,top+side+142f,artistPaint)
+                val content=text.trim().take(240)
+                val lyricPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE; textSize=58f; typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD,false) }
+                val layout=StaticLayout.Builder.obtain(content,0,content.length,lyricPaint,w-180)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false).setLineSpacing(18f,1f)
+                    .setMaxLines(6).setEllipsize(TextUtils.TruncateAt.END).build()
+                canvas.save(); canvas.translate(90f,770f); layout.draw(canvas); canvas.restore()
+                val footer=TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=0x80ffffff.toInt(); textSize=28f; textAlign=Paint.Align.CENTER }
+                canvas.drawText("音璃 · QQ音乐增强",w*.5f,h-72f,footer)
+                val values=ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME,"yinli-lyric-${System.currentTimeMillis()}.png")
+                    put(MediaStore.Images.Media.MIME_TYPE,"image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/Yinli")
+                    put(MediaStore.Images.Media.IS_PENDING,1)
+                }
+                val resolver=act.contentResolver
+                val uri=resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("无法创建图片")
+                try {
+                    val out=resolver.openOutputStream(uri) ?: error("无法写入图片")
+                    out.use { if (!bmp.compress(Bitmap.CompressFormat.PNG,100,it)) error("图片编码失败") }
+                } catch (t:Throwable) { resolver.delete(uri,null,null); throw t }
+                values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); resolver.update(uri,values,null,null)
+                bmp.recycle()
+                act.runOnUiThread {
+                    if (act.isFinishing || act.isDestroyed) { toast("歌词卡片已保存到相册"); return@runOnUiThread }
+                    val send=Intent(Intent.ACTION_SEND).apply {
+                        type="image/png"; putExtra(Intent.EXTRA_STREAM,uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { act.startActivity(Intent.createChooser(send,"分享歌词卡片")) }.onFailure { toast("歌词卡片已保存到相册") }
+                }
+            } catch (t:Throwable) {
+                act.runOnUiThread { toast("生成歌词卡片失败：${t.message?.take(30).orEmpty()}") }
+            }
+        }.start()
     }
     private fun displayLyrics(show:Boolean) {
         if (lyrics==show) return

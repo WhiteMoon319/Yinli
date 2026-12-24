@@ -77,6 +77,7 @@ class SettingsActivity : ComponentActivity() {
     }
     private var overlay by mutableStateOf<(@Composable () -> Unit)?>(null)
     private var coverId = ""
+    private var importId = ""
     private var pending: ByteArray? = null
     private val save = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val bytes = pending
@@ -101,11 +102,39 @@ class SettingsActivity : ComponentActivity() {
             runOnUiThread { change("cover.$id", System.currentTimeMillis()); toast("已替换模块封面") }
         }
     }
+    private val lyricsFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = importId
+        if (uri != null && validKey.matches(id)) work("正在导入歌词") {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("无法读取文件")
+            require(bytes.size in 1..420000) { "歌词文件过大" }
+            val text = Utils.decodeText(bytes)?.trim().orEmpty()
+            importText(id, text, json(prefs().getString("song", null)).optLong("duration"))
+        }
+    }
+    private fun importText(id: String, text: String, duration: Long) {
+        require(text.length in 5..420000) { "歌词文本为空或过大" }
+        val isYrc = Regex("(?m)^\\[\\d+,\\d+]").containsMatchIn(text)
+        val doc = JSONObject().put("source", "手动导入").put("cover", "")
+        if (isYrc) doc.put("lrc", "").put("yrc", text) else doc.put("lrc", text).put("yrc", "")
+        val lines = Timing.lines(doc, duration)
+        require(lines.isNotEmpty()) { "没有识别到时间轴，请确认是 LRC 或 YRC 歌词" }
+        record("manual", id).store(doc.toString().toByteArray())
+        runOnUiThread { change("manual.$id", System.currentTimeMillis()); toast("已绑定，下次加载该曲时替换原生歌词") }
+    }
+    private fun pasteLyrics(id: String, duration: Long) {
+        val text = runCatching {
+            val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+            clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty().trim()
+        }.getOrDefault("")
+        if (text.length !in 5..420000) { toast("剪贴板没有可用的 LRC 或 YRC 歌词"); return }
+        work("正在导入歌词") { importText(id, text, duration) }
+    }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         settings = options()
         page = state?.getString("page").orEmpty()
         coverId = state?.getString("cover").orEmpty()
+        importId = state?.getString("import").orEmpty()
         if (page.isBlank() && intent.getStringExtra("section") == "song") page = "当前歌曲"
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (overlay != null) overlay = null else if (page.isNotEmpty()) page = "" else finish() }
@@ -118,7 +147,7 @@ class SettingsActivity : ComponentActivity() {
         if (intent.getStringExtra("section") == "song") page = "当前歌曲"
     }
     override fun onSaveInstanceState(out: Bundle) {
-        out.putString("page", page); out.putString("cover", coverId); super.onSaveInstanceState(out)
+        out.putString("page", page); out.putString("cover", coverId); out.putString("import", importId); super.onSaveInstanceState(out)
     }
     override fun onDestroy() { prefs().unregisterOnSharedPreferenceChangeListener(changes); io.shutdownNow(); super.onDestroy() }
     override fun onPause() {
@@ -377,6 +406,8 @@ class SettingsActivity : ComponentActivity() {
             row("歌词来源", if (settings.has("manual.$id")) "手动指定" else current)
             if (!settings.has("manual.$id")) row("重新自动匹配", "先读取本地和当前播放的歌词，再尝试所选音源", { change("retry",System.currentTimeMillis()) })
             row("手动匹配", "自动匹配不准确时可指定其他版本", { search(id,song) })
+            row("导入歌词文件", "支持 LRC / YRC 文本，编码自动识别", { importId = id; lyricsFile.launch(arrayOf("*/*")) })
+            row("粘贴剪贴板歌词", "从剪贴板读取 LRC / YRC 并绑定当前歌曲", { pasteLyrics(id, song.optLong("duration")) })
             if (settings.has("manual.$id")) row("恢复自动匹配", action = { record("manual", id).delete(); change("manual.$id", null) })
             row("导出歌词", "支持 LRC、YRC、明文 QRC。缺少逐字数据时按字估算。", { choice("导出格式", listOf("LRC", "YRC", "QRC")) { export(id, song, listOf("lrc", "yrc", "qrc")[it]) } })
         }
@@ -402,7 +433,7 @@ class SettingsActivity : ComponentActivity() {
                         Icon(MiuixIcons.Back,"返回",Modifier.size(25.dp),tint=MiuixTheme.colorScheme.onSurface)
                     }
                 },actions={
-                    if (busy.isNotBlank() || page.isEmpty()) Text(busy.ifBlank { "2.0 β8" },Modifier.padding(end=20.dp),color=MiuixTheme.colorScheme.primary,fontSize=14.sp)
+                    if (busy.isNotBlank() || page.isEmpty()) Text(busy.ifBlank { appVersion().let { if (it.isBlank()) "音璃" else "v$it" } },Modifier.padding(end=20.dp),color=MiuixTheme.colorScheme.primary,fontSize=14.sp)
                 })
             }) { insets ->
                 Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).overScrollVertical()
@@ -442,7 +473,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                     "播放页与歌词" -> {
                         group("播放器") { toggle("player", "音璃播放页", "长按歌名编辑歌曲，右上角更多可切回原生界面。"); toggle("breathing", "封面呼吸"); toggle("audio", "显示音频参数"); order("actions", "播放按钮", actionNames, actionNames.joinToString(",")) }
-                        group("点封面或左滑看歌词，右滑返回") { toggle("glow", "逐字发光"); toggle("spring", "弹簧滚动"); number("lineBlur", "远处歌词模糊", 1, 0..10, 1) }
+                        group("点封面或左滑看歌词，右滑返回") { toggle("glow", "逐字发光"); toggle("spring", "弹簧滚动"); number("lineBlur", "远处歌词模糊", 1, 0..10, 1); toggle("trans", "显示翻译歌词"); toggle("roma", "显示音译歌词") }
                     }
                     "手势" -> {
                         group("底栏") { toggle("doubleTop", "双击当前标签回到顶部"); toggle("swipeUp", "上滑迷你播放器打开播放页") }

@@ -26,7 +26,7 @@ internal fun keyFor(text: String): String = MessageDigest.getInstance("SHA-256")
 internal fun json(s: String?) = runCatching { JSONObject(s.orEmpty()) }.getOrElse { JSONObject() }
 internal fun JSONObject.txt(k: String, default: String = "") = optString(k, default).takeUnless { it == "null" } ?: default
 internal fun JSONObject.enabled(k: String) = optBoolean(k, k in defaultOn)
-private val defaultOn = setOf("edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic")
+private val defaultOn = setOf("edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic", "trans", "roma")
 internal fun JSONObject.order(k: String, default: String = "") = txt(k, default).split(',', '，', '、', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 internal fun Context.prefs() = getSharedPreferences("yinli2", Context.MODE_PRIVATE)
 internal fun Context.options() = json(prefs().getString("options", null))

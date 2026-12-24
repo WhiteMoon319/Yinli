@@ -99,15 +99,18 @@ internal object Library {
 
 internal fun NeteaseClient.Result.document(source: String) = JSONObject().put("source", source)
     .put("lrc", lrc.orEmpty()).put("yrc", yrc.orEmpty()).put("cover", coverUrl.orEmpty())
+    .put("tlyric", tlyric.orEmpty()).put("romalrc", romalrc.orEmpty())
 internal fun JSONObject.result(): NeteaseClient.Result? = if (txt("lrc").isBlank() && txt("yrc").isBlank()) null else
-    NeteaseClient.Result(txt("lrc"), txt("yrc").ifBlank { null }, txt("cover").ifBlank { null })
+    NeteaseClient.Result(txt("lrc"), txt("yrc").ifBlank { null }, txt("cover").ifBlank { null },
+        txt("tlyric").ifBlank { null }, txt("romalrc").ifBlank { null })
 
 internal object Timing {
     fun lines(doc: JSONObject, duration: Long, shift: Long = 0): List<Line> {
         val original = doc.txt("yrc").takeIf { it.isNotBlank() }?.let { SuperLyricBridge.linesFromYrc(it) }
-        val raw = original?.takeIf { it.isNotEmpty() } ?: FakeQrc.fromLrc(doc.txt("lrc"), duration).map { l ->
+        val base = original?.takeIf { it.isNotEmpty() } ?: FakeQrc.fromLrc(doc.txt("lrc"), duration).map { l ->
             Line(l.text, l.start, l.end, l.words.map { w -> Word(w.text, w.start, w.start + w.dur) }, null, null)
         }
+        val raw = attachTag(attachTag(base, doc.txt("tlyric"), false), doc.txt("romalrc"), true)
         if (shift == 0L) return raw
         return raw.map { l ->
             val start = (l.start + shift).coerceAtLeast(0)
@@ -115,6 +118,42 @@ internal object Timing {
                 val a = (w.start + shift).coerceAtLeast(0)
                 Word(w.text, a, (w.end + shift).coerceAtLeast(a + 1))
             }, l.translation, l.phonetic)
+        }
+    }
+
+    /** 把翻译/音译 LRC 按行起点就近匹配到主歌词行（容差 ±1.2s）。 */
+    private fun attachTag(lines: List<Line>, tagged: String?, phonetic: Boolean): List<Line> {
+        if (tagged.isNullOrBlank() || lines.isEmpty()) return lines
+        val tags = runCatching { FakeQrc.fromLrc(tagged, 0L) }.getOrDefault(emptyList())
+            .filter { !it.text.isNullOrBlank() }.sortedBy { it.start }
+        if (tags.isEmpty()) return lines
+        var j = 0
+        return lines.map { l ->
+            val existing = if (phonetic) l.phonetic else l.translation
+            if (!existing.isNullOrBlank()) return@map l
+            while (j < tags.size && tags[j].start < l.start - 1200L) j++
+            var best = -1
+            var bestDiff = 1201L
+            var k = j
+            while (k < tags.size && tags[k].start <= l.start + 1200L) {
+                val d = kotlin.math.abs(tags[k].start - l.start)
+                if (d < bestDiff) { bestDiff = d; best = k }
+                k++
+            }
+            if (best < 0) return@map l
+            val tag = tags[best].text.trim().take(200).takeIf { it.isNotEmpty() } ?: return@map l
+            j = best + 1
+            if (phonetic) Line(l.text, l.start, l.end, l.words, l.translation, tag)
+            else Line(l.text, l.start, l.end, l.words, tag, l.phonetic)
+        }
+    }
+
+    fun shiftText(text: String?, shift: Long): String? {
+        if (text.isNullOrBlank() || shift == 0L) return text
+        val lines = runCatching { FakeQrc.fromLrc(text, 0L) }.getOrDefault(emptyList())
+        if (lines.isEmpty()) return text
+        return buildString {
+            lines.forEach { append(stamp((it.start + shift).coerceAtLeast(0))).append(it.text).append('\n') }
         }
     }
     fun render(lines: List<Line>, type: String): String = buildString {

@@ -572,7 +572,13 @@ internal object Yinli {
         if (shift == 0L) return input
         val lines = Timing.lines(doc, Songs.duration(song), shift)
         if (lines.isEmpty()) return input
-        return NeteaseClient.Result(Timing.render(lines,"lrc"), if (input.yrc.isNullOrBlank()) null else Timing.render(lines,"yrc"), input.coverUrl)
+        return NeteaseClient.Result(
+            Timing.render(lines,"lrc"),
+            if (input.yrc.isNullOrBlank()) null else Timing.render(lines,"yrc"),
+            input.coverUrl,
+            Timing.shiftText(input.tlyric, shift),
+            Timing.shiftText(input.romalrc, shift)
+        )
     }
     @JvmStatic fun resolve(song: Any): NeteaseClient.Result? {
         val id = identify(song)

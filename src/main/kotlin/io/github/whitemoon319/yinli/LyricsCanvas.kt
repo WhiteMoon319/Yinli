@@ -94,9 +94,10 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         set(value) { if (field!=value) { field=value;invalidate() } }
     private val options = Yinli.config
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(24).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,700,false);color=Color.WHITE }
+    private val paintSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(15).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,450,false);color=Color.WHITE }
     private val empty = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(16).toFloat(); color=0xbdffffff.toInt();textAlign=Paint.Align.CENTER }
     // Each line owns a distance axis. A word split by wrapping is measured once, in pixels.
-    private class Row(val line:Line,val layout:StaticLayout,val y:Float,val offsets:IntArray) {
+    private class Row(val line:Line,val layout:StaticLayout,val sub:StaticLayout?,val y:Float,val offsets:IntArray,val height:Int) {
         val distances=FloatArray(layout.lineCount+1).also { d ->
             for (i in 0 until layout.lineCount) d[i+1]=d[i]+(layout.getLineRight(i)-layout.getLineLeft(i)).coerceAtLeast(0f)
         }
@@ -112,7 +113,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         }
         val clock=WordTimeline(line,edge)
 
-        val center get()=y+layout.height*.5f
+        val center get()=y+height*.5f
     }
     private var original:List<Line> = emptyList()
     private var rows: List<Row> = emptyList()
@@ -169,6 +170,20 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     }
     fun stop() { removeCallbacks(release); dragging=false; dragUntil=0L }
     override fun onDetachedFromWindow() { stop(); nodes.evictAll();super.onDetachedFromWindow() }
+    private fun subText(line:Line):String {
+        val parts=ArrayList<String>(2)
+        val tr=line.translation
+        val ph=line.phonetic
+        if (options.enabled("trans") && !tr.isNullOrBlank()) parts.add(tr.trim())
+        if (options.enabled("roma") && !ph.isNullOrBlank()) parts.add(ph.trim())
+        return parts.joinToString("\n")
+    }
+    private fun drawSub(c:Canvas,row:Row,a:Int) {
+        val sub=row.sub ?: return
+        if (a<=0) return
+        paintSub.color=alpha(Color.WHITE,a)
+        c.save();c.translate(0f,(row.layout.height+dp(4)).toFloat());sub.draw(c);c.restore()
+    }
     private fun layoutRows() {
         lastWidth=width
         if (width<=dp(32)) return
@@ -177,6 +192,9 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         rows=original.asSequence().filter { !it.text.isNullOrBlank() }.sortedBy { it.start }.take(3000).map { line ->
             val text=line.text.orEmpty().trimEnd().take(800)
             val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,width-dp(28)).setIncludePad(false).setLineSpacing(dp(4).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            val secondary=subText(line)
+            val sub=if (secondary.isEmpty()) null else StaticLayout.Builder.obtain(secondary,0,secondary.length,paintSub,width-dp(28)).setIncludePad(false).setLineSpacing(dp(2).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            val total=layout.height+(sub?.let { dp(4)+it.height } ?: 0)
             var at=0
             val tokens=line.words.orEmpty()
             val indices=IntArray(tokens.size+1)
@@ -186,7 +204,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
                 indices[i]=start;at=(start+token.length).coerceAtMost(text.length)
             }
             indices[tokens.size]=text.length
-            val row=Row(line,layout,y,indices);y+=layout.height+dp(23);row
+            val row=Row(line,layout,sub,y,indices,total);y+=total+dp(23);row
         }.toList()
         active=-1;previous=-1
     }
@@ -210,7 +228,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     }
     private fun renderRow(c:Canvas,index:Int,row:Row,falloff:Float) {
         if (blur==null || !c.isHardwareAccelerated || dragging || dragUntil>0 || abs(index-active)<=1 || (previous>=0 && abs(index-previous)<=1)) {
-            paint.color=alpha(Color.WHITE,(falloff*154).toInt());row.layout.draw(c);return
+            paint.color=alpha(Color.WHITE,(falloff*154).toInt());row.layout.draw(c);drawSub(c,row,(falloff*150).toInt());return
         }
         val margin=dp(12)
         val node=nodes.get(index) ?: RenderNode("Yinli lyric").apply {
@@ -223,6 +241,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             try { draw.translate(margin.toFloat(),margin.toFloat());row.layout.draw(draw) } finally { node.endRecording() }
         }
         node.alpha=falloff*.60f;c.drawRenderNode(node)
+        drawSub(c,row,(falloff*128).toInt())
     }
     private val fade=Paint().apply { blendMode=BlendMode.DST_IN }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
@@ -233,7 +252,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         val layout=row.layout
         val position=row.clock.distance(pos)
         if (position==null || !options.enabled("word")) {
-            paint.color=alpha(Color.WHITE,(170f+85f*amount).toInt());layout.draw(c);return
+            paint.color=alpha(Color.WHITE,(170f+85f*amount).toInt());layout.draw(c);drawSub(c,row,(175f+65f*amount).toInt());return
         }
         val softness=(paint.textSize*.88f).coerceAtLeast(4f)
         val hold=row.clock.sustain(pos)
@@ -265,6 +284,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             }
             layout.draw(c);paint.clearShadowLayer();paint.shader=null;c.restoreToCount(save)
         }
+        drawSub(c,row,(190f+45f*amount).toInt())
     }
     override fun onDraw(c:Canvas) {
         super.onDraw(c)
@@ -295,17 +315,18 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         for (i in start until rows.size) {
             val row=rows[i];val top=baseline+row.y
             if (top>height+dp(5)) break
-            if (top+row.layout.height<0) continue
+            if (top+row.height<0) continue
             val lag=if (dragging || !options.enabled("spring")) 0f else (velocity*.010f*(i-active).coerceIn(0,3)).coerceIn(-dp(11).toFloat(),dp(11).toFloat())
             val save=c.save();c.translate(dp(13).toFloat(),top+lag)
             val fractionActive=when(i) {active -> blend;previous -> 1f-blend;else -> 0f}
             val dist=abs(row.center-offset)/height.coerceAtLeast(1)
             val opacity=(1f-dist*1.15f).coerceIn(.24f,.91f)
             val scale=.94f+.06f*fractionActive
-            c.scale(scale,scale,0f,row.layout.height*.5f)
+            c.scale(scale,scale,0f,row.height*.5f)
             if (i==active) current(c,row,blend)
             else if (i==previous) {
                 paint.color=alpha(Color.WHITE,(opacity*154f*blend+255f*(1f-blend)).toInt());row.layout.draw(c)
+                drawSub(c,row,(opacity*130f*blend+225f*(1f-blend)).toInt())
             } else renderRow(c,i,row,opacity)
             c.restoreToCount(save)
         }
