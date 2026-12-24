@@ -162,6 +162,41 @@ public final class LyricsSmoke {
         v.stop();b.recycle();
         System.out.println("PASS four styles, switching, hit targets, progression and seek reproducibility");
     }
+    private static void fullList(Context ctx, File dir) throws Exception {
+        JSONObject config=Yinli.INSTANCE.config;
+        config.put("lyricStyle","spot");
+        long[] seek={-1};
+        LyricsCanvas v=new LyricsCanvas(ctx,t->{seek[0]=t;return Unit.INSTANCE;},s->Unit.INSTANCE);
+        int w=HostUiKt.dp(v,346),h=HostUiKt.dp(v,540);
+        v.layout(0,0,w,h);
+        Bitmap b=Bitmap.createBitmap(346,540,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(b);c.scale(346f/w,540f/h);
+        List<Line> lines=sample();v.update(lines,8910,false);v.draw(c);
+        v.toggleReading();c.drawColor(0xff151e2e);v.draw(c);
+        try(FileOutputStream out=new FileOutputStream(new File(dir,"style-reading.png"))) {
+            b.compress(Bitmap.CompressFormat.PNG,100,out);
+        }
+        long t=SystemClock.uptimeMillis();
+        float back=h-HostUiKt.dp(v,26);
+        touch(v,t,0,back);touch(v,t,1,back);
+        check(!v.getReading() && seek[0]==-1,"return without seeking");
+        List<Line> many=new ArrayList<>();
+        for (int i=0;i<3021;i++) many.add(new Line("第 "+i+" 行",i*1000L,i*1000L+980));
+        v.update(many,2000,false);v.draw(c);
+        for(int i:new int[]{3020,0}) {
+            t+=800;v.toggleReading();v.draw(c);
+            for(int action:new int[]{0,2,1}) {
+                MotionEvent e=MotionEvent.obtain(t,t+action*10,action,w-4,i==0?1:h-1,0);
+                v.onTouchEvent(e);e.recycle();
+            }
+            v.update(many,58000,true);v.draw(c);
+            check(v.getReading(),"browse position retained");
+            touch(v,t+100,0,h*.44f);touch(v,t+100,1,h*.44f);
+            check(seek[0]==i*1000L && !v.getReading(),"rail endpoint "+i+" seek="+seek[0]);
+        }
+        v.stop();b.recycle();
+        System.out.println("PASS 3021 rows, first and last line, reading mode and return");
+    }
     private static void reducedMotion(Context ctx) throws Exception {
         JSONObject config=Yinli.INSTANCE.config;
         List<Line> rows=Collections.singletonList(new Line("测试 / Test",0,4000));
@@ -241,7 +276,7 @@ public final class LyricsSmoke {
                     break;
                 }
             }
-            render(ctx,dir);styles(ctx,dir);reducedMotion(ctx);
+            render(ctx,dir);styles(ctx,dir);reducedMotion(ctx);fullList(ctx,dir);
             if (args.length>1 && "--preview".equals(args[1])) preview(ctx,dir);
             System.exit(0);
         } catch (Throwable error) {error.printStackTrace();System.exit(1);}
