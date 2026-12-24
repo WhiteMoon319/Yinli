@@ -93,8 +93,8 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     var status="正在读取歌词…"
         set(value) { if (field!=value) { field=value;invalidate() } }
     private val options = Yinli.config
-    private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(24).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,700,false);color=Color.WHITE }
-    private val paintSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(15).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,450,false);color=Color.WHITE }
+    private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(options.optInt("lyricSize",24).coerceIn(16,38)).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,700,false);color=Color.WHITE }
+    private val paintSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp((options.optInt("lyricSize",24)*0.62f).roundToInt().coerceAtLeast(12)).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,450,false);color=Color.WHITE }
     private val empty = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize=dp(16).toFloat(); color=0xbdffffff.toInt();textAlign=Paint.Align.CENTER }
     // Each line owns a distance axis. A word split by wrapping is measured once, in pixels.
     private class Row(val line:Line,val layout:StaticLayout,val sub:StaticLayout?,val y:Float,val offsets:IntArray,val height:Int) {
@@ -188,6 +188,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         lastWidth=width
         if (width<=dp(32)) return
         var y=0f
+        val gap=dp(options.optInt("lyricGap",23).coerceIn(10,44))
         nodes.evictAll();initialized=false
         rows=original.asSequence().filter { !it.text.isNullOrBlank() }.sortedBy { it.start }.take(3000).map { line ->
             val text=line.text.orEmpty().trimEnd().take(800)
@@ -204,7 +205,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
                 indices[i]=start;at=(start+token.length).coerceAtMost(text.length)
             }
             indices[tokens.size]=text.length
-            val row=Row(line,layout,sub,y,indices,total);y+=total+dp(23);row
+            val row=Row(line,layout,sub,y,indices,total);y+=total+gap;row
         }.toList()
         active=-1;previous=-1
     }

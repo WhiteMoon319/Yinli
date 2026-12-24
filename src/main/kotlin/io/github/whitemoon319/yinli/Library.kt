@@ -45,6 +45,64 @@ internal fun stamp(ms: Long): String {
 internal fun clock(ms: Long) = stamp(ms).substringBefore('.').drop(1)
 internal fun JSONArray.items() = (0 until length()).mapNotNull { optJSONObject(it) }
 
+/** KuGou KRC: 4 字节 krc1 头 + 16 字节循环 XOR，正文为行/字时间轴文本。 */
+internal object Krc {
+    private val key = byteArrayOf(0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74, 0x47, 0x51, 0x36, 0x31, 0x2d, 0xce.toByte(), 0xd2.toByte(), 0x6e, 0x69)
+    private val lineTag = Regex("^\\[(\\d+),(\\d+)](.*)$")
+    private val wordTag = Regex("<(\\d+),(\\d+)(?:,[^>]*)?>")
+
+    fun decode(bytes: ByteArray): String? {
+        if (bytes.size < 8 || bytes[0] != 'k'.code.toByte() || bytes[1] != 'r'.code.toByte() || bytes[2] != 'c'.code.toByte() || bytes[3] != '1'.code.toByte()) return null
+        val raw = ByteArray(bytes.size - 4)
+        for (i in raw.indices) raw[i] = (bytes[i + 4].toInt() xor key[i % key.size].toInt()).toByte()
+        val data = if (raw.size > 2 && (raw[0].toInt() and 255) == 0x78) runCatching { inflate(raw) }.getOrNull() ?: raw else raw
+        return runCatching { String(data, Charsets.UTF_8) }.getOrNull()
+    }
+    private fun inflate(src: ByteArray): ByteArray {
+        val inflater = java.util.zip.Inflater()
+        inflater.setInput(src)
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16384)
+        while (!inflater.finished()) {
+            val n = inflater.inflate(buf)
+            if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+            out.write(buf, 0, n)
+        }
+        inflater.end()
+        return out.toByteArray()
+    }
+    /** 返回 (YRC 文本, LRC 文本)。 */
+    fun parse(text: String): Pair<String, String>? {
+        val yrc = StringBuilder(); val lrc = StringBuilder(); var count = 0
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            val m = lineTag.matchEntire(line) ?: continue
+            val start = m.groupValues[1].toLongOrNull() ?: continue
+            val dur = m.groupValues[2].toLongOrNull() ?: continue
+            val rest = m.groupValues[3]
+            val tags = wordTag.findAll(rest).toList()
+            if (tags.isEmpty()) continue
+            val words = StringBuilder(); val plain = StringBuilder()
+            for (i in tags.indices) {
+                val tag = tags[i]
+                val from = tag.range.last + 1
+                val to = if (i + 1 < tags.size) tags[i + 1].range.first else rest.length
+                if (from > rest.length || to < from) continue
+                val word = rest.substring(from, to).replace("\n", " ")
+                val off = tag.groupValues[1].toLongOrNull() ?: 0L
+                val wd = tag.groupValues[2].toLongOrNull() ?: 0L
+                words.append('(').append(start + off).append(',').append(wd).append(",0)").append(word)
+                plain.append(word)
+            }
+            if (plain.isBlank()) continue
+            yrc.append('[').append(start).append(',').append(dur).append(']').append(words).append('\n')
+            lrc.append(stamp(start)).append(plain).append('\n')
+            count++
+        }
+        return if (count > 0) yrc.toString() to lrc.toString() else null
+    }
+}
+
 internal object Library {
     fun search(source: String, query: String): List<Match> {
         val q = encoded(query.trim().take(150))
@@ -72,6 +130,7 @@ internal object Library {
 
     fun download(hit: Match): NeteaseClient.Result? {
         if (hit.source == "网易云") return NeteaseClient.fetchById(hit.id.toLong())
+        if (hit.source == "酷狗") runCatching { kugouKrc(hit) }.getOrNull()?.let { return it }
         val text = when (hit.source) {
             "酷狗" -> {
                 val obj = JSONObject(String(web("https://krcs.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8&id=${hit.id}&accesskey=${encoded(hit.access)}")))
@@ -94,6 +153,19 @@ internal object Library {
         val hit = search(source, "$title $artist").map { it to NeteaseClient.score(title, artist, duration, it.title, it.artist, it.duration) }
             .filter { it.second >= 65 }.maxByOrNull { it.second } ?: return null
         return download(hit.first)
+    }
+
+    /** 酷狗 KRC 真逐字：下载加密内容并转成 YRC/LRC，失败时回退普通 LRC。 */
+    private fun kugouKrc(hit: Match): NeteaseClient.Result? {
+        val url = "https://krcs.kugou.com/download?ver=1&client=pc&fmt=krc&charset=utf8&id=${hit.id}&accesskey=${encoded(hit.access)}"
+        val obj = JSONObject(String(web(url)))
+        val content = obj.optString("content", "")
+        if (content.length < 16) return null
+        val bytes = Base64.decode(content, Base64.DEFAULT)
+        val text = Krc.decode(bytes) ?: return null
+        val parsed = Krc.parse(text) ?: return null
+        if (parsed.first.isBlank() || parsed.second.isBlank()) return null
+        return NeteaseClient.Result(parsed.second, parsed.first, null)
     }
 }
 
