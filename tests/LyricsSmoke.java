@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import com.hchen.superlyricapi.model.Line;
+import com.hchen.superlyricapi.model.Word;
 import java.io.*;
 import java.nio.file.Files;
 import java.util.*;
@@ -111,6 +112,114 @@ public final class LyricsSmoke {
             System.out.println("PASS canvas size="+size);
         }
     }
+    private static List<Line> sample() {
+        String[] text={"薄暮","远处的海岸","城市的窗亮了","风吹过空旷的站台","旅途的下一页","晚安，明天见","下一段旅程"};
+        String[] sub={"Dusk","The distant coast","City lights","Wind on the empty platform","The next page","Until tomorrow","A new journey"};
+        List<Line> rows=new ArrayList<>();
+        for(int i=0;i<text.length;i++) {
+            List<Word> words=new ArrayList<>();
+            long t=i*2600L;
+            for(int j=0;j<text[i].length();j++) words.add(new Word(text[i].substring(j,j+1),
+                t+2400*j/text[i].length(),t+2400*(j+1)/text[i].length()));
+            rows.add(new Line(text[i],t,t+2500,words,sub[i],null));
+        }
+        return rows;
+    }
+    private static void styles(Context ctx,File dir) throws Exception {
+        JSONObject config=Yinli.INSTANCE.config;
+        config.put("lyricSize",26).put("lyricGap",26).put("lyricStyle","unknown");
+        List<Line> lines=sample();
+        long[] seek={-1};
+        LyricsCanvas v=new LyricsCanvas(ctx,t->{seek[0]=t;return Unit.INSTANCE;},s->Unit.INSTANCE);
+        int w=HostUiKt.dp(v,346),h=HostUiKt.dp(v,540);
+        v.layout(0,0,w,h);
+        v.setAccent(0xff42d5b6);
+        check(v.getStyle()==LyricStyle.CLASSIC,"unknown style fallback");
+        Bitmap b=Bitmap.createBitmap(346,540,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(b);c.scale(346f/w,540f/h);
+        Set<Integer> hashes=new HashSet<>();
+        int[] pixels=new int[b.getWidth()*b.getHeight()];
+        long firstTap=SystemClock.uptimeMillis();
+        for (LyricStyle style:LyricStyle.values()) {
+            v.switchStyle(style);v.update(lines,8910,false);
+            c.drawColor(0xff141c2c);v.draw(c);
+            b.getPixels(pixels,0,346,0,0,346,540);
+            check(hashes.add(Arrays.hashCode(pixels)),"identical style: "+style);
+            try(FileOutputStream out=new FileOutputStream(new File(dir,"style-"+style.getId()+".png"))) {
+                b.compress(Bitmap.CompressFormat.PNG,100,out);
+            }
+            // Do not let two different menu selections form one synthetic double tap.
+            long t=firstTap+style.ordinal()*600L;seek[0]=-1;
+            float y=h*(style==LyricStyle.SPOT?.44f:style==LyricStyle.POSTER?.43f:.38f);
+            touch(v,t,0,y);touch(v,t,1,y);check(seek[0]==7800,"tap after style switch: "+style+" seek="+seek[0]);
+            v.update(lines,9310,true);c.drawColor(0xff141c2c);v.draw(c);
+            int[] next=new int[pixels.length];b.getPixels(next,0,346,0,0,346,540);
+            check(!Arrays.equals(pixels,next),"word progression: "+style);
+            v.update(lines,8910,false);c.drawColor(0xff141c2c);v.draw(c);
+            b.getPixels(next,0,346,0,0,346,540);
+            check(Arrays.equals(pixels,next),"seek must reproduce the frame: "+style);
+        }
+        v.stop();b.recycle();
+        System.out.println("PASS four styles, switching, hit targets, progression and seek reproducibility");
+    }
+    private static void reducedMotion(Context ctx) throws Exception {
+        JSONObject config=Yinli.INSTANCE.config;
+        List<Line> rows=Collections.singletonList(new Line("测试 / Test",0,4000));
+        int[] pixels=new int[346*540],next=new int[pixels.length];
+        Bitmap target=Bitmap.createBitmap(346,540,Bitmap.Config.ARGB_8888);
+        for (boolean eco:new boolean[]{false,true}) {
+            config.put("eco",eco).put("lyricMotion",eco?100:0).put("lyricStyle","rain");
+            LyricsCanvas v=new LyricsCanvas(ctx,t->Unit.INSTANCE,s->Unit.INSTANCE);
+            check(v.getStyle()==LyricStyle.RAIN,"saved style");
+            int w=HostUiKt.dp(v,346),h=HostUiKt.dp(v,540);
+            v.layout(0,0,w,h);
+            Canvas c=new Canvas(target);c.scale(346f/w,540f/h);
+            v.update(rows,100,false);c.drawColor(0xff141c2c);v.draw(c);
+            target.getPixels(pixels,0,346,0,0,346,540);
+            v.update(rows,2900,true);c.drawColor(0xff141c2c);v.draw(c);
+            target.getPixels(next,0,346,0,0,346,540);
+            check(Arrays.equals(pixels,next),"reduced motion: "+eco);
+            v.stop();
+        }
+        target.recycle();config.remove("eco");config.remove("lyricMotion");
+        System.out.println("PASS saved style, eco and zero motion");
+    }
+    private static void preview(Context ctx, File dir) throws Exception {
+        File frames=new File(dir,"frames");check(frames.mkdir(),"preview output");
+        List<Line> lines=sample();
+        LyricStyle[] styles={LyricStyle.SPOT,LyricStyle.RAIN,LyricStyle.POSTER};
+        LyricsCanvas[] views=new LyricsCanvas[styles.length];
+        int width=320,height=500,step=width+6;
+        Bitmap b=Bitmap.createBitmap(3*step-6,height+44,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(b);
+        android.graphics.Paint label=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        label.setColor(0xfff2f4fa);label.setTextSize(18);label.setTextAlign(android.graphics.Paint.Align.CENTER);
+        for(int i=0;i<3;i++) {
+            LyricsCanvas v=views[i]=new LyricsCanvas(ctx,t->Unit.INSTANCE,s->Unit.INSTANCE);
+            v.layout(0,0,HostUiKt.dp(v,346),HostUiKt.dp(v,540));
+            v.setAccent(0xff42d5b6);v.switchStyle(styles[i]);
+        }
+        long start=SystemClock.uptimeMillis();
+        for(int frame=0;frame<130;frame++) {
+            long wait=start+frame*40-SystemClock.uptimeMillis();
+            if (wait>0) SystemClock.sleep(wait);
+            c.drawColor(0xff0a0f18);
+            for(int i=0;i<3;i++) {
+                LyricsCanvas v=views[i];v.update(lines,5450+frame*40,true);
+                c.drawText(styles[i].getTitle(),step*i+width*.5f,28,label);
+                c.save();c.translate(step*i,44);c.clipRect(0,0,width,height);
+                c.drawColor(0xff141c2c);c.scale((float)width/v.getWidth(),(float)height/v.getHeight());
+                v.draw(c);c.restore();
+            }
+            try(FileOutputStream out=new FileOutputStream(new File(frames,frame+".webp"))) {
+                check(b.compress(Bitmap.CompressFormat.WEBP_LOSSY,82,out),"webp");
+            }
+            if(frame==86) try(FileOutputStream out=new FileOutputStream(new File(dir,"style-preview.png"))) {
+                b.compress(Bitmap.CompressFormat.PNG,100,out);
+            }
+        }
+        b.recycle();for(LyricsCanvas v:views) v.stop();
+    }
     public static void main(String[] args) {
         try {
             File dir=new File(args[0]);
@@ -132,7 +241,8 @@ public final class LyricsSmoke {
                     break;
                 }
             }
-            render(ctx,dir);
+            render(ctx,dir);styles(ctx,dir);reducedMotion(ctx);
+            if (args.length>1 && "--preview".equals(args[1])) preview(ctx,dir);
             System.exit(0);
         } catch (Throwable error) {error.printStackTrace();System.exit(1);}
     }

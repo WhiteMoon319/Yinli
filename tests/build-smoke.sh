@@ -11,7 +11,7 @@ J=build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
 OUT=$(mktemp -d build/lyrics-test-XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/$PKG"
-cp "$K/$PKG/"{Backup,HostUiKt,LibraryKt,LyricsCanvas,PlaybackMode,RecordsKt,Timing,WordTimeline}*.class "$OUT/$PKG/"
+cp "$K/$PKG/"{Backup,HostUiKt,LibraryKt,LyricScene,LyricStyle,LyricsCanvas,PlaybackMode,RecordsKt,Timing,WordTimeline}*.class "$OUT/$PKG/"
 cp "$J/$PKG/"{FakeQrc,NeteaseClient,SuperLyricBridge}*.class "$OUT/$PKG/"
 javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/LyricsSmoke.java
 java -Xmx384m -XX:ActiveProcessorCount=2 -cp "$SDK/build-tools/36.0.0/lib/d8.jar" com.android.tools.r8.D8 --min-api 33 --lib "$ANDROID_JAR" --output build/lyrics-smoke.jar "$OUT/$PKG/"*.class "$KOTLIN_JAR" libs/SuperLyricApi-4.0.jar
