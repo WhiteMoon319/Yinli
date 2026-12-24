@@ -1,20 +1,19 @@
 # 音璃 · QQ音乐增强
 
-音璃（原名「QQ音乐本地歌词」）是一个面向 QQ 音乐 20.7.5.8 / 21.0.7.8 的 LSPosed 模块，基于 **libxposed API 102**，已发布正式版 2.1.3。它为 QQ 音乐加上液态玻璃导航与迷你播放器、独立的竖屏播放页和逐字歌词，同时提供多音源补词、封面增强、界面精简、SuperLyric 歌词同步等功能。
+音璃（原名「QQ音乐本地歌词」）是一个面向 QQ 音乐 20.7.5.8 / 21.0.7.8 的 LSPosed 模块，基于 **libxposed API 102**。它为 QQ 音乐加上液态玻璃导航与迷你播放器、独立的竖屏播放页和逐字歌词，同时提供多音源补词、封面增强、界面精简、SuperLyric 歌词同步等功能。
 
 包名 `io.github.whitemoon319.yinli`（自 2.0-beta17 起从 `io.github.qqmusiclrc` 迁移，旧包名不能直接覆盖，需先卸载旧版或并存安装），签名与旧版一致。
 
 2.1 版适配 QQ 音乐 **21.0.7.8**：类与方法继续在运行时扫描宿主 dex 定位；播放页控制栏、进度条、收起按钮、封面，以及首页顶栏/分类标签/「我的」净化、队列玻璃面板改为运行时遍历 View 树按类型、层级、文本与几何关系发现，不再依赖混淆后的资源 ID。2.1.1 修复发现扫描只按旧 `playEnv` 锚点进入播放接口提取，导致 21.0.7.8 的播放环境/循环次数接口未被扫描、循环次数读取失效的问题。2.1.2 修复 2.1 迁移到运行时视图发现后，播放页「更多操作」与收藏按钮未纳入发现而点按无效的问题：更多按钮取播放控制栏正上方等距图标行的最右项，收藏按钮取右侧中部同尺寸图标，均按视图树结构与几何关系查找。2.1.3 清理桌面内边距里残留的硬编码资源 ID，发现缓存改为原子写入，修正进程判定失败时的兜底，并补充设置 Provider 断连重试与日志写入校验。
 
-## 下载
+## 下载与版本
 
-- **[音璃 2.1.3 安装包](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.1.3)** · 版本号 31 · Android 13 及以上
-  - SHA-256：`eca15246dee5ac43b7e487321f6114f241d849939e63d158886371e09260a211`
-- 旧版安装包与 1.5 基线保存在本机非共享目录。Android 可能拒绝降级，通常先在音璃设置里关闭相应功能即可。卸载音璃会丢失私有目录内的修改与缓存。
+- [下载最新正式版](https://github.com/WhiteMoon319/Yinli/releases/latest) · Android 13 及以上。安装后在 LSPosed 中启用音璃，作用域只勾选 QQ 音乐。
+- 本分支对应 **音璃 2.2（versionCode 32）**。[查看 2.2 更新说明和文件校验值](docs/releases/2.2.md)。安装时请确认下载页的版本号，2.1.3 尚无下文的双语歌词、歌词导入、卡片、备份和 Folia 舞台等功能。
+- `Yinli-2.2.apk` 的 SHA-256 为 `0516a45507cd83de95cf7348ae4eed060ac89703825c06f1d18746270bacf036`。
+- 升级前请保留手动歌词和自定义封面的原始文件。Android 可能拒绝降级，卸载会删除音璃的私有数据。已使用 2.2 的用户可在「音源与缓存」导出备份。
 
 ## 功能
-
-下文介绍主分支的功能。双语歌词、本地导入、KRC 逐字、歌词卡片、备份恢复、检查更新、Folia 歌词舞台和本轮歌词页优化尚未包含在上方的 2.1.3 正式版中。
 
 ### 液态玻璃界面
 
@@ -39,7 +38,7 @@
 - 支持双语歌词：音源提供翻译/音译时显示在主歌词下方，可在「播放页与歌词」分别开关「显示翻译歌词」「显示音译歌词」。
 - 长按歌词菜单新增「生成歌词卡片」：封面、歌名与当前歌词生成竖版分享图，保存到相册 `Pictures/Yinli` 并调用系统分享。
 
-### Folia 歌词舞台（开发版）
+### Folia 歌词舞台
 
 进入「播放页与歌词 → 预览 Folia 舞台」，横滑顶部选样式，点下方歌词跳转。预览使用静默示例。想在 QQ 音乐使用时，启用音璃播放页并设置默认样式，或从歌词页右上角临时切换。
 
@@ -102,13 +101,13 @@
 bash build.sh
 ```
 
-脚本会运行 `./gradlew assembleRelease`，追加 `META-INF/xposed` 元数据并签名，产物为 `build/Yinli.apk`。release 默认启用 R8 压缩与资源压缩。Folia 资源及源码包会增加测试版的体积。
+脚本会运行 `./gradlew assembleRelease`，追加 `META-INF/xposed` 元数据并签名，产物为 `build/Yinli.apk`。release 默认启用 R8 压缩与资源压缩。APK 内包含离线 Folia 资源及可导出的对应源码包。
 
 签名默认读取本机 `/opt/android-sdk/keystore/debug.keystore`，可通过 `KS_FILE`、`KS_PASS`、`KS_ALIAS`、`KEY_PASS` 覆盖。普通环境若没有 `apksign`，脚本会改用 `zipalign` + `apksigner`。本机离线环境可用 `GRADLE_BIN` 指定本地 Gradle。
 
 - `proguard-rules.pro` 保留 LSPosed 入口 `ModuleMain`、Manifest 组件和 SuperLyric API。`isShrinkResources` 已开启。
 - 构建版本、包名与入口见 `build.gradle.kts`、`AndroidManifest.xml` 和 `meta/META-INF/xposed/`。
-- 首次构建后，R8 映射位于 `build/outputs/mapping/release/mapping.txt`，排查崩溃时可用来还原类名与行号。
+- 本次构建生成的 R8 分区映射位于 `build/outputs/mapping/release/mapping.prt`。排查崩溃时请使用对应版本的映射文件。
 
 ## 项目结构
 
@@ -143,7 +142,7 @@ bash build.sh
 - 混淆名自动发现依赖锚点字符串和结构规则；QQ 音乐大版本更新后可能回退到旧硬编码，导致对应 hook 失效，可在 `QqDiscovery.ALGO_VERSION` 与 `TargetDiscovery` 中更新规则。
 - 视图层结构发现依赖控件类型、文本与页面层级（例如标签项、用户名、Hippy 容器等语义类名和布局关系），不依赖资源 ID；若宿主改名或重排这些结构，需要同步调整 `HostViews` / `Decorations`。
 - 歌词同步受 SuperLyric 的标题/时长一致性约束。
-- R8 开启后，release 包内的类名已混淆；排查堆栈需要对应的 `mapping.txt`。
+- R8 开启后，release 包内的类名已混淆；排查堆栈需要对应版本的 R8 映射。
 
 ## 致谢与许可
 

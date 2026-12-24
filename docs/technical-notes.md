@@ -2,6 +2,14 @@
 
 本文汇总 Hook 点、运行时 dex 发现规则、歌词/封面注入、SuperLyric 桥接与早期实测记录。当前版本的安装与功能说明见根目录 [README](../README.md)。
 
+## 音璃 2.2 构建核验
+
+本次构建为 `2.2`（32），APK 记录的源码提交为 `01ea282d11b79c95160d446c21ccf02b81fc7069`。[文件校验值和更新说明](releases/2.2.md)对应这一构建。启动日志中的模块版本改为从 `BuildConfig.VERSION_NAME` 读取，QQ 音乐版本单独记录。
+
+- 与从主仓取得的 2.1.3 正式版 APK 对照，包名、签名证书、权限列表、最低 SDK 33、目标 SDK 35 和 LSPosed 元数据一致。作用域仅含 `com.tencent.qqmusic`。APK 使用 v3 签名并通过对齐检查。
+- 在 Android 17 手机上使用系统包管理器读取候选 APK。确认版本、签名、权限与预览页的非导出状态。`AssetManager` 可直接打开 148 个舞台文件，读取的源码包与独立 ZIP 逐字节一致。从源码包解压后离线安装锁定依赖并重建，全部 149 个舞台文件与 APK 一致，其中包括 `source.zip`。
+- 用本次 release 编译后的类重新打包设备测试，9 项通过。前一版独立预览所用的舞台文件除 `source.zip` 外全部相同。下文的截图和性能数据来自对应段落标注的测试构建。此次只解析了 2.2 的 APK，尚未在手机上覆盖安装该版本或验证 QQ 音乐实播。
+
 ## Folia 歌词舞台
 
 Folia Rear 0.6.5 的 `assets/engine/engine-manifest.json` 列出 15 个模式。音璃按 Folia 上游 `54040f9` 的 `src/types/visualizerModes.ts` 提供 19 种。新增的 `cappella`、`machi`、`metaphor`、`tune` 对应群唱、町景、隐喻、调谐。`folia-classic` 映射到上游 `classic`，保留原来的 `classic` 为音璃经典列表。播放器、音乐检索、音频分析、主题编辑和插件系统不在此次移植范围内。
