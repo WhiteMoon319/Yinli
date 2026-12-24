@@ -254,10 +254,11 @@ final class Targets {
     // ------------------------------------------------------------------ persistence
 
     void save(File file) {
+        File tmp = new File(file.getPath() + ".tmp." + android.os.Process.myPid());
         try {
             File dir = file.getParentFile();
             if (dir != null && !dir.isDirectory()) dir.mkdirs();
-            try (FileOutputStream fo = new FileOutputStream(file);
+            try (FileOutputStream fo = new FileOutputStream(tmp);
                  OutputStreamWriter w = new OutputStreamWriter(fo, StandardCharsets.UTF_8)) {
                 w.write("cacheKey=" + cacheKey + "\n");
                 put(w, "loaderBase", loaderBase);
@@ -317,7 +318,14 @@ final class Targets {
                 put(w, "songIdMethod", songIdMethod);
                 w.flush();
             }
+            // Atomic replace so the other QQ Music process never reads a half-written cache.
+            if (!tmp.renameTo(file)) {
+                if (!file.delete() || !tmp.renameTo(file)) return;
+            }
+            tmp = null;
         } catch (Throwable ignored) {
+        } finally {
+            if (tmp != null) tmp.delete();
         }
     }
 

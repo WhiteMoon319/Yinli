@@ -441,6 +441,7 @@ final class HookInstaller {
             if (pn instanceof String) return !((String) pn).contains(":");
         } catch (Throwable ignored) {
         }
-        return true;
+        // 无法确认进程名时按非主进程处理，避免在 :QQPlayerService 中执行仅限主进程的 hook。
+        return false;
     }
 }

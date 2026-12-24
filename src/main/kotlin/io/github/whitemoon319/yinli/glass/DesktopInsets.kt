@@ -17,7 +17,6 @@ internal class DesktopInsets(private val page: View, private val nav: View) {
     private val paddings = WeakHashMap<ViewGroup, Padding>()
     private val masks = WeakHashMap<View, Rect?>()
     private val empty = Rect()
-    private val parentId by lazy { page.resources.getIdentifier("g0a","id",page.context.packageName) }
     private var pager: ViewGroup? = null
     private var reported = false
     private var nextWalk = 0L
@@ -98,8 +97,8 @@ internal class DesktopInsets(private val page: View, private val nav: View) {
             val reserve = layout.height - p.bottom - (lp?.bottomMargin ?: 0)
             // After a system-inset change QQ can restore its 27.5dp padding in the
             // same traversal that changes the pager margin. The measured gap can be
-            // one layout behind. Limit the adjustment to the verified desktop parent.
-            val knownParent=parentId>0 && layout.id==parentId
+            // one layout behind. Limit the adjustment to the pager's direct desktop parent.
+            val knownParent = layout.parent === page && p.parent === layout
             if (layout.paddingBottom in 1..(40f * d).roundToInt() &&
                 (abs(reserve-layout.paddingBottom)<=2 || (knownParent && lp?.height==ViewGroup.LayoutParams.MATCH_PARENT))) {
                 inset(layout, 0)
@@ -112,7 +111,7 @@ internal class DesktopInsets(private val page: View, private val nav: View) {
             // MainDesktopFragment can inflate a separate bottomBlackBg sibling after tab switches.
             for (i in 0 until layout.childCount) {
                 val v = layout.getChildAt(i)
-                if ((v.javaClass != View::class.java && v.id != 0x7f0905d2) || v.width != layout.width ||
+                if (v === p || v.width != layout.width ||
                     abs(v.height - nav.height) > 2 * d || abs(v.bottom - layout.height) > 2 * d) continue
                 if (!masks.containsKey(v)) masks[v] = v.clipBounds
                 if (v.clipBounds?.isEmpty != true) v.clipBounds = empty

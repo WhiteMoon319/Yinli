@@ -91,8 +91,10 @@ class SettingsProvider : ContentProvider() {
             }
             "log" -> {
                 // 模块进程（主进程/播放服务）的运行日志，落盘到设置应用私有目录，供完整日志导出。
-                val bytes = extras?.getByteArray("lines") ?: return reply
-                val file = File(ctx.filesDir, "yinli/logs/" + (arg ?: "main") + ".log")
+                val tag = arg ?: return reply
+                require(tag == "main" || tag == "service")
+                val bytes = extras?.getByteArray("lines")?.takeIf { it.isNotEmpty() && it.size <= 512_000 } ?: return reply
+                val file = File(ctx.filesDir, "yinli/logs/" + tag + ".log")
                 file.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
                 try {
                     if (file.length() > 900_000) {

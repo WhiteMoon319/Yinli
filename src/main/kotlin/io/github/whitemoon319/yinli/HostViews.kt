@@ -203,53 +203,49 @@ private fun View.pageIconLeaves(): List<Pair<View, Rect>> {
 }
 
 /**
- * Native "more" action: the rightmost icon in the row of evenly spaced page
- * actions sitting directly above the transport bar (opens QQ Music's own
- * more-options sheet).
+ * Native "more" action and favorite (heart) button discovered from the same
+ * page scan: more is the rightmost icon in the row of evenly spaced page
+ * actions directly above the transport bar; favorite is the right-middle icon
+ * above that row.
  */
-internal fun View.playerMoreButton(): View? {
+private fun View.playerPageActions(): Pair<View?, View?> {
     val page = playerPageRoot() ?: this
     val base = Rect()
-    if (!page.getGlobalVisibleRect(base)) return null
+    if (!page.getGlobalVisibleRect(base)) return null to null
     val rw = base.width()
     val rh = base.height().toFloat()
-    if (rw <= 0 || rh <= 0f) return null
-    val transport = page.playerControls() ?: return null
-    var transportTop = Int.MAX_VALUE
-    for (v in transport.all) {
-        val r = v.rectIn(page) ?: continue
-        if (r.top < transportTop) transportTop = r.top
+    if (rw <= 0 || rh <= 0f) return null to null
+    val icons = page.pageIconLeaves()
+    var more: View? = null
+    var moreTop = Int.MAX_VALUE
+    val transport = page.playerControls()
+    if (transport != null) {
+        var transportTop = Int.MAX_VALUE
+        for (v in transport.all) {
+            val r = v.rectIn(page) ?: continue
+            if (r.top < transportTop) transportTop = r.top
+        }
+        if (transportTop != Int.MAX_VALUE) {
+            val above = icons.filter {
+                val cy = it.second.centerY()
+                cy < transportTop - rh * 0.01f && cy > rh * 0.35f
+            }
+            val rows = ArrayList<MutableList<Pair<View, Rect>>>()
+            for (item in above.sortedBy { it.second.centerY() }) {
+                val row = rows.lastOrNull()
+                if (row != null && abs(item.second.centerY() - row[0].second.centerY()) <= rh * 0.02f) row.add(item)
+                else rows.add(mutableListOf(item))
+            }
+            val row = rows.filter {
+                it.size >= 3 && it.maxOf { p -> p.second.centerX() } - it.minOf { p -> p.second.centerX() } > rw * 0.15f
+            }.maxByOrNull { it[0].second.centerY() }
+            more = row?.maxByOrNull { it.second.centerX() }?.first
+            if (more != null) moreTop = more.rectIn(page)?.top ?: Int.MAX_VALUE
+        }
     }
-    if (transportTop == Int.MAX_VALUE) return null
-    val icons = page.pageIconLeaves().filter {
-        val cy = it.second.centerY()
-        cy < transportTop - rh * 0.01f && cy > rh * 0.35f
-    }
-    if (icons.isEmpty()) return null
-    val rows = ArrayList<MutableList<Pair<View, Rect>>>()
-    for (item in icons.sortedBy { it.second.centerY() }) {
-        val row = rows.lastOrNull()
-        if (row != null && abs(item.second.centerY() - row[0].second.centerY()) <= rh * 0.02f) row.add(item)
-        else rows.add(mutableListOf(item))
-    }
-    val row = rows.filter {
-        it.size >= 3 && it.maxOf { p -> p.second.centerX() } - it.minOf { p -> p.second.centerX() } > rw * 0.15f
-    }.maxByOrNull { it[0].second.centerY() } ?: return null
-    return row.maxByOrNull { it.second.centerX() }?.first
-}
-
-/** Native favorite (heart) button on the right side of the song info. */
-internal fun View.playerFavoriteButton(): View? {
-    val page = playerPageRoot() ?: this
-    val base = Rect()
-    if (!page.getGlobalVisibleRect(base)) return null
-    val rw = base.width().toFloat()
-    val rh = base.height().toFloat()
-    if (rw <= 0f || rh <= 0f) return null
-    val moreTop = page.playerMoreButton()?.let { v -> v.rectIn(page)?.top } ?: Int.MAX_VALUE
-    var best: View? = null
+    var favorite: View? = null
     var bestX = -1f
-    for ((v, r) in page.pageIconLeaves()) {
+    for ((v, r) in icons) {
         val cx = r.centerX().toFloat()
         val cy = r.centerY().toFloat()
         if (cx < rw * 0.72f || cx > rw * 0.99f) continue
@@ -257,11 +253,17 @@ internal fun View.playerFavoriteButton(): View? {
         if (cy > moreTop - rh * 0.04f) continue
         if (cx > bestX) {
             bestX = cx
-            best = v
+            favorite = v
         }
     }
-    return best
+    return more to favorite
 }
+
+/** Native "more" action (opens QQ Music's own more-options sheet). */
+internal fun View.playerMoreButton(): View? = playerPageActions().first
+
+/** Native favorite (heart) button on the right side of the song info. */
+internal fun View.playerFavoriteButton(): View? = playerPageActions().second
 
 /** The widest visible native SeekBar on the player page. */
 internal fun View.playerSeekBar(): SeekBar? {

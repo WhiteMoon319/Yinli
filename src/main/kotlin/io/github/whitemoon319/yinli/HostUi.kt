@@ -23,12 +23,6 @@ import kotlin.math.roundToInt
 internal val View.kind get() = javaClass.simpleName
 internal val View.density get() = resources.displayMetrics.density
 internal fun View.dp(n: Int) = (density * n).roundToInt()
-private val resourceIds = HashMap<String,Int>()
-internal fun View.hostId(name: String): Int = resourceIds.getOrPut(name) { resources.getIdentifier(name,"id", QQ) }
-internal fun View.child(name: String): View? = hostId(name).takeIf { it > 0 }?.let { findViewById(it) }
-/** 按资源 ID 查找；宿主改混淆名时回退到按控件类型/位置的结构查找。 */
-internal fun View.playerChild(id: String, fallback: (View) -> View? = { null }): View? =
-    child(id) ?: runCatching { fallback(this) }.getOrNull()
 internal fun View.visibleNodes(): Sequence<View> = sequence {
     yield(this@visibleNodes)
     if (this@visibleNodes is ViewGroup) for (i in 0 until childCount) {

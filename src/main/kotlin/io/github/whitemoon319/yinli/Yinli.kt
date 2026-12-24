@@ -56,6 +56,7 @@ internal object Yinli {
     private val matching = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val checkCurrent = Runnable { async { songRef?.let { completeLyrics(it) } } }
     private var recentReport = ""
+    private var reloadRetryDelay = 0L
     @Volatile private var targets: Targets? = null
     @JvmStatic fun targets(): Targets? = targets
     private val likeQuery by lazy {
@@ -257,11 +258,17 @@ internal object Yinli {
                 // confirmed preferences, including an explicitly disabled network switch.
                 val mirror = c.getSharedPreferences(if (primary) "yinli_main" else "yinli_service", Context.MODE_PRIVATE)
                 config = json(mirror.getString("last",null))
-                ready=true;main.postDelayed(refresh,4000);finishConfig()
+                ready=true;finishConfig()
                 if (primary) songRef?.let { loadTrack(it,true) }
+            }
+            if (!stopped) {
+                val wait = if (reloadRetryDelay == 0L) 4000L else minOf(30_000L, reloadRetryDelay * 2)
+                reloadRetryDelay = wait
+                main.postDelayed(refresh, wait)
             }
             return
         }
+        reloadRetryDelay = 0L
         val newer = json(raw)
         val old = config
         if (connected && old.toString() == newer.toString()) return
