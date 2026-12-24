@@ -133,8 +133,20 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
         header.item(Glyph(act,"更多").apply {
             contentDescription="播放选项"
             setOnClickListener {
-                val names=buildList { if ("更多" in selectedActions) add("更多操作");add("切回原生播放页") }
-                menu(song.title.ifBlank { "播放选项" },names) { i -> if (names[i]=="更多操作") invoke("更多") else nativePage() }
+                val names=buildList {
+                    if (lyrics) add("歌词样式 · ${words.style.title}")
+                    if ("更多" in selectedActions) add("更多操作")
+                    add("切回原生播放页")
+                }
+                menu(song.title.ifBlank { "播放选项" },names) { i ->
+                    when(names[i]) {
+                        "更多操作" -> invoke("更多")
+                        "切回原生播放页" -> nativePage()
+                        else -> menu("本次播放页的歌词样式",LyricStyle.entries.map {
+                            (if (it==words.style) "✓  " else "")+it.title+"   ·   "+it.detail
+                        }) { words.switchStyle(LyricStyle.entries[it]) }
+                    }
+                }
             }
         },dp(43),dp(46))
         body.item(stage,-1,0,1f)
@@ -483,6 +495,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
             artwork.setImageBitmap(bmp); backdrop.setImageBitmap(bmp); miniCover.setImageBitmap(bmp)
             if (bmp!=null) GlassLog.i("player artwork ${bmp.width}×${bmp.height}")
             val accent=if (options.enabled("dynamic")) song.accent else 0xff41c7aa.toInt()
+            words.setAccent(accent)
             val dark=mix(accent,0xff0c0e16.toInt(),.68f)
             wash.background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(alpha(dark,157),alpha(dark,185),0xf90d111a.toInt()))
             seek.progressTintList=ColorStateList.valueOf(mix(accent,Color.WHITE,.4f))

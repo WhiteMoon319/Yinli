@@ -34,6 +34,15 @@ internal class WordTimeline(line:Line,private val edges:FloatArray) {
         val part=((t-times[i]).toFloat()/(ends[i]-times[i])).coerceIn(0f,1f)
         return edges[i]+(edges[i+1]-edges[i])*part
     }
+    fun sounding(t:Long): Int {
+        val i=index(t)
+        return if (i>=0 && t<ends[i]) i else -1
+    }
+    fun pulse(t:Long, i:Int): Float {
+        if (i !in times.indices || t<times[i] || t>=ends[i]) return 0f
+        val length=ends[i]-times[i]
+        return sin(PI*(t-times[i])/length).toFloat()*(length/220f).coerceAtMost(1f)
+    }
     fun sustain(t:Long):Float {
         val i=index(t)
         if(i<0 || t>=ends[i]) return 0f

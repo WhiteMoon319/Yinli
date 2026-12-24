@@ -121,6 +121,14 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             for (i in points.indices) points[i]=max(if (i==0) 0f else points[i-1],distance(offsets[i]))
         }
         val clock=WordTimeline(line,edge)
+        private fun margin(block:StaticLayout,left:Boolean):Float {
+            var space=block.width.toFloat()
+            for (n in 0 until block.lineCount) {
+                space=min(space,if (left) block.getLineLeft(n) else block.width-block.getLineRight(n))
+            }
+            return space
+        }
+        fun posterSpace(left:Boolean):Float = min(margin(layout,left),sub?.let { margin(it,left) } ?: Float.MAX_VALUE)
 
         // Translation and pronunciation must not move the lead line between verses.
         val anchor get()=y+layout.height*.5f
@@ -133,7 +141,34 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     private var changedAt=0L
     private var transitionMs=340f
     private var stiffness=155f
-    private val ramp=LinearGradient(0f,0f,1f,0f,intArrayOf(Color.WHITE,0xfaffffff.toInt(),0x9bffffff.toInt(),0x86ffffff.toInt()),floatArrayOf(0f,.32f,.77f,1f),Shader.TileMode.CLAMP)
+    var style = LyricStyle.from(options.txt("lyricStyle"))
+        private set
+    private val scene = LyricScene(density)
+    private val motion = if (options.enabled("eco") || !android.animation.ValueAnimator.areAnimatorsEnabled()) 0f
+        else options.optInt("lyricMotion",75).coerceIn(0,100)*.01f
+    private val lift = options.optBoolean("lyricLift",true)
+    private var highlight = scene.highlight(style)
+    private fun gradient() = LinearGradient(0f,0f,1f,0f,
+        intArrayOf(highlight,0xfaffffff.toInt(),0x9bffffff.toInt(),0x86ffffff.toInt()),
+        floatArrayOf(0f,.32f,.77f,1f),Shader.TileMode.CLAMP)
+    private var ramp=gradient()
+    fun setAccent(color:Int) {
+        scene.palette(color)
+        highlight=scene.highlight(style);ramp=gradient();invalidate()
+    }
+    fun switchStyle(next:LyricStyle) {
+        if (style==next) return
+        style=next
+        highlight=scene.highlight(style);ramp=gradient()
+        lastWidth=0
+        update(original,pos,false)
+        invalidate()
+    }
+    private fun alignment(index:Int) = when {
+        style==LyricStyle.SPOT -> Layout.Alignment.ALIGN_CENTER
+        style==LyricStyle.POSTER && index%2==1 -> Layout.Alignment.ALIGN_OPPOSITE
+        else -> Layout.Alignment.ALIGN_NORMAL
+    }
     private val transform=Matrix()
     private val glow=Paint(Paint.ANTI_ALIAS_FLAG).apply { shader=RadialGradient(0f,0f,1f,0x49ffffff,0x00ffffff,Shader.TileMode.CLAMP) }
     private val glowMatrix=Matrix()
@@ -160,7 +195,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     }
     private var cueTime=Long.MIN_VALUE
     private var cueLabel=""
-    private val focusY get()=height*.38f
+    private val focusY get()=height*when(style) { LyricStyle.SPOT -> .44f; LyricStyle.POSTER -> .43f; else -> .38f }
     private fun indexAt(y:Float, nearest:Boolean=false):Int {
         val target=y+offset-focusY
         val found=rows.binarySearchBy(target) { it.y }
@@ -249,11 +284,18 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         var y=0f
         stop()
         nodes.evictAll();initialized=false
-        rows=original.asSequence().filter { !it.text.isNullOrBlank() }.sortedBy { it.start }.take(3000).map { line ->
+        val poster = style==LyricStyle.POSTER
+        paint.typeface=when(style) {
+            LyricStyle.POSTER -> Typeface.create(Typeface.create("sans-serif-condensed",Typeface.BOLD),900,false)
+            LyricStyle.RAIN -> Typeface.create(Typeface.SERIF,600,false)
+            else -> Typeface.create(Typeface.DEFAULT,700,false)
+        }
+        paint.letterSpacing=if (poster) .035f else 0f
+        rows=original.asSequence().filter { !it.text.isNullOrBlank() }.sortedBy { it.start }.take(3000).mapIndexed { index,line ->
             val text=line.text.orEmpty().trimEnd().take(800)
-            val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,width-dp(28)).setIncludePad(false).setLineSpacing(dp(4).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,width-dp(28)).setAlignment(alignment(index)).setIncludePad(false).setLineSpacing(dp(4).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
             val secondary=subText(line)
-            val sub=if (secondary.isEmpty()) null else StaticLayout.Builder.obtain(secondary,0,secondary.length,paintSub,width-dp(28)).setIncludePad(false).setLineSpacing(dp(3).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            val sub=if (secondary.isEmpty()) null else StaticLayout.Builder.obtain(secondary,0,secondary.length,paintSub,width-dp(28)).setAlignment(alignment(index)).setIncludePad(false).setLineSpacing(dp(3).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
             val total=layout.height+(sub?.let { subGap+it.height } ?: 0)
             var at=0
             val tokens=line.words.orEmpty()
@@ -311,10 +353,12 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         val layout=row.layout
         val position=row.clock.distance(pos)
         if (position==null || !options.enabled("word")) {
-            paint.color=alpha(Color.WHITE,(170f+85f*amount).toInt());layout.draw(c);drawSub(c,row,(160f+52f*amount).toInt());return
+            paint.color=alpha(highlight,(170f+85f*amount).toInt());layout.draw(c);drawSub(c,row,(160f+52f*amount).toInt());return
         }
         val softness=(paint.textSize*.88f).coerceAtLeast(4f)
         val hold=row.clock.sustain(pos)
+        val word=if (motion>0f && style!=LyricStyle.CLASSIC) row.clock.sounding(pos) else -1
+        val pulse=row.clock.pulse(pos,word)*motion*amount
         paint.color=Color.WHITE
         val normalAlpha=(238+17*amount).toInt()
         for (n in 0 until layout.lineCount) {
@@ -326,7 +370,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             val edge=(if (dir>0) layout.getLineLeft(n) else layout.getLineRight(n)) + (position-from)*dir
             val distance=position-from
             when {
-                position>to+softness*.5f -> paint.color=alpha(Color.WHITE,normalAlpha)
+                position>to+softness*.5f -> paint.color=alpha(highlight,normalAlpha)
                 position<from-softness*.5f -> paint.color=alpha(Color.WHITE,(normalAlpha*.525f).toInt())
                 else -> {
                     paint.color=alpha(Color.WHITE,normalAlpha)
@@ -341,7 +385,22 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
                     }
                 }
             }
-            layout.draw(c);paint.clearShadowLayer();paint.shader=null;c.restoreToCount(save)
+            // Lift a complete timed word only when its measured segment fits this visual line.
+            // Wrapped or bidirectional runs keep the continuous sweep without splitting glyphs.
+            if (lift && pulse>.01f && dir>0 && word>=0 && row.edge[word]>=from && row.edge[word+1]<=to &&
+                row.edge[word+1]>row.edge[word] && row.offsets[word] in layout.getLineStart(n) until layout.getLineEnd(n) &&
+                !layout.isRtlCharAt(row.offsets[word])) {
+                val left=layout.getLineLeft(n)+row.edge[word]-from
+                val right=layout.getLineLeft(n)+row.edge[word+1]-from
+                val rise=min(density*3.5f,paint.textSize*.12f)*pulse
+                c.save();c.clipOutRect(left,top-paint.textSize,right,bottom+paint.textSize);layout.draw(c);c.restore()
+                c.save();c.clipRect(left,top-paint.textSize,right,bottom+paint.textSize);c.translate(0f,-rise);layout.draw(c);c.restore()
+            } else layout.draw(c)
+            paint.clearShadowLayer();paint.shader=null
+            if (style==LyricStyle.RAIN && motion>0 && distance>0 && position<=to) {
+                scene.trace(c,edge,bottom-2.5f*density,dir,distance,highlight,motion*amount)
+            }
+            c.restoreToCount(save)
         }
         drawSub(c,row,(160f+52f*amount).toInt())
     }
@@ -371,6 +430,10 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         val layer=c.saveLayer(0f,0f,width.toFloat(),height.toFloat(),null)
         val baseline=focusY-offset
         val selected=if (browsing) indexAt(focusY,true) else -1
+        if (style!=LyricStyle.CLASSIC && !browsing) {
+            val energy=if (motion>0f) focus.clock.pulse(pos,focus.clock.sounding(pos))*motion else 0f
+            scene.backdrop(c,style,width.toFloat(),height.toFloat(),focusY,pos,motion,energy)
+        }
         val start=rows.binarySearchBy(-baseline-dp(80)) { it.y }.let { (if (it>=0) it else -it-2).coerceAtLeast(0) }
         for (i in start until rows.size) {
             val row=rows[i];val top=baseline+row.y
@@ -380,9 +443,29 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             val save=c.save();c.translate(inset,top+lag)
             val fractionActive=if (browsing) { if (i==selected) 1f else 0f } else when(i) {active -> blend;previous -> 1f-blend;else -> 0f}
             val dist=abs(row.anchor-offset)/height.coerceAtLeast(1)
-            val opacity=if (browsing) .95f else (1f-dist*.85f).coerceIn(.42f,.94f)
-            val scale=.94f+.06f*fractionActive
-            c.scale(scale,scale,0f,row.layout.height*.5f)
+            val opacity=when {
+                browsing -> .95f
+                style==LyricStyle.SPOT -> (.83f-dist*1.42f).coerceIn(.22f,.83f)
+                style==LyricStyle.POSTER -> (.86f-dist*1.12f).coerceIn(.26f,.86f)
+                else -> (1f-dist*.85f).coerceIn(.42f,.94f)
+            }
+            val poster=style==LyricStyle.POSTER
+            val right=poster && i%2==1
+            val depth=if (browsing) .06f else when(style) {
+                LyricStyle.SPOT -> .06f+.12f*motion
+                LyricStyle.POSTER -> .06f+.17f*motion
+                else -> .06f
+            }
+            val scale=1f-depth*(1f-fractionActive)
+            val pivot=when { style==LyricStyle.SPOT -> row.layout.width*.5f;right -> row.layout.width.toFloat();else -> 0f }
+            if (poster && !browsing && i==active) {
+                c.translate((if (right) -1 else 1)*row.layout.width*.14f*(1f-blend)*motion,0f)
+            }
+            c.scale(scale,scale,pivot,row.layout.height*.5f)
+            if (poster && !browsing && fractionActive>0f) {
+                scene.brackets(c,row.layout.width.toFloat(),row.height.toFloat(),fractionActive,gap)
+                scene.number(c,i,row.layout.width.toFloat(),row.height.toFloat(),row.posterSpace(right),fractionActive)
+            }
             if (i==selected) {
                 val cy=row.layout.height*.5f
                 cueFill.color=Color.WHITE

@@ -550,7 +550,28 @@ class SettingsActivity : ComponentActivity() {
                     }
                     "播放页与歌词" -> {
                         group("播放器") { toggle("player", "音璃播放页", "长按歌名编辑歌曲，右上角更多可切回原生界面。"); toggle("breathing", "封面呼吸"); toggle("audio", "显示音频参数"); order("actions", "播放按钮", actionNames, actionNames.joinToString(",")) }
-                        group("左滑看歌词，拖动预览时间，点行跳转") { toggle("glow", "逐字发光"); toggle("spring", "弹簧滚动"); number("lineBlur", "远处歌词模糊", 1, 0..10, 1); number("lyricSize", "歌词字号", 24, 16..38, 2); number("lyricGap", "歌词行距", 23, 10..44, 1); toggle("trans", "显示翻译歌词"); toggle("roma", "显示音译歌词") }
+                        group("歌词样式与动画") {
+                            val style=LyricStyle.from(settings.txt("lyricStyle"))
+                            row("默认样式 · ${style.title}", "${style.detail}。歌词页右上角可临时切换。", {
+                                choice("默认歌词样式", LyricStyle.entries.map { "${it.title}   ·   ${it.detail}" }) { i ->
+                                    change("lyricStyle",LyricStyle.entries[i].id)
+                                }
+                            })
+                            number("lyricMotion", "舞台动效强度", 75, 0..100, 5, "%")
+                            val lift=settings.optBoolean("lyricLift",true)
+                            row("逐字上浮", "聚光、雨窗和海报支持。省电模式会关闭舞台动效。", {change("lyricLift",!lift)}) {
+                                Switch(checked=lift,onCheckedChange={change("lyricLift",it)})
+                            }
+                            toggle("glow", "逐字发光")
+                            toggle("spring", "弹簧滚动")
+                            number("lineBlur", "远处歌词模糊", 1, 0..10, 1)
+                        }
+                        group("歌词排版") {
+                            number("lyricSize", "歌词字号", 24, 16..38, 2)
+                            number("lyricGap", "歌词行距", 23, 10..44, 1)
+                            toggle("trans", "显示翻译歌词")
+                            toggle("roma", "显示音译歌词")
+                        }
                     }
                     "手势" -> {
                         group("底栏") { toggle("doubleTop", "双击当前标签回到顶部"); toggle("swipeUp", "上滑迷你播放器打开播放页") }
