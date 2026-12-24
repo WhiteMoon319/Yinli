@@ -162,7 +162,7 @@ internal object Yinli {
         if (sink != null) return
         val tag = if (primary) "main" else "service"
         val header = buildString {
-            appendLine("===== 音璃 ${buildVersionName()} · ${if (primary) "主进程" else "播放服务"} · " +
+            appendLine("===== 音璃 ${BuildConfig.VERSION_NAME} · ${if (primary) "主进程" else "播放服务"} · " +
                 java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()))
             appendLine("发现: 歌词=${if (targets.isCoreDiscovered) "完成" else "回退"} 播放页=${targets.playEnvClass} " +
                 "${targets.likeInteractorClass} ${targets.autoCloseClass} ${targets.queueDialogClass}")
@@ -204,11 +204,6 @@ internal object Yinli {
             }, 1200L, 1500L)
         }
     }
-
-    private fun buildVersionName(): String = try {
-        val ctx = context ?: return "2.1.3"
-        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty()
-    } catch (t: Throwable) { "2.1.3" }
 
     private fun attach(attempt: Int) {
         if (stopped) return
