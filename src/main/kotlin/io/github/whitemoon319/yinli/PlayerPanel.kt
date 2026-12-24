@@ -134,12 +134,16 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
             contentDescription="播放选项"
             setOnClickListener {
                 val names=buildList {
-                    if (lyrics) add("歌词样式 · ${words.style.title}")
+                    if (lyrics) {
+                        add("歌词样式 · ${words.style.title}")
+                        if (song.lines.isNotEmpty()) add(if (words.reading) "回到当前歌词" else "浏览全部歌词")
+                    }
                     if ("更多" in selectedActions) add("更多操作")
                     add("切回原生播放页")
                 }
                 menu(song.title.ifBlank { "播放选项" },names) { i ->
                     when(names[i]) {
+                        "浏览全部歌词", "回到当前歌词" -> words.toggleReading()
                         "更多操作" -> invoke("更多")
                         "切回原生播放页" -> nativePage()
                         else -> menu("本次播放页的歌词样式",LyricStyle.entries.map {

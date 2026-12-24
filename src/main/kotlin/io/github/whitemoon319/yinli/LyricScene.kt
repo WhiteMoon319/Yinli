@@ -5,9 +5,9 @@ import kotlin.math.*
 
 internal enum class LyricStyle(val id: String, val title: String, val detail: String) {
     CLASSIC("classic", "经典", "左对齐 · 逐字渐亮"),
-    SPOT("spot", "聚光", "居中 · 光束与浮尘"),
-    RAIN("rain", "雨窗", "左对齐 · 雨滴与流光"),
-    POSTER("poster", "海报", "左右交替 · 序号与切入");
+    SPOT("spot", "聚光", "金色聚光 · 错落排字"),
+    RAIN("rain", "雨窗", "雾面玻璃 · 雨滴与墨迹"),
+    POSTER("poster", "海报", "大小字交错 · 几何线框");
 
     companion object {
         fun from(id: String) = entries.firstOrNull { it.id == id } ?: CLASSIC
@@ -36,6 +36,12 @@ internal class LyricScene(private val d: Float) {
     private var wash = light(tint)
     private val blue = light(0xff6eadff.toInt())
     private val gold = light(0xffffbd86.toInt())
+    private val mist = RadialGradient(0f,0f,1f,intArrayOf(0xffffefc6.toInt(),0xffe6d2ac.toInt(),0x00ffe5bc),
+        floatArrayOf(0f,.52f,1f),Shader.TileMode.CLAMP)
+    fun condensation(c:Canvas,w:Float,y:Float,extent:Float,a:Float) {
+        // Fade continuously across the window, without a rectangular boundary around the phrase.
+        pool(c,mist,w*.49f,y,w*1.13f,extent*1.62f,(215*a).toInt())
+    }
     fun palette(color: Int) {
         if (tint == color) return
         tint = color
@@ -73,10 +79,12 @@ internal class LyricScene(private val d: Float) {
             LyricStyle.CLASSIC -> return
             LyricStyle.SPOT -> {
                 val aim=w*(.50f+.20f*sin(t*.82f)*motion)
-                shaft(c,w*.12f,aim,w,focus*1.48f)
-                shaft(c,w*.88f,w-aim,w,focus*1.48f)
-                pool(c,wash,aim,focus,w*.72f,h*.41f,74+(energy*40).toInt())
-                pool(c,wash,w*.56f,h*.76f,w*.56f,h*.24f,28)
+                c.drawColor(0xaa100c09.toInt())
+                shaft(c,w*.38f,aim,w,focus*1.62f)
+                shaft(c,w*.62f,w-aim,w,focus*1.68f)
+                pool(c,gold,aim,focus,w*.72f,h*.41f,66+(energy*48).toInt())
+                pool(c,wash,w*.56f,h*.76f,w*.56f,h*.24f,24)
+                pool(c,gold,w*.50f,h*.79f,w*.4f,h*.038f,42)
                 if (motion>0f) for (i in 0 until 26) {
                     val x=w*((i*.618034f)%1f)+d*7f*sin(t*.73f+i)*motion
                     val y=h*(1f-((i*.371f+t*(.021f+.005f*(i%5)))%1f))
@@ -88,7 +96,8 @@ internal class LyricScene(private val d: Float) {
                 c.drawColor(0x50203858)
                 pool(c,blue,w*.16f,h*.27f,w*.67f,h*.46f,77)
                 pool(c,wash,w*.83f,h*.68f,w*.65f,h*.39f,70)
-                pool(c,gold,w*.9f,h*.32f,w*.28f,w*.26f,46)
+                pool(c,gold,w*.64f,focus,w*.72f,h*.38f,156)
+                pool(c,gold,w*.19f,focus,w*.45f,h*.24f,128)
                 if (motion>0f) {
                     for (i in 0 until 12) {
                         val r=d*(5f+(i*13%21))
@@ -101,10 +110,12 @@ internal class LyricScene(private val d: Float) {
                         val x=w*((i*.618034f)%1f)-phase*d*8f
                         val y=phase*h
                         val r=d*(.48f+.25f*(i%5))
-                        ink.strokeWidth=r*.64f
-                        ink.color=alpha(0xffd5efff.toInt(),(52*motion).toInt())
+                        ink.strokeWidth=r*1.32f
+                        ink.color=alpha(0xff08111d.toInt(),(123*motion).toInt())
                         c.drawLine(x,y,x+d*1.3f,y-d*(4+i%13),ink)
-                        ink.color=alpha(Color.WHITE,(119*motion).toInt())
+                        ink.color=alpha(0xff07111a.toInt(),(180*motion).toInt())
+                        c.drawCircle(x,y,r*1.45f,ink)
+                        ink.color=alpha(Color.WHITE,(140*motion).toInt())
                         c.drawCircle(x,y,r,ink)
                     }
                 }
