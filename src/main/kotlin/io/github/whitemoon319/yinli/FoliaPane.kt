@@ -17,6 +17,7 @@ import com.hchen.superlyricapi.model.Line
 import org.json.JSONStringer
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.math.abs
@@ -75,13 +76,50 @@ private val stageChunk=Regex("chunk-[A-Z0-9]{8}\\.js")
 private val stageMedia=Regex("media-[A-Z0-9]{8}\\.(png|fpx)")
 internal fun stageAsset(name:String)=name=="index.html" || name=="stage.js" || name=="nebbia-strokes.bin" ||
     stageChunk.matches(name) || stageMedia.matches(name)
-private class StageClient(private val ctx:Context, private val ready:()->Unit, private val lost:()->Unit): WebViewClient() {
+/** One resource lookup per page, on the WebView request thread. Reading public APK
+ * assets does not require launching the settings process or loading its code. */
+internal class StageAssets(private val ctx:Context) {
+    private val assets by lazy {
+        try {
+            if (ctx.packageName==BuildConfig.APPLICATION_ID) ctx.assets
+            else ctx.packageManager.getResourcesForApplication(BuildConfig.APPLICATION_ID).assets
+        } catch (e:Exception) {
+            Log.w("YinliStage","APK resources unavailable: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    fun open(name:String):InputStream? {
+        if (!stageAsset(name)) return null
+        val apk=assets
+        if (apk!=null) try {
+            val stream=apk.open("folia/$name")
+            if (name=="index.html") Log.i("YinliStage","assets=apk")
+            return stream
+        } catch (e:Exception) {
+            Log.w("YinliStage","APK asset $name: ${e.javaClass.simpleName}")
+        }
+        // Keep the caller-checked provider for hosts with limited package visibility.
+        return try {
+            val stream=ctx.contentResolver.openInputStream(Uri.parse("content://$AUTH/folia/$name"))
+            if (stream==null) Log.w("YinliStage","missing provider asset $name")
+            else if (name=="index.html") Log.i("YinliStage","assets=provider")
+            stream
+        } catch (e:Exception) {
+            Log.w("YinliStage","provider asset $name: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+}
+
+private class StageClient(ctx:Context, private val ready:()->Unit, private val lost:()->Unit): WebViewClient() {
+    private val files=StageAssets(ctx)
     override fun shouldOverrideUrlLoading(view:WebView, request:WebResourceRequest)=true
     override fun shouldInterceptRequest(view:WebView, request:WebResourceRequest):WebResourceResponse {
         val url=request.url.toString()
         val name=url.removePrefix(ORIGIN)
-        if (url.startsWith(ORIGIN) && stageAsset(name) && request.method=="GET") {
-            val stream=runCatching { ctx.contentResolver.openInputStream(Uri.parse("content://$AUTH/folia/$name")) }.getOrNull()
+        if (url.startsWith(ORIGIN) && request.method=="GET") {
+            val stream=files.open(name)
             if (stream!=null) {
                 val mime=when(name.substringAfterLast('.')) {
                     "html" -> "text/html"

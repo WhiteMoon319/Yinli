@@ -191,6 +191,33 @@ public final class LyricsSmoke {
         reject(()->FoliaInput.INSTANCE.encode("sonnet",Collections.nCopies(1201,plain),4000L,"x","",""));
         System.out.println("PASS Folia input, styles, relative timing, fallback and escaping");
     }
+    // Optional on-device regression. Run with --stage-apk after installing the candidate.
+    private static void stageApk(Context ctx) throws Exception {
+        Context host=new android.content.ContextWrapper(ctx) {
+            @Override public String getPackageName() { return "com.tencent.qqmusic"; }
+            @Override public android.content.ContentResolver getContentResolver() {
+                throw new AssertionError("stage attempted to start SettingsProvider");
+            }
+        };
+        StageAssets files=new StageAssets(host);
+        for (String bad:Arrays.asList("../index.html","stage.js?x","source.zip","/index.html","chunk-ABCD1234.js/.."))
+            check(files.open(bad)==null,"unsafe path: "+bad);
+        int count=0;
+        String path=ctx.getPackageManager().getApplicationInfo("io.github.whitemoon319.yinli",0).publicSourceDir;
+        try(ZipFile apk=new ZipFile(path)) {
+            for(ZipEntry entry:Collections.list(apk.entries())) {
+                String prefix="assets/folia/";
+                if(!entry.getName().startsWith(prefix) || entry.getName().equals(prefix+"source.zip")) continue;
+                String name=entry.getName().substring(prefix.length());
+                try(InputStream actual=files.open(name);InputStream expected=apk.getInputStream(entry)) {
+                    check(actual!=null && Arrays.equals(actual.readAllBytes(),expected.readAllBytes()),"APK asset: "+name);
+                }
+                count++;
+            }
+        }
+        check(count>0,"empty stage APK");
+        System.out.println("PASS "+count+" stage assets byte for byte with provider forbidden");
+    }
     private static void fullList(Context ctx, File dir) throws Exception {
         JSONObject config=Yinli.INSTANCE.config;
         config.put("lyricStyle","spot");
@@ -305,6 +332,7 @@ public final class LyricsSmoke {
                     break;
                 }
             }
+            if (args.length>1 && "--stage-apk".equals(args[1])) stageApk(ctx);
             render(ctx,dir);styles(ctx,dir);reducedMotion(ctx);fullList(ctx,dir);
             if (args.length>1 && "--preview".equals(args[1])) preview(ctx,dir);
             System.exit(0);
