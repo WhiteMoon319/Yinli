@@ -205,9 +205,9 @@ internal object Yinli {
     }
 
     private fun buildVersionName(): String = try {
-        val ctx = context ?: return "2.1.1"
+        val ctx = context ?: return "2.1.2"
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty()
-    } catch (t: Throwable) { "2.1.1" }
+    } catch (t: Throwable) { "2.1.2" }
 
     private fun attach(attempt: Int) {
         if (stopped) return

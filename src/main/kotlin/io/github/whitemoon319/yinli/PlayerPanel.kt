@@ -25,7 +25,11 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     // 页面根是宿主自己的 TouchEventAwareFrameLayout，和我们的 PlayerPanel 是兄弟节点。
     private val pageRoot:View? by lazy { host.playerPageRoot() }
     private val nativeControls:PlayerControls? by lazy { (pageRoot ?: host).playerControls() }
-    private fun control(name:String):View? = nativeControls?.named(name)
+    private fun control(name:String):View? = nativeControls?.named(name) ?: when(name) {
+        "收藏" -> (pageRoot ?: host).playerFavoriteButton()
+        "更多" -> (pageRoot ?: host).playerMoreButton()
+        else -> null
+    }
     private val nativeSeek:SeekBar? by lazy { (pageRoot ?: host).playerSeekBar() }
     private val backdrop = ImageView(act).apply { scaleType=ImageView.ScaleType.CENTER_CROP; setRenderEffect(RenderEffect.createBlurEffect(dp(48).toFloat(),dp(48).toFloat(),Shader.TileMode.CLAMP)) }
     private val wash = View(act)

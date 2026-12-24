@@ -22,6 +22,7 @@ import kotlin.math.abs
  *     that hosts everything (and is a sibling of our own overlay).
  */
 internal class PlayerControls(private val buttons: List<View>) {
+    val all: List<View> get() = buttons
     val loop: View get() = buttons[0]
     val previous: View get() = buttons[1]
     val play: View get() = buttons[2]
@@ -172,6 +173,94 @@ internal fun View.playerControls(): PlayerControls? {
     }
     walk(page, 0)
     return best?.let { PlayerControls(it) }
+}
+
+/**
+ * Small square icon buttons inside the player page (page actions, favorite,
+ * transport). Hosts wrap them in different containers each release, so match
+ * by type/size/shape/position instead of resource ids.
+ */
+private fun View.pageIconLeaves(): List<Pair<View, Rect>> {
+    if (this !is ViewGroup) return emptyList()
+    val base = Rect()
+    if (!getGlobalVisibleRect(base)) return emptyList()
+    val rw = base.width().toFloat()
+    val rh = base.height().toFloat()
+    if (rw <= 0f || rh <= 0f) return emptyList()
+    val out = ArrayList<Pair<View, Rect>>()
+    for (v in clickableLeaves(this)) {
+        if (!v.isShown || !v.isEnabled) continue
+        val r = v.rectIn(this) ?: continue
+        val w = r.width().toFloat()
+        val h = r.height().toFloat()
+        if (w < rw * 0.06f || w > rw * 0.16f) continue
+        if (h < rh * 0.02f || h > rh * 0.09f) continue
+        val aspect = w / h
+        if (aspect < 0.72f || aspect > 1.35f) continue
+        out.add(v to r)
+    }
+    return out
+}
+
+/**
+ * Native "more" action: the rightmost icon in the row of evenly spaced page
+ * actions sitting directly above the transport bar (opens QQ Music's own
+ * more-options sheet).
+ */
+internal fun View.playerMoreButton(): View? {
+    val page = playerPageRoot() ?: this
+    val base = Rect()
+    if (!page.getGlobalVisibleRect(base)) return null
+    val rw = base.width()
+    val rh = base.height().toFloat()
+    if (rw <= 0 || rh <= 0f) return null
+    val transport = page.playerControls() ?: return null
+    var transportTop = Int.MAX_VALUE
+    for (v in transport.all) {
+        val r = v.rectIn(page) ?: continue
+        if (r.top < transportTop) transportTop = r.top
+    }
+    if (transportTop == Int.MAX_VALUE) return null
+    val icons = page.pageIconLeaves().filter {
+        val cy = it.second.centerY()
+        cy < transportTop - rh * 0.01f && cy > rh * 0.35f
+    }
+    if (icons.isEmpty()) return null
+    val rows = ArrayList<MutableList<Pair<View, Rect>>>()
+    for (item in icons.sortedBy { it.second.centerY() }) {
+        val row = rows.lastOrNull()
+        if (row != null && abs(item.second.centerY() - row[0].second.centerY()) <= rh * 0.02f) row.add(item)
+        else rows.add(mutableListOf(item))
+    }
+    val row = rows.filter {
+        it.size >= 3 && it.maxOf { p -> p.second.centerX() } - it.minOf { p -> p.second.centerX() } > rw * 0.15f
+    }.maxByOrNull { it[0].second.centerY() } ?: return null
+    return row.maxByOrNull { it.second.centerX() }?.first
+}
+
+/** Native favorite (heart) button on the right side of the song info. */
+internal fun View.playerFavoriteButton(): View? {
+    val page = playerPageRoot() ?: this
+    val base = Rect()
+    if (!page.getGlobalVisibleRect(base)) return null
+    val rw = base.width().toFloat()
+    val rh = base.height().toFloat()
+    if (rw <= 0f || rh <= 0f) return null
+    val moreTop = page.playerMoreButton()?.let { v -> v.rectIn(page)?.top } ?: Int.MAX_VALUE
+    var best: View? = null
+    var bestX = -1f
+    for ((v, r) in page.pageIconLeaves()) {
+        val cx = r.centerX().toFloat()
+        val cy = r.centerY().toFloat()
+        if (cx < rw * 0.72f || cx > rw * 0.99f) continue
+        if (cy < rh * 0.3f || cy > rh * 0.75f) continue
+        if (cy > moreTop - rh * 0.04f) continue
+        if (cx > bestX) {
+            bestX = cx
+            best = v
+        }
+    }
+    return best
 }
 
 /** The widest visible native SeekBar on the player page. */
