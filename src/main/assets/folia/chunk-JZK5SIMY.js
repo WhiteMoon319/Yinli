@@ -1,0 +1,1 @@
+import{a as o}from"./chunk-H54HKLXU.js";import{c as r}from"./chunk-OOJM4CTU.js";var e=r(o()),n=(0,e.createContext)(null),a=()=>{let t=(0,e.useContext)(n);return(0,e.useLayoutEffect)(()=>{t?.claim()},[t]),(0,e.useCallback)(()=>t?.drawn(),[t])},s=(0,e.createContext)(!1);export{n as a,a as b};

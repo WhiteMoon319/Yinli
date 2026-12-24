@@ -165,7 +165,10 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     }
     fun switchStyle(next:LyricStyle) {
         if (style==next) return
+        val sameLayout=style.renderer!=null && next.renderer!=null
         style=next
+        // Only the upper stage changes. Preserve the list, its scroll position and cached glyphs.
+        if (sameLayout) return
         highlight=scene.highlight(style);ramp=gradient()
         lastWidth=0
         update(original,pos,false)
@@ -368,7 +371,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         while (lo<hi) { val m=(lo+hi) ushr 1; if (rows[m].line.start<=pos) lo=m+1 else hi=m }
         val index=(lo-1).coerceAtLeast(0)
         if (active!=index) {
-            previous=if (initialized && abs(index-active)==1 && abs(ms-previousPos)<900) active else -1
+            previous=if (!browsing && initialized && abs(index-active)==1 && abs(ms-previousPos)<900) active else -1
             oldExtra=if (previous>=0) extra else 0f
             changedAt=SystemClock.uptimeMillis()
             val interval=(rows.getOrNull(index+1)?.line?.start ?: (ms+2800))- (rows.getOrNull(index)?.line?.start ?: ms)
@@ -376,7 +379,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             stiffness=when { interval<720 -> 430f;interval<1350 -> 274f;else->168f }
             if (previous<0 && initialized && !browsing && abs(index-active)>3) { initialized=false;velocity=0f }
             active=index;contentDescription=rows.getOrNull(index)?.line?.text ?: status;invalidate()
-        } else if (playing || previousPos!=ms || !initialized) invalidate()
+        } else if (!initialized || (!browsing && (previousPos!=ms || playing && style.renderer==null))) invalidate()
         previousPos=ms
     }
     private fun renderRow(c:Canvas,index:Int,row:Row,falloff:Float) {
@@ -398,7 +401,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     private val fade=Paint().apply { blendMode=BlendMode.DST_IN }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
         if (h>0) fade.shader=LinearGradient(0f,0f,0f,h.toFloat(),intArrayOf(0,Color.BLACK,Color.BLACK,0),floatArrayOf(0f,.11f,.82f,1f),Shader.TileMode.CLAMP)
-        if (w!=oldw) post { update(Yinli.track.lines,pos,false) }
+        if (w!=oldw) post { update(original,pos,false) }
     }
     private fun current(c:Canvas,row:Row,amount:Float) {
         val layout=row.layout
@@ -408,7 +411,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         }
         val softness=(paint.textSize*.88f).coerceAtLeast(4f)
         val hold=row.clock.sustain(pos)
-        val word=if (motion>0f && style!=LyricStyle.CLASSIC) row.clock.sounding(pos) else -1
+        val word=if (motion>0f && style.renderer==null && style!=LyricStyle.CLASSIC) row.clock.sounding(pos) else -1
         val pulse=row.clock.pulse(pos,word)*motion*amount
         paint.color=Color.WHITE
         val normalAlpha=(238+17*amount).toInt()
@@ -481,13 +484,13 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         val layer=c.saveLayer(0f,0f,width.toFloat(),height.toFloat(),null)
         val baseline=focusY-offset
         val selected=if (browsing) indexAt(focusY,true) else -1
-        if (style!=LyricStyle.CLASSIC && !browsing) {
+        if (style.renderer==null && style!=LyricStyle.CLASSIC && !browsing) {
             val energy=if (motion>0f) focus.clock.pulse(pos,focus.clock.sounding(pos))*motion else 0f
             scene.backdrop(c,style,width.toFloat(),height.toFloat(),focusY,pos,motion,energy)
         }
         // Expand only the singing phrase. All surrounding rows retain their order and hit areas.
         val room=min(height*.28f, height*.45f-(focus.height-focus.layout.height))
-        extra=if (browsing || style==LyricStyle.CLASSIC || motion==0f) 0f else
+        extra=if (browsing || style.renderer!=null || style==LyricStyle.CLASSIC || motion==0f) 0f else
             phrase.prepare(focus.layout,style,active,room.toInt(),paint.textSize)
         val opening=extra*blend
         val closing=if (previous>=0 && !browsing) oldExtra*(1f-blend) else 0f

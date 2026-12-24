@@ -18,3 +18,11 @@ libs/kotlin-stdlib-*.jar
 .idea/
 *.iml
 .DS_Store
+
+# Folia build tools
+/folia/tools/node_modules/
+/folia/tools/meta.json
+/folia/tools/stage.js
+
+/folia/tools/dist/
+/folia/tools/theme.css

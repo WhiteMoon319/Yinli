@@ -141,6 +141,7 @@ public final class LyricsSmoke {
         int[] pixels=new int[b.getWidth()*b.getHeight()];
         long firstTap=SystemClock.uptimeMillis();
         for (LyricStyle style:LyricStyle.values()) {
+            if (style.getRenderer()!=null) continue;
             v.switchStyle(style);v.update(lines,8910,false);
             c.drawColor(0xff141c2c);v.draw(c);
             b.getPixels(pixels,0,346,0,0,346,540);
@@ -161,6 +162,34 @@ public final class LyricsSmoke {
         }
         v.stop();b.recycle();
         System.out.println("PASS four styles, switching, hit targets, progression and seek reproducibility");
+    }
+    private static void folia() throws Exception {
+        String special="quote \" \n </script> & 表情🌙";
+        Line relative=new Line("测试",3000,3800,Arrays.asList(new Word("测",0,460),new Word("试",460,800)),null,null);
+        Line plain=new Line(special,1100,2700);
+        int count=0;
+        for(LyricStyle style:LyricStyle.values()) {
+            if(style.getRenderer()==null) continue;
+            JSONObject doc=new JSONObject(FoliaInput.INSTANCE.encode(style.getRenderer(),Arrays.asList(relative,plain),4000L,"study",special,"Artist"));
+            check(doc.getString("style").equals(style.getRenderer()) && doc.getString("title").equals(special),"stage metadata");
+            JSONObject first=doc.getJSONArray("lines").getJSONObject(0);
+            check(first.getBoolean("sentenceTimed") && first.getString("fullText").equals(special),"sentence fallback and sorting");
+            JSONObject word=doc.getJSONArray("lines").getJSONObject(1).getJSONArray("words").getJSONObject(1);
+            check(word.getDouble("startTime")==3.46 && word.getDouble("endTime")==3.8,"relative word clock");
+            count++;
+        }
+        check(count==19,"all Folia renderers");
+        Line emptyWord=new Line(special,400,800,Collections.singletonList(new Word("",100,200)),null,null);
+        JSONObject fallback=new JSONObject(FoliaInput.INSTANCE.encode("classic",Arrays.asList(new Line(" ",0,10),emptyWord),900L,"k","",""))
+                .getJSONArray("lines").getJSONObject(0);
+        check(fallback.getString("id").equals("0") && fallback.getBoolean("sentenceTimed") &&
+                fallback.getJSONArray("words").getJSONObject(0).getString("text").equals(special),"empty word fallback");
+        for(String name:Arrays.asList("nebbia-strokes.bin","media-ABC2Z456.png","media-ABC2Z456.fpx","chunk-11223344.js"))
+            check(FoliaPaneKt.stageAsset(name),"stage asset "+name);
+        for(String name:Arrays.asList("source.zip","../stage.js","media-12345678.js","nebbia-strokes.json","media-ABCD1234.fpx?url"))
+            check(!FoliaPaneKt.stageAsset(name),"unexpected stage asset "+name);
+        reject(()->FoliaInput.INSTANCE.encode("sonnet",Collections.nCopies(1201,plain),4000L,"x","",""));
+        System.out.println("PASS Folia input, styles, relative timing, fallback and escaping");
     }
     private static void fullList(Context ctx, File dir) throws Exception {
         JSONObject config=Yinli.INSTANCE.config;
@@ -258,7 +287,7 @@ public final class LyricsSmoke {
     public static void main(String[] args) {
         try {
             File dir=new File(args[0]);
-            timing();backup(dir);
+            timing();backup(dir);folia();
             Looper.prepareMainLooper();
             Class<?> at=Class.forName("android.app.ActivityThread");
             Object thread=at.getMethod("systemMain").invoke(null);

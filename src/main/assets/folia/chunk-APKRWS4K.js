@@ -1,0 +1,1 @@
+var i=/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}\p{Script=Yezidi}]/u,c=new RegExp("\\p{L}","u"),p=r=>{for(let t of r)if(c.test(t))return i.test(t)?"rtl":"ltr";return"ltr"};export{p as a};

@@ -1,0 +1,1 @@
+var t=(e,n,i)=>i===void 0?{type:"number",min:e,max:n}:{type:"number",min:e,max:n,step:i},r={type:"boolean"},o=e=>({type:"choice",options:e});var s=e=>({...e,read:n=>n?.[e.mode]??e.defaults});export{t as a,r as b,o as c,s as d};

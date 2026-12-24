@@ -18,6 +18,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    androidResources { noCompress += listOf("js", "html", "json", "bin", "png", "fpx") }
     buildFeatures { compose = true }
     lint {
         checkReleaseBuilds = false

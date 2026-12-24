@@ -14,7 +14,7 @@
 
 ## 功能
 
-下文介绍主分支的功能。双语歌词、本地导入、KRC 逐字、歌词卡片、备份恢复、检查更新和本轮歌词页优化尚未包含在上方的 2.1.3 正式版中。
+下文介绍主分支的功能。双语歌词、本地导入、KRC 逐字、歌词卡片、备份恢复、检查更新、Folia 歌词舞台和本轮歌词页优化尚未包含在上方的 2.1.3 正式版中。
 
 ### 液态玻璃界面
 
@@ -33,11 +33,24 @@
 - **经典**保留原来的逐字高亮。**聚光**用金色光晕和星芒照亮正在唱的字。**雨窗**在雾面玻璃上逐字显出墨迹。**海报**放大首字，用错落的小字和线框承接后半句。
 - 三种动效只在当前句内展开，保留前后歌词、翻译和音译。适合重排的中日韩短句会按可用空间放大。长句、混排、复杂文字和空间不足时沿用常规换行与高亮。
 - 歌词页右上角「⋯ → 浏览全部歌词」可暂停自动跟随。上下翻阅或沿右侧滚动条快速定位，点任意一句跳转，点「回到当前」只恢复跟随，不改变播放进度。
-- 三种新样式共用「逐字上浮」开关。舞台动效强度默认为 75%，调到 0 或开启省电模式可停用额外动态效果。逐字高亮和弹簧滚动仍由各自的开关控制。
+- 聚光、雨窗和海报共用「逐字上浮」开关。原生样式动效强度默认为 75%，调到 0 或开启省电模式可停用额外动态效果。逐字高亮和弹簧滚动仍由各自的开关控制。
 - 上下拖动时，白色短线标出选中句。点底部「跳至」或直接点歌词即可定位。只浏览不点击，松手约 2.4 秒后会自动回到播放位置。
 - 长按循环图标或模式文字可调用 QQ 音乐原生的单曲限次设置，并显示「循环 N 次 · 第 X 遍」。
 - 支持双语歌词：音源提供翻译/音译时显示在主歌词下方，可在「播放页与歌词」分别开关「显示翻译歌词」「显示音译歌词」。
 - 长按歌词菜单新增「生成歌词卡片」：封面、歌名与当前歌词生成竖版分享图，保存到相册 `Pictures/Yinli` 并调用系统分享。
+
+### Folia 歌词舞台（开发版）
+
+进入「播放页与歌词 → 预览 Folia 舞台」，横滑顶部选样式，点下方歌词跳转。预览使用静默示例。想在 QQ 音乐使用时，启用音璃播放页并设置默认样式，或从歌词页右上角临时切换。
+
+- 支持上游固定版本的 19 种内建歌词样式，包括绘光、雾笺、商籁、流光、心象、云阶、浮名、倾诉、回环、擒纵、镜台、莫奈、凝彩、花火、群唱、町景、隐喻、调谐和静止。
+- 上方是动画，下方是原生逐字歌词、翻译和音译。选择「浏览全部歌词」会收起舞台，点「回到当前」恢复。初次加载期间可先看全词。省电模式、可用高度不足或加载失败时保留原生列表。
+- 静止使用 Android 三行视图。其他模式按需加载本地网页渲染器，切换时复用已加载的资源。系统严重发热时网页动画会降低帧率上限。展开全词后舞台暂停，停留超过 12 秒会释放网页，返回时重新加载。网页样式需要较新的 Android System WebView，部分模式还需要 WebGL。未接入音频分析、智能踩点和外部主题服务。与 Folia Rear 的构图、字体和笔画可能有差别。
+- 在同一设置页可导出舞台源码、Android 工程和许可。[构建和授权说明](folia/README.md) 列出了移植范围及依赖。
+
+![绘光、町景、花火和全词浏览](docs/images/folia-android.png)
+
+上图从左到右为绘光、町景、花火和全词浏览。截图来自设备上的 Android 独立预览，使用静默示例和虚拟显示。
 
 ### 音源、缓存与 SuperLyric
 
@@ -87,7 +100,7 @@
 bash build.sh
 ```
 
-脚本会运行 `./gradlew assembleRelease`，追加 `META-INF/xposed` 元数据并签名，产物为 `build/Yinli.apk`。release 默认启用 R8 压缩与资源压缩，APK 约 3 MB。
+脚本会运行 `./gradlew assembleRelease`，追加 `META-INF/xposed` 元数据并签名，产物为 `build/Yinli.apk`。release 默认启用 R8 压缩与资源压缩。Folia 资源及源码包会增加测试版的体积。
 
 签名默认读取本机 `/opt/android-sdk/keystore/debug.keystore`，可通过 `KS_FILE`、`KS_PASS`、`KS_ALIAS`、`KEY_PASS` 覆盖。普通环境若没有 `apksign`，脚本会改用 `zipalign` + `apksigner`。本机离线环境可用 `GRADLE_BIN` 指定本地 Gradle。
 
@@ -134,5 +147,6 @@ bash build.sh
 
 - 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)；底栏与折射代码基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
 - 歌词动效参考 [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics)、[Gramophone](https://github.com/FoedusProgramme/Gramophone) 和 [InnerTune](https://github.com/z-huang/InnerTune)，未将其源码或依赖打入安装包。
-- 内置 [SuperLyric](https://github.com/HChenX/SuperLyric) API（GPL-3.0），本仓库整体遵循 GPL-3.0，详见 [LICENSE](LICENSE)。
+- 音璃原有代码适用 [GPLv3](LICENSE)。内置的 [SuperLyricApi 4.0](https://github.com/HChenX/SuperLyricApi/tree/4.0) 另有授权，详见[依赖许可及来源](docs/licenses/README.md)。
+- 引入的 [Folia](https://github.com/chthollyphile/folia-major) 代码、网页适配和原生 `FoliaStill.kt` 适用 [AGPLv3](folia/LICENSE)。两份许可的第 13 条允许组合，AGPLv3 的网络交互特别要求适用于组合整体。第三方素材和依赖另见 [归属说明](folia/NOTICE.txt)。
 - 界面使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）与 AndroidX / Kotlin 组件。

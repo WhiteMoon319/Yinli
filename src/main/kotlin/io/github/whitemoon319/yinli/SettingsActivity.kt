@@ -88,6 +88,14 @@ class SettingsActivity : ComponentActivity() {
             toast("导出成功")
         }
     }
+    private val saveStageSource = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) work("正在导出舞台源码") {
+            assets.open("folia/source.zip").use { source ->
+                requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { source.copyTo(it) }
+            }
+            toast("已导出 Folia 舞台源码及许可")
+        }
+    }
     private fun backupRoot() = java.io.File(filesDir, "yinli").apply { mkdirs() }
     private val backupSave = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) work("正在写入备份") {
@@ -557,7 +565,13 @@ class SettingsActivity : ComponentActivity() {
                                     change("lyricStyle",LyricStyle.entries[i].id)
                                 }
                             })
-                            number("lyricMotion", "舞台动效强度", 75, 0..100, 5, "%")
+                            row("预览 Folia 舞台", "横滑选择 19 种样式，点歌词跳转。离线示例不影响播放。省电模式下播放页仅显示歌词。", {
+                                startActivity(Intent(this@SettingsActivity,FoliaPreview::class.java).putExtra("mode",style.id))
+                            })
+                            row("导出 Folia 舞台源码与许可", "© 2026 chthollyphile 及贡献者 · AGPL-3.0", {
+                                saveStageSource.launch("Yinli-Folia-source.zip")
+                            })
+                            number("lyricMotion", "原生样式动效强度", 75, 0..100, 5, "%")
                             val lift=settings.optBoolean("lyricLift",true)
                             row("逐字上浮", "聚光、雨窗和海报支持。省电模式会关闭舞台动效。", {change("lyricLift",!lift)}) {
                                 Switch(checked=lift,onCheckedChange={change("lyricLift",it)})

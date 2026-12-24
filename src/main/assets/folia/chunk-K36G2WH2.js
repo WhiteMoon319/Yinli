@@ -1,0 +1,1 @@
+import{a as n,l as a}from"./chunk-MFV75YXL.js";import{a as i}from"./chunk-5KBZNL2Q.js";var H=["auto",...n];var O=e=>e.renderScale===a&&e.antialias===a&&!e.adaptive?e:{...e,renderScale:a,antialias:a,adaptive:!1};var L=(e,t)=>e.scene!=="auto"?e.scene:n[i(`machi-scene:${t}`)%n.length];export{O as a,L as b};

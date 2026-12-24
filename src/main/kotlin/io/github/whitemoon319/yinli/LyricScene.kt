@@ -3,11 +3,30 @@ package io.github.whitemoon319.yinli
 import android.graphics.*
 import kotlin.math.*
 
-internal enum class LyricStyle(val id: String, val title: String, val detail: String) {
+internal enum class LyricStyle(val id: String, val title: String, val detail: String, val renderer:String?=null) {
     CLASSIC("classic", "经典", "左对齐 · 逐字渐亮"),
     SPOT("spot", "聚光", "金色聚光 · 错落排字"),
     RAIN("rain", "雨窗", "雾面玻璃 · 雨滴与墨迹"),
-    POSTER("poster", "海报", "大小字交错 · 几何线框");
+    POSTER("poster", "海报", "大小字交错 · 几何线框"),
+    LUMIERE("lumiere", "Folia · 绘光", "光场与字阵", "lumiere"),
+    NEBBIA("nebbia", "Folia · 雾笺", "雨窗书写", "nebbia"),
+    SONNET("sonnet", "Folia · 商籁", "海报与运镜", "sonnet"),
+    FOLIA_CLASSIC("folia-classic", "Folia · 流光", "居中逐字点亮", "classic"),
+    CADENZA("cadenza", "Folia · 心象", "笔触与光晕", "cadenza"),
+    PARTITA("partita", "Folia · 云阶", "阶梯错落", "partita"),
+    FUME("fume", "Folia · 浮名", "大字与余影", "fume"),
+    TILT("tilt", "Folia · 倾诉", "斜向排版", "tilt"),
+    CLADDAGH("claddagh", "Folia · 回环", "环形排字", "claddagh"),
+    PENDOLO("pendolo", "Folia · 擒纵", "摆轮与文字", "pendolo"),
+    DIORAMA("diorama", "Folia · 镜台", "立体字景", "diorama"),
+    MONET("monet", "Folia · 莫奈", "画幅与歌词", "monet"),
+    TEMPERA("tempera", "Folia · 凝彩", "色块与镜头", "tempera"),
+    HANABI("hanabi", "Folia · 花火", "烟花与字阵", "hanabi"),
+    METAPHOR("metaphor", "Folia · 隐喻", "油墨与半调", "metaphor"),
+    MACHI("machi", "Folia · 町景", "三维街角", "machi"),
+    TUNE("tune", "Folia · 调谐", "像素与字符画", "tune"),
+    CAPPELLA("cappella", "Folia · 群唱", "对话气泡", "cappella"),
+    STILL("still", "Folia · 静止", "轻量静态排版", "still");
 
     companion object {
         fun from(id: String) = entries.firstOrNull { it.id == id } ?: CLASSIC
@@ -48,10 +67,10 @@ internal class LyricScene(private val d: Float) {
         wash = light(color)
     }
     fun highlight(style: LyricStyle) = when (style) {
-        LyricStyle.CLASSIC -> Color.WHITE
         LyricStyle.SPOT -> mix(tint,Color.WHITE,.68f)
         LyricStyle.RAIN -> 0xffb7edff.toInt()
         LyricStyle.POSTER -> 0xffffbf91.toInt()
+        else -> Color.WHITE
     }
     private fun pool(c: Canvas, shader: Shader, x: Float, y: Float, rx: Float, ry: Float, a: Int) {
         matrix.setScale(rx,ry);matrix.postTranslate(x,y);shader.setLocalMatrix(matrix)
@@ -76,7 +95,6 @@ internal class LyricScene(private val d: Float) {
         if (w<=0f || h<=0f) return
         val t = if (motion>0f) position*.001f else 0f
         when (style) {
-            LyricStyle.CLASSIC -> return
             LyricStyle.SPOT -> {
                 val aim=w*(.50f+.20f*sin(t*.82f)*motion)
                 c.drawColor(0xaa100c09.toInt())
@@ -120,7 +138,7 @@ internal class LyricScene(private val d: Float) {
                     }
                 }
             }
-            LyricStyle.POSTER -> return
+            else -> return
         }
     }
     // Only print the counter in actual negative space beside the text, including its subtitles.

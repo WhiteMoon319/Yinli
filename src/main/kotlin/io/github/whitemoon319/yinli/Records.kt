@@ -130,6 +130,15 @@ class SettingsProvider : ContentProvider() {
         }
         return reply
     }
+    override fun openAssetFile(uri: Uri, mode: String): android.content.res.AssetFileDescriptor? {
+        if (uri.authority == AUTH && uri.pathSegments.firstOrNull() == "folia") {
+            val ctx=trusted()
+            val name=uri.lastPathSegment
+            require(mode=="r" && uri.pathSegments.size==2 && name!=null && stageAsset(name))
+            return ctx.assets.openFd("folia/$name")
+        }
+        return super.openAssetFile(uri,mode)
+    }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val ctx = trusted()
         val parts = uri.pathSegments
