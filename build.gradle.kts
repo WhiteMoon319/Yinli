@@ -12,13 +12,12 @@ android {
         minSdk = 33
         targetSdk = 35
         versionCode = 32
-        versionName = "2.2"
+        versionName = "2.3-dev"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    androidResources { noCompress += listOf("js", "html", "json", "bin", "png", "fpx") }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -76,3 +75,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains:annotations:23.0.0")
 }
+
+// Keep the attribution and licenses accessible offline without embedding the stage or its source archive.
+val stageNotices by tasks.registering(Sync::class) {
+    from("folia") { include("LICENSE", "NOTICE.txt", "public/licenses/tune/**", "data/licenses/nebbia-strokes/**") }
+    into(layout.buildDirectory.dir("generated/stageNotices/legal"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/stageNotices").get().asFile)
+tasks.named("preBuild") { dependsOn(stageNotices) }

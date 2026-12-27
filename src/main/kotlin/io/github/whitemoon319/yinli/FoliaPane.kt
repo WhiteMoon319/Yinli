@@ -17,7 +17,6 @@ import com.hchen.superlyricapi.model.Line
 import org.json.JSONStringer
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.math.abs
@@ -76,50 +75,13 @@ private val stageChunk=Regex("chunk-[A-Z0-9]{8}\\.js")
 private val stageMedia=Regex("media-[A-Z0-9]{8}\\.(png|fpx)")
 internal fun stageAsset(name:String)=name=="index.html" || name=="stage.js" || name=="nebbia-strokes.bin" ||
     stageChunk.matches(name) || stageMedia.matches(name)
-/** One resource lookup per page, on the WebView request thread. Reading public APK
- * assets does not require launching the settings process or loading its code. */
-internal class StageAssets(private val ctx:Context) {
-    private val assets by lazy {
-        try {
-            if (ctx.packageName==BuildConfig.APPLICATION_ID) ctx.assets
-            else ctx.packageManager.getResourcesForApplication(BuildConfig.APPLICATION_ID).assets
-        } catch (e:Exception) {
-            Log.w("YinliStage","APK resources unavailable: ${e.javaClass.simpleName}")
-            null
-        }
-    }
-
-    fun open(name:String):InputStream? {
-        if (!stageAsset(name)) return null
-        val apk=assets
-        if (apk!=null) try {
-            val stream=apk.open("folia/$name")
-            if (name=="index.html") Log.i("YinliStage","assets=apk")
-            return stream
-        } catch (e:Exception) {
-            Log.w("YinliStage","APK asset $name: ${e.javaClass.simpleName}")
-        }
-        // Keep the caller-checked provider for hosts with limited package visibility.
-        return try {
-            val stream=ctx.contentResolver.openInputStream(Uri.parse("content://$AUTH/folia/$name"))
-            if (stream==null) Log.w("YinliStage","missing provider asset $name")
-            else if (name=="index.html") Log.i("YinliStage","assets=provider")
-            stream
-        } catch (e:Exception) {
-            Log.w("YinliStage","provider asset $name: ${e.javaClass.simpleName}")
-            null
-        }
-    }
-}
-
-private class StageClient(ctx:Context, private val ready:()->Unit, private val lost:()->Unit): WebViewClient() {
-    private val files=StageAssets(ctx)
+private class StageClient(private val ready:()->Unit, private val lost:()->Unit): WebViewClient() {
     override fun shouldOverrideUrlLoading(view:WebView, request:WebResourceRequest)=true
     override fun shouldInterceptRequest(view:WebView, request:WebResourceRequest):WebResourceResponse {
         val url=request.url.toString()
         val name=url.removePrefix(ORIGIN)
         if (url.startsWith(ORIGIN) && request.method=="GET") {
-            val stream=files.open(name)
+            val stream=StagePack.open(name)
             if (stream!=null) {
                 val mime=when(name.substringAfterLast('.')) {
                     "html" -> "text/html"
@@ -173,6 +135,8 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
     private var hidden=false
     private val preview=ctx.packageName!="com.tencent.qqmusic"
     private val worker=Executors.newSingleThreadExecutor { r->Thread(r,"YinliStage").apply {isDaemon=true} }
+    private var lastPack:StagePack.State?=null
+    private var packDialog:android.app.AlertDialog?=null
     private val loading=TextView(ctx).apply {
         textSize=12f;setTextColor(0xfff5dfb8.toInt());setBackgroundColor(0xdc101523.toInt())
         setPadding(dp(10),dp(5),dp(10),dp(5));visibility=GONE
@@ -182,10 +146,45 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
         addView(loading,LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
     }
 
+    fun managePack() {
+        if (!isAttachedToWindow) return
+        StagePack.prepare(context)
+        val ready=StagePack.state==StagePack.State.READY
+        val place=if (preview) "音璃预览" else "QQ 音乐"
+        if (StagePack.busy()) {
+            Toast.makeText(context,"正在处理 Folia 资源包…",Toast.LENGTH_SHORT).show();return
+        }
+        packDialog?.dismiss()
+        val message=if (ready) "已校验并保存在$place 的私有目录。删除后仍可使用静止和原生歌词。"
+            else "从 GitHub 下载约 6.33 MiB，仅保存在$place 的私有目录。下载完成后无需联网。静止和原生歌词无需下载。"
+        packDialog=android.app.AlertDialog.Builder(context).setTitle("Folia 舞台资源包").setMessage(message)
+            .setPositiveButton(if (ready) "删除本地包" else "下载") { _,_->
+                if (ready) reset()
+                StagePack.runJob(context,if (ready) StagePack.State.DELETING else StagePack.State.FETCHING)
+            }.setNegativeButton("取消",null).show()
+    }
+    private fun packReady():Boolean {
+        StagePack.prepare(context)
+        val status=StagePack.state
+        if (status==StagePack.State.READY) return true
+        if (web!=null || still!=null || lines!=null) reset()
+        if (lastPack!=status || loading.visibility!=VISIBLE) {
+            lastPack=status
+            loading.text=when (status) {
+                StagePack.State.MISSING -> "下载 Folia 舞台 · 6.33 MiB"
+                StagePack.State.FETCHING -> "正在下载 Folia 舞台…"
+                StagePack.State.FAILED -> "舞台不可用 · 点按重试"
+                else -> "正在检查资源包…"
+            }
+            loading.setOnClickListener { managePack() }
+            loading.visibility=VISIBLE
+        }
+        return false
+    }
     fun reset() {
         removeCallbacks(releaseHidden)
         modules.clear();retired=0;songKey="";polling=false
-        loading.visibility=GONE
+        loading.visibility=GONE;loading.setOnClickListener(null);lastPack=null
         generation++; task?.cancel(true);task=null
         loaded=false;launched=false;ready=false;pendingTimeline=null;pendingSelect=false;lines=null;engine=""
         lastSend=0L;lastRate=-1f;lastCheck=0L;hidden=false
@@ -198,7 +197,8 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
         split(false)
     }
     private fun split(show:Boolean) {
-        val stageHeight=min((height*.56f).toInt(),height-dp(185)).coerceAtLeast(0)
+        val compact=height<dp(350)
+        val stageHeight=min((height*(if (compact) .46f else .56f)).toInt(),height-dp(if(compact) 120 else 185)).coerceAtLeast(0)
         val pane:View?=still ?: web
         if (pane!=null) {
             val params=pane.layoutParams as LayoutParams
@@ -233,7 +233,7 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
             mediaPlaybackRequiresUserGesture=true;setSupportZoom(false)
         }
-        v.webViewClient=StageClient(context.applicationContext,{
+        v.webViewClient=StageClient({
             if (web===v) { loaded=true;startWhenReady() }
         },{ if (web===v) fallback("renderer lost") })
         addView(v,0,LayoutParams(-1,dp(160)))
@@ -310,9 +310,13 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
     }
     fun sync(track:Track,ms:Long,playRate:Float) {
         val mode=words.style.renderer
-        if (mode==null || track.lines.isEmpty() || height<dp(350) || (!preview && options.enabled("eco"))) {
-            if (web!=null || still!=null || lines!=null) reset()
+        if (mode==null || track.lines.isEmpty() || height<dp(245) || (!preview && options.enabled("eco"))) {
+            if (web!=null || still!=null || lines!=null || lastPack!=null) reset()
             return
+        }
+        if (mode!="still" || webStill) {
+            if (!words.reading && !packReady()) return
+            if (words.reading && lastPack!=null) loading.visibility=GONE
         }
         position=ms.coerceAtLeast(0)
         rate=playRate
@@ -373,5 +377,5 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
             }
         } else v.evaluateJavascript(code,null)
     }
-    fun dispose() { reset();worker.shutdownNow() }
+    fun dispose() { packDialog?.dismiss();packDialog=null;reset();worker.shutdownNow() }
 }

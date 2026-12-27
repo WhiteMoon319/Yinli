@@ -11,7 +11,7 @@ import android.widget.TextView
 import com.hchen.superlyricapi.model.Line
 import com.hchen.superlyricapi.model.Word
 
-/** Silent preview using the same WebView, provider and scrolling lyrics as PlayerPanel. */
+/** Silent preview using the same WebView, separate private cache and scrolling lyrics as PlayerPanel. */
 class FoliaPreview:Activity() {
     private val example=Track(key="study",title="测试",artist="测试",duration=23400L,
         lines=listOf("薄暮","远处的海岸","城市的窗亮了","风吹过空旷的站台","旅途的下一页","晚安，明天见","下一段旅程","山谷之间","暮色里").mapIndexed { i,text ->
@@ -66,6 +66,7 @@ class FoliaPreview:Activity() {
         val requested=LyricStyle.from(intent.getStringExtra("mode").orEmpty())
         select(requested.takeIf { it.renderer!=null } ?: modes.first())
         root.addView(strip,-1,root.dp(52));root.addView(pane,LinearLayout.LayoutParams(-1,0,1f))
+        button(controls,"资源包") { pane.managePack() }
         button(controls,"返回") { finish() }
         button(controls,"暂停") { running=!running;it.text=if (running) "暂停" else "继续";start=SystemClock.uptimeMillis() }
         readingButton=button(controls,"全部歌词") { words.toggleReading() }
