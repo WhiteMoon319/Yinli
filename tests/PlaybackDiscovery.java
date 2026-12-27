@@ -1,0 +1,148 @@
+package io.github.whitemoon319.yinli;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+/** Scan supplied APKs as data on the JVM. No host code is executed. */
+public final class PlaybackDiscovery {
+    private static void check(boolean ok, String detail) {
+        if (!ok) throw new AssertionError(detail);
+    }
+
+    private static void noDefaults(Targets t) {
+        check(t.playEnvClass == null && t.playEnvMethod == null && t.playApiClass == null
+                && t.serviceApiClass == null && t.serviceHolderClass == null && t.serviceHolderField == null
+                && t.likeInteractorClass == null && t.likeInteractorMethod == null
+                && t.modeActionClass == null && t.modeActionMethod == null && t.autoCloseClass == null
+                && t.playSeekMethod == null && t.seekSourceClass == null && t.seekSourceField == null && t.seekValueField == null
+                && t.queueDialogClass == null, "Missing or partial discovery must not select a playback target");
+    }
+
+    private static DexScan.MethodInfo member(int flags, String result, String... params) {
+        return new DexScan.MethodInfo(null, "fixture", params, result, flags, 0, false);
+    }
+
+    private static void checkReaders() {
+        DexScan.MethodInfo ok = member(1,"I");
+        check("fixture".equals(TargetDiscovery.getter(List.of(ok,member(1,"I","I")),"fixture","I")), "No-arg reader");
+        for (DexScan.MethodInfo bad : List.of(member(0,"I"),member(9,"I"),member(1,"I","J"),member(1,"F"))) {
+            check(TargetDiscovery.getter(List.of(bad),"fixture","I") == null,"Incorrect reader accepted");
+        }
+        check(TargetDiscovery.getter(List.of(ok,member(1,"J")),"fixture","I") == null,"Ambiguous reader");
+        DexScan.MethodInfo seek = new DexScan.MethodInfo(null,"seek",new String[]{"J","I"},"J",1,0,false);
+        DexScan.MethodInfo fake = new DexScan.MethodInfo(null,"seek",new String[]{"J","I"},"V",1,0,false);
+        check("seek".equals(TargetDiscovery.seekMethod(List.of(seek))) && TargetDiscovery.seekMethod(List.of(fake)) == null
+                && TargetDiscovery.seekMethod(List.of(seek,fake)) == null,"Seek signature or ambiguity");
+        Targets partial = new Targets();
+        partial.playEnvClass="Env"; partial.playEnvMethod="obfuscated"; partial.playApiClass="Api";
+        partial.serviceHolderClass="Owner"; partial.serviceHolderField="slot"; partial.serviceApiClass="Binder";
+        partial.serviceTimeMethod="position"; partial.playSongMethod="now";
+        noDefaults(Targets.merge(Targets.legacy(),partial));
+        partial.playModeMethod="mode"; partial.queueListMethod="songs"; partial.repeatRemainingMethod="left";
+        partial.playSeekMethod="seek"; partial.seekSourceClass="Source"; partial.seekSourceField="page";
+        Targets usable = Targets.merge(Targets.legacy(),partial);
+        check(usable.playSeekMethod == null && usable.seekSourceClass == null,"Missing source value");
+        partial.seekValueField="code"; partial.scanIncomplete=true;
+        check(Targets.merge(Targets.legacy(),partial).playSeekMethod == null,"Incomplete scan permitted seek");
+        check("now".equals(usable.playSongMethod) && "mode".equals(usable.playModeMethod)
+                && usable.queueListMethod == null && usable.queueFocusMethod == null
+                && usable.repeatCountMethod == null && usable.repeatRemainingMethod == null,
+                "Optional reader pairs must not leak into the core");
+        System.out.println("PASS reader signature validation, ambiguity and independent capabilities");
+    }
+
+    private static void checkPartial() {
+        noDefaults(Targets.legacy());
+        Targets partial = new Targets();
+        partial.playEnvMethod = "env";
+        partial.likeInteractorClass = "Like";
+        partial.modeActionClass = "Mode";
+        partial.serviceApiClass = "Service";
+        partial.autoCloseClass = "Timer";
+        partial.queueDialogClass = "Dialog";
+        noDefaults(Targets.merge(Targets.legacy(),partial));
+        Targets incomplete = TargetDiscovery.scanApks(new File[]{null},null);
+        check(incomplete.scanIncomplete, "Missing split marked cacheable");
+        noDefaults(incomplete);
+        System.out.println("PASS missing targets and incomplete member groups");
+    }
+
+    private static void roundTrip(Targets t, File cache) {
+        t.cacheKey = 123L;
+        t.save(cache);
+        Targets copy = Targets.load(cache);
+        check(copy != null && copy.cacheKey == 123L && copy.isCoreDiscovered()
+                && t.modeActionClass.equals(copy.modeActionClass) && t.modeActionMethod.equals(copy.modeActionMethod)
+                && t.serviceHolderClass.equals(copy.serviceHolderClass) && t.serviceHolderField.equals(copy.serviceHolderField)
+                && t.serviceApiClass.equals(copy.serviceApiClass) && t.playApiClass.equals(copy.playApiClass)
+                && t.playEnvClass.equals(copy.playEnvClass) && t.playEnvMethod.equals(copy.playEnvMethod)
+                && t.playSeekMethod.equals(copy.playSeekMethod)
+                && t.seekSourceClass.equals(copy.seekSourceClass)
+                && t.seekSourceField.equals(copy.seekSourceField)
+                && t.seekValueField.equals(copy.seekValueField)
+                && t.playSongMethod.equals(copy.playSongMethod)
+                && t.playModeMethod.equals(copy.playModeMethod)
+                && t.queueListMethod.equals(copy.queueListMethod)
+                && t.queueFocusMethod.equals(copy.queueFocusMethod)
+                && t.repeatCountMethod.equals(copy.repeatCountMethod)
+                && t.repeatRemainingMethod.equals(copy.repeatRemainingMethod)
+                && t.serviceTimeMethod.equals(copy.serviceTimeMethod)
+                && t.serviceDurationMethod.equals(copy.serviceDurationMethod)
+                && t.serviceSpeedMethod.equals(copy.serviceSpeedMethod)
+                && t.likeInteractorClass.equals(copy.likeInteractorClass) && t.likeInteractorMethod.equals(copy.likeInteractorMethod),
+                "Playback targets changed in the cache");
+        copy.queueFocusMethod = null;
+        copy.save(cache);
+        check(Targets.load(cache) == null, "Truncated queue pair accepted");
+        t.save(cache);
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 0) throw new IllegalArgumentException("Supply at least one QQ Music base APK");
+        checkPartial();
+        checkReaders();
+        Path dir = Files.createTempDirectory("yinli-discovery-");
+        File cache = dir.resolve("targets.txt").toFile();
+        try {
+            for (String path : args) {
+                File apk = new File(path);
+                StringBuilder log = new StringBuilder();
+                Targets found = TargetDiscovery.scanApks(new File[]{apk},log);
+                check(found.isCoreDiscovered() && found.playEnvClass != null && found.playEnvMethod != null && found.playApiClass != null
+                        && found.serviceApiClass != null && found.serviceHolderClass != null && found.serviceHolderField != null
+                        && found.likeInteractorClass != null && found.likeInteractorMethod != null
+                        && found.modeActionClass != null && found.modeActionMethod != null
+                        && found.queueDialogClass != null && found.autoCloseClass != null,
+                        apk.getName()+" missing discovery results\n"+log);
+                check(found.playSeekMethod != null && found.seekSourceClass != null && found.seekSourceField != null
+                        && found.seekValueField != null, "Missing paused seek path\n"+log);
+                Targets merged = Targets.merge(Targets.legacy(),found);
+                check(found.modeActionClass.equals(merged.modeActionClass) && found.modeActionMethod.equals(merged.modeActionMethod),
+                        "Mode action lost in merge");
+                roundTrip(merged,cache);
+                System.out.println("PASS "+apk.getName()+" cache, env="+found.playEnvClass+"#"+found.playEnvMethod+
+                        " mode="+found.modeActionClass+"#"+found.modeActionMethod+" seek="+found.playSeekMethod
+                        +" from="+found.seekSourceClass+"#"+found.seekSourceField+"."+found.seekValueField);
+            }
+            // Simulate a split with a conflicting action after the core is already complete.
+            File a = new File(args[0]), b = new File(args[args.length-1]);
+            StringBuilder log = new StringBuilder();
+            Targets conflict = TargetDiscovery.scanApks(new File[]{a,b},log);
+            check(conflict.modeActionClass == null && conflict.modeActionMethod == null
+                    && log.indexOf("ambiguous play mode action") >= 0, "Ambiguous mode action was accepted\n"+log);
+            check(conflict.playSeekMethod == null && conflict.seekSourceClass == null && log.indexOf("ambiguous seek source") >= 0,
+                    "Conflicting seek source was accepted");
+            conflict.cacheKey = 124L;
+            conflict.save(cache);
+            Targets reloaded = Targets.load(cache);
+            check(reloaded != null && reloaded.cacheKey == 124L && reloaded.modeActionClass == null
+                    && reloaded.modeActionMethod == null, "Stale action survived cache replacement");
+            System.out.println("PASS conflicting dex targets and stale cache replacement");
+        } finally {
+            Files.deleteIfExists(cache.toPath());
+            Files.delete(dir);
+        }
+    }
+}
