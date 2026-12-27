@@ -156,24 +156,38 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
         }
         packDialog?.dismiss()
         val message=if (ready) "已校验并保存在$place 的私有目录。删除后仍可使用静止和原生歌词。"
-            else "从 GitHub 下载约 6.33 MiB，仅保存在$place 的私有目录。下载完成后无需联网。静止和原生歌词无需下载。"
+            else "从 GitHub 下载约 6.33 MiB，或从本机导入。校验后仅保存在$place 的私有目录。静止和原生歌词无需资源包。"
         packDialog=android.app.AlertDialog.Builder(context).setTitle("Folia 舞台资源包").setMessage(message)
             .setPositiveButton(if (ready) "删除本地包" else "下载") { _,_->
                 if (ready) reset()
                 StagePack.runJob(context,if (ready) StagePack.State.DELETING else StagePack.State.FETCHING)
+            }.apply {
+                if (!ready) setNeutralButton("本机导入") { _,_-> confirmImport() }
             }.setNegativeButton("取消",null).show()
+    }
+    private fun confirmImport() {
+        if (!isAttachedToWindow || StagePack.busy()) return
+        val path="Android/data/${context.packageName}/files/${FoliaPackSpec.NAME}"
+        packDialog=android.app.AlertDialog.Builder(context).setTitle("导入 Folia 资源包")
+            .setMessage("请将原始 ZIP 放在内部共享存储的以下位置。只读取这个文件，导入后保留原件。\n\n$path")
+            .setPositiveButton("校验并导入") { _,_ -> StagePack.runJob(context,StagePack.State.IMPORTING) }
+            .setNegativeButton("取消",null).show()
     }
     private fun packReady():Boolean {
         StagePack.prepare(context)
         val status=StagePack.state
-        if (status==StagePack.State.READY) return true
+        if (status==StagePack.State.READY) {
+            if (lastPack!=null) { loading.setOnClickListener(null);loading.isClickable=false;lastPack=null }
+            return true
+        }
         if (web!=null || still!=null || lines!=null) reset()
         if (lastPack!=status || loading.visibility!=VISIBLE) {
             lastPack=status
             loading.text=when (status) {
                 StagePack.State.MISSING -> "下载 Folia 舞台 · 6.33 MiB"
                 StagePack.State.FETCHING -> "正在下载 Folia 舞台…"
-                StagePack.State.FAILED -> "舞台不可用 · 点按重试"
+                StagePack.State.IMPORTING -> "正在校验本机资源包…"
+                StagePack.State.FAILED -> "舞台不可用 · 重试或导入"
                 else -> "正在检查资源包…"
             }
             loading.setOnClickListener { managePack() }

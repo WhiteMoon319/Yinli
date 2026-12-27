@@ -78,6 +78,13 @@ internal class StageArchive(private val root: File) : Closeable {
             previous?.close()
         } finally { tmp.delete() }
     }
+    // Only on explicit request. Import one fixed file, never extract it or serve it in place.
+    fun importLocal(directory:File) {
+        val path=File(directory,FoliaPackSpec.NAME).toPath()
+        if (!Files.isRegularFile(path,java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw FileNotFoundException()
+        require(Files.size(path)==FoliaPackSpec.SIZE)
+        Files.newInputStream(path,java.nio.file.LinkOption.NOFOLLOW_LINKS).use(::install)
+    }
     @Synchronized fun open(name:String): InputStream? {
         if (!stageAsset(name)) return null
         val z=zip ?: return null
@@ -92,14 +99,14 @@ internal class StageArchive(private val root: File) : Closeable {
 
 /** Each process has its own cache. Never read a pack via the module's ContentProvider. */
 internal object StagePack {
-    enum class State { UNKNOWN, CHECKING, MISSING, FETCHING, READY, FAILED, DELETING }
+    enum class State { UNKNOWN, CHECKING, MISSING, FETCHING, IMPORTING, READY, FAILED, DELETING }
     private val worker=Executors.newSingleThreadExecutor { Thread(it,"YinliPack").apply { isDaemon=true } }
     private val main=Handler(Looper.getMainLooper())
     @Volatile private var files:StageArchive?=null
     @Volatile var state=State.UNKNOWN
         private set
     fun open(name:String):InputStream? = if (state==State.READY) runCatching { files?.open(name) }.getOrNull() else null
-    fun busy()=state==State.CHECKING || state==State.FETCHING || state==State.DELETING
+    fun busy()=state==State.CHECKING || state==State.FETCHING || state==State.IMPORTING || state==State.DELETING
     @Synchronized fun prepare(ctx:Context) {
         if (state==State.UNKNOWN) runJob(ctx,State.CHECKING)
     }
@@ -109,15 +116,19 @@ internal object StagePack {
         if (app.packageName !in setOf(QQ,BuildConfig.APPLICATION_ID) || Application.getProcessName()!=app.packageName) return
         state=job
         worker.execute {
+            var failure="资源包操作失败，已保留原生歌词"
             val result=try {
                 val archive=files ?: StageArchive(File(app.filesDir,"yinli/folia")).also { files=it }
                 when(job) {
                     State.FETCHING -> download(archive)
+                    State.IMPORTING -> archive.importLocal(app.getExternalFilesDir(null) ?: throw FileNotFoundException())
                     State.DELETING -> archive.delete()
                     else -> Unit
                 }
                 if (archive.prepare()) State.READY else State.MISSING
             } catch(e:Exception) {
+                if (job==State.FETCHING && e is FileNotFoundException) failure="GitHub 暂无此版本的资源包，可从本机导入"
+                if (job==State.IMPORTING) failure=if (e is FileNotFoundException) "没有找到指定的 Folia 资源包" else "导入失败，请核对包版本和文件完整性"
                 Log.w("YinliStage","pack $job ${e.javaClass.simpleName}")
                 State.FAILED
             }
@@ -127,7 +138,7 @@ internal object StagePack {
                 val message=when (result) {
                     State.READY -> "Folia 资源包已就绪"
                     State.MISSING -> "已删除本应用的 Folia 资源包"
-                    else -> "资源包操作失败，已保留原生歌词"
+                    else -> failure
                 }
                 android.widget.Toast.makeText(app,message,android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -150,6 +161,7 @@ internal object StagePack {
                         conn.inputStream.use(archive::install)
                         return
                     }
+                    404 -> throw FileNotFoundException("HTTP 404")
                     else -> throw IOException("HTTP $status")
                 }
             } finally { conn.disconnect() }
