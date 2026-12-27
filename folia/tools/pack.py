@@ -33,7 +33,7 @@ def pack_source():
     sources += [strokes, *(root/'data/licenses/nebbia-strokes').glob('*.txt'),root/'data/licenses/nebbia-strokes/ARPHICPL.TXT']
     sources.extend(here/f for f in ('build.mjs','strokeIndex.ts','adapter.ts','stage.ts','styles.ts','style.css','index.html','package.json','package-lock.json','pack.py'))
     sources.extend(repo/f for f in ('README.md','tests/README.md','LICENSE','AndroidManifest.xml','build.gradle.kts','settings.gradle.kts','build.sh','gradlew','gradlew.bat','proguard-rules.pro','gradle/wrapper/gradle-wrapper.jar','gradle/wrapper/gradle-wrapper.properties','provided/libxposed-api-102.jar','libs/SuperLyricApi-4.0.jar'))
-    for pattern in ('java/**/*.java','src/main/kotlin/**/*.kt','res/**/*.xml','meta/META-INF/xposed/*','tests/*.java','tests/*.sh','tests/check-folia.py','tests/folia-performance.mjs','tests/folia-memory.mjs','docs/licenses/*'):
+    for pattern in ('java/**/*.java','src/main/kotlin/**/*.kt','res/**/*.xml','meta/META-INF/xposed/*','tests/*.java','tests/*.sh','tests/check-folia.py','tests/folia-browser.py','tests/folia-browser.js','tests/folia-performance.mjs','tests/folia-memory.mjs','docs/licenses/*'):
         sources.extend(repo.glob(pattern))
     with ZipFile(dest/'source.tmp','w') as z:
         def add(name, data):

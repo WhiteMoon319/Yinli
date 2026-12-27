@@ -73,7 +73,34 @@ final class StageDownloadSmoke extends URLStreamHandler {
         }
     }
 
+    private static void local(File dir,File pack) throws Exception {
+        File input=new File(dir,"import-input"),cache=new File(dir,"imported");
+        check(input.mkdir(),"create import source");
+        File source=new File(input,FoliaPackSpec.NAME);
+        try (StageArchive archive=new StageArchive(cache)) {
+            java.nio.file.Files.copy(pack.toPath(),new File(input,"other.zip").toPath());
+            try { archive.importLocal(input);throw new AssertionError("unrelated file imported"); }
+            catch (Exception expected) { check(expected instanceof FileNotFoundException,"missing package"); }
+            java.nio.file.Files.copy(pack.toPath(),source.toPath());
+            archive.importLocal(input);
+            check(archive.prepare() && source.length()==pack.length(),"valid local import or original lost");
+            try (RandomAccessFile file=new RandomAccessFile(source,"rw")) {
+                file.seek(50);int value=file.read();file.seek(50);file.write(value^1);
+            }
+            try { archive.importLocal(input);throw new AssertionError("tampered import"); }
+            catch (IllegalArgumentException expected) { }
+            try (InputStream in=archive.open("index.html")) {
+                check(in!=null && in.read()>=0,"import failed to preserve cache");
+            }
+            check(cache.list().length==1,"partial import left behind");
+            archive.delete();
+            check(!archive.prepare() && source.exists(),"delete touched input");
+        }
+        System.out.println("PASS offline stage import, fixed filename, retained original and rollback after corruption");
+    }
+
     static void run(File dir,File pack) throws Exception {
+        local(dir,pack);
         StageDownloadSmoke test=new StageDownloadSmoke(pack);
         // The handler never delegates to a real connection, even on an invalid redirect.
         URL.setURLStreamHandlerFactory(protocol -> protocol.equals("https") || protocol.equals("http") ? test : null);

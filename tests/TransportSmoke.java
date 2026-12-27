@@ -36,6 +36,11 @@ final class TransportSmoke {
     public interface ProcessApi {
         Track now();
         int order();
+        int total();
+        int remaining();
+        boolean write(int n);
+        void clear();
+        int invalid(int n);
         List<Track> list();
         int focus();
         long move(long ms, int reason);
@@ -55,7 +60,8 @@ final class TransportSmoke {
     private Track live;
     private boolean failAfterDispatch;
     private List<Track> rows;
-    private int order = 102;
+    private int order = 102, total = 7, left = -1;
+    private boolean reject;
 
     private Playback player() {
         Targets found = new Targets();
@@ -64,6 +70,12 @@ final class TransportSmoke {
         found.playApiClass = ProcessApi.class.getName();
         found.playSongMethod = "now";
         found.playModeMethod = "order";
+        found.modeActionClass = "fixture";
+        found.modeActionMethod = "toggle";
+        found.repeatCountMethod = "total";
+        found.repeatRemainingMethod = "remaining";
+        found.repeatSetMethod = "write";
+        found.repeatResetMethod = "clear";
         found.queueListMethod = "list";
         found.queueFocusMethod = "focus";
         found.playSeekMethod = "move";
@@ -87,6 +99,20 @@ final class TransportSmoke {
         Env.active = new ProcessApi() {
             public Track now() { return live; }
             public int order() { return order; }
+            public int total() { return total; }
+            public int remaining() { return left; }
+            public boolean write(int n) {
+                commands.add("limit="+n);
+                if (reject) return false;
+                total=n; left=n-1;
+                if (failAfterDispatch) throw new IllegalStateException("after count");
+                return true;
+            }
+            public int invalid(int n) { throw new AssertionError("wrong descriptor"); }
+            public void clear() {
+                commands.add("reset"); left=-1;
+                if (failAfterDispatch) throw new IllegalStateException("after reset");
+            }
             public List<Track> list() { return rows; }
             public int focus() { return 0; }
             public long move(long ms, int reason) {
@@ -127,6 +153,74 @@ final class TransportSmoke {
     private static Track track(String key, String title) {
         return new Track(key,title,"Test artist","",90000L,"",null,0,
                 Collections.emptyList(),"",title,"Test artist");
+    }
+
+    private void limits(Playback player) throws Exception {
+        var off=player.repeatState(song.getKey());
+        check(off!=null && off.getTotal()==0 && off.getLeft()==-1,"stale total enables inactive reset");
+        check(player.setRepeats(off,0,()->true)==STALE,"reset while off");
+        for (int n : new int[]{-1,1,21}) check(player.setRepeats(off,n,()->true)==UNAVAILABLE,"invalid count");
+        check(player.setRepeats(off,2,()->false)==STALE,"panel dismissed");
+        order=104;
+        check(player.setRepeats(off,2,()->true)==STALE,"changed order");
+        order=102;
+        live=new Track();
+        check(player.setRepeats(off,2,()->true)==STALE,"changed current song");
+        live=song;
+        var t=Yinli.discovered;
+        t.scanIncomplete=true;
+        check(player.repeatState(song.getKey())==null && player.setRepeats(off,2,()->true)==UNAVAILABLE,"partial scan");
+        t.scanIncomplete=false; t.repeatSetMethod="invalid";
+        check(player.setRepeats(off,2,()->true)==UNAVAILABLE,"wrong setter return type");
+        t.repeatSetMethod="write"; t.repeatResetMethod=null;
+        check(player.setRepeats(off,2,()->true)==UNAVAILABLE,"missing reset");
+        t.repeatResetMethod="clear";
+        check(player.setRepeats(off,2,()->true)==SENT,"minimum");expect("limit=2");
+        check(player.playMode("").getLimit()==2 && player.setRepeats(off,3,()->true)==STALE,"stale menu");
+        var two=player.repeatState(song.getKey());
+        left=0;
+        check(player.setRepeats(two,0,()->true)==STALE,"song advanced during choice");
+        var last=player.repeatState(song.getKey());
+        check(last!=null && last.getLeft()==0 && player.setRepeats(last,0,()->true)==SENT,"last play reset");
+        expect("reset");
+        reject=true;
+        check(player.setRepeats(off,3,()->true)==UNCERTAIN,"negative ack");expect("limit=3");reject=false;
+        failAfterDispatch=true;
+        check(player.setRepeats(off,20,()->true)==UNCERTAIN,"lost setter reply");expect("limit=20");
+        var top=player.repeatState(song.getKey());
+        check(top.getTotal()==20 && player.setRepeats(top,0,()->true)==UNCERTAIN,"lost reset reply");expect("reset");
+        failAfterDispatch=false;
+        order=0;check(player.repeatState(song.getKey())==null,"unknown order");order=102;
+        left=21;check(player.repeatState(song.getKey())==null,"invalid remaining");left=-1;
+        check(commands.isEmpty(),"duplicate count command");
+        System.out.println("PASS finite repeats, last play reset, stale menu, invalid members and no duplicate writes");
+    }
+
+    private static PlaybackState custom(String... labels) {
+        var state=new PlaybackState.Builder().setState(STATE_PAUSED,15000,1f);
+        for (int i=0;i<labels.length;i++) {
+            var extras=new android.os.Bundle();extras.putInt("source",84+i);
+            state.addCustomAction(new PlaybackState.CustomAction.Builder("fixture."+i,labels[i],1).setExtras(extras).build());
+        }
+        return state.build();
+    }
+    private void extras(MediaSession session,HostTransport transport,Method bind) throws Exception {
+        session.setPlaybackState(custom("已收藏","显示桌面歌词"));
+        // Rebind synchronously. This fixture has no UI looper dispatching the callback.
+        transport.stop();transport.start();bind.invoke(transport,session.getController());
+        check("显示桌面歌词".equals(transport.desktopLyrics(song)),"desktop action lookup");
+        check(transport.send("显示桌面歌词",song,null,null)==SENT,"display lyrics");expect("fixture.1=85");
+        check(transport.send("收藏",song,null,true)==SENT,"favorite");expect("fixture.0=84");
+        session.setPlaybackState(custom("隐藏桌面歌词"));
+        check(transport.send("显示桌面歌词",song,null,null)==STALE,"direction changed");
+        check(transport.send("隐藏桌面歌词",song,null,null)==SENT,"hide lyrics");expect("fixture.0=84");
+        session.setPlaybackState(custom("显示桌面歌词","关闭桌面歌词","收藏","已收藏"));
+        check(transport.send("关闭桌面歌词",song,null,null)==UNAVAILABLE &&
+                transport.send("收藏",song,null,false)==UNAVAILABLE,"ambiguous custom actions");
+        session.setPlaybackState(custom("未知歌词功能"));
+        check(transport.send("显示桌面歌词",song,null,null)==UNAVAILABLE,"unrecognized action");
+        check(commands.poll(150,TimeUnit.MILLISECONDS)==null,"extra custom command");
+        System.out.println("PASS desktop lyrics and favorite action tokens, extras, changed label and ambiguity");
     }
 
     private void queue(MediaSession session, HostTransport transport, Playback player) throws Exception {
@@ -188,6 +282,9 @@ final class TransportSmoke {
         HostTransport transport = new HostTransport(context, changed -> Unit.INSTANCE);
         try {
             session.setCallback(new MediaSession.Callback() {
+                @Override public void onCustomAction(String id, android.os.Bundle extras) {
+                    commands.add(id+"="+(extras==null ? -1 : extras.getInt("source")));
+                }
                 @Override public void onSeekTo(long value) { commands.add("seek="+value); }
                 @Override public void onPause() { commands.add("pause"); }
                 @Override public void onPlay() { commands.add("play"); }
@@ -261,7 +358,9 @@ final class TransportSmoke {
             expect("play");
             check(transport.send("下一首",song,null,null)==SENT, "next");
             expect("next");
+            limits(paused);
             queue(session,transport,paused);
+            extras(session,transport,bind);
             transport.stop();
             check(transport.sample(song)==null && transport.send("下一首",song,null,null)==UNAVAILABLE, "detached");
             check(commands.poll(200,TimeUnit.MILLISECONDS)==null, "unexpected extra command");

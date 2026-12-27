@@ -12,7 +12,7 @@ public final class PlaybackDiscovery {
     }
 
     private static void noDefaults(Targets t) {
-        check(t.ringClass == null && t.ringCornerMethod == null && t.deskNavClass == null && t.bottomPlayClass == null
+        check(t.repeatSetMethod == null && t.repeatResetMethod == null && t.ringClass == null && t.ringCornerMethod == null && t.deskNavClass == null && t.bottomPlayClass == null
                 && t.playEnvClass == null && t.playEnvMethod == null && t.playApiClass == null
                 && t.serviceApiClass == null && t.serviceHolderClass == null && t.serviceHolderField == null
                 && t.likeInteractorClass == null && t.likeInteractorMethod == null
@@ -52,6 +52,35 @@ public final class PlaybackDiscovery {
                 && usable.repeatCountMethod == null && usable.repeatRemainingMethod == null,
                 "Optional reader pairs must not leak into the core");
         System.out.println("PASS reader signature validation, ambiguity and independent capabilities");
+    }
+
+    private static void checkWriters() {
+        String set = "setOneShotMultiRepeatCount", reset = "resetOneShotMultiRepeatCount";
+        var setter = new DexScan.MethodInfo(null,set,new String[]{"I"},"Z",1,0,false);
+        var clear = new DexScan.MethodInfo(null,reset,new String[0],"V",1,0,false);
+        var methods = List.of(setter,clear);
+        check(set.equals(TargetDiscovery.repeatWriter(methods,false))
+                && reset.equals(TargetDiscovery.repeatWriter(methods,true)), "Repeat commands");
+        for (var bad : List.of(new DexScan.MethodInfo(null,set,new String[]{"I"},"Z",9,0,false),
+                new DexScan.MethodInfo(null,set,new String[]{"I"},"V",1,0,false),
+                new DexScan.MethodInfo(null,set,new String[]{"J"},"Z",1,0,false), member(1,"Z","I")))
+            check(TargetDiscovery.repeatWriter(List.of(bad),false) == null, "Accepted wrong repeat writer");
+        check(TargetDiscovery.repeatWriter(List.of(setter,setter),false) == null
+                && TargetDiscovery.repeatWriter(List.of(clear,clear),true) == null
+                && TargetDiscovery.repeatWriter(List.of(new DexScan.MethodInfo(null,reset,new String[0],"I",1,0,false)),true) == null,
+                "Duplicate setter or invalid reset");
+        Targets group = new Targets();
+        group.playEnvClass="Env"; group.playEnvMethod="open"; group.playApiClass="Api";
+        group.playModeMethod="order"; group.playSongMethod="song";
+        group.modeActionClass="Action"; group.modeActionMethod="toggle";
+        group.repeatSetMethod="write"; group.repeatResetMethod="reset";
+        check(Targets.merge(Targets.legacy(),group).repeatSetMethod == null,"Missing readers");
+        group.repeatCountMethod="count"; group.repeatRemainingMethod="left"; group.scanIncomplete=true;
+        Targets incomplete = Targets.merge(Targets.legacy(),group);
+        check(incomplete.repeatSetMethod == null && incomplete.modeActionClass == null,"Incomplete writers");
+        group.scanIncomplete=false; group.repeatResetMethod=null;
+        check(Targets.merge(Targets.legacy(),group).repeatSetMethod == null,"Missing reset");
+        System.out.println("PASS repeat setter and reset signatures, missing readers and incomplete scans");
     }
 
     private static void checkPartial() {
@@ -99,6 +128,12 @@ public final class PlaybackDiscovery {
         check(copy.completeRing() && t.ringClass.equals(copy.ringClass) && t.ringCornerMethod.equals(copy.ringCornerMethod)
                 && t.ringPaintField.equals(copy.ringPaintField) && t.ringWidthField.equals(copy.ringWidthField)
                 && t.ringRadiusField.equals(copy.ringRadiusField), "Ring cache");
+        check(copy.completeRepeatControl() && t.repeatSetMethod.equals(copy.repeatSetMethod)
+                && t.repeatResetMethod.equals(copy.repeatResetMethod), "Repeat command cache");
+        copy.repeatResetMethod = null;
+        copy.save(cache);
+        check(Targets.load(cache) == null,"Truncated command pair accepted");
+        copy.repeatResetMethod = t.repeatResetMethod;
         copy.ringPaintField = null;
         copy.save(cache);
         check(Targets.load(cache) == null, "Truncated ring accepted");
@@ -113,6 +148,7 @@ public final class PlaybackDiscovery {
         if (args.length == 0) throw new IllegalArgumentException("Supply at least one QQ Music base APK");
         checkPartial();
         checkReaders();
+        checkWriters();
         Path dir = Files.createTempDirectory("yinli-discovery-");
         File cache = dir.resolve("targets.txt").toFile();
         try {
@@ -129,6 +165,7 @@ public final class PlaybackDiscovery {
                         apk.getName()+" missing discovery results\n"+log);
                 check(found.playSeekMethod != null && found.seekSourceClass != null && found.seekSourceField != null
                         && found.seekValueField != null, "Missing paused seek path\n"+log);
+                check(found.completeRepeatControl(),"Unverified repeat owner or missing repeat control\n"+log);
                 Targets merged = Targets.merge(Targets.legacy(),found);
                 check(found.modeActionClass.equals(merged.modeActionClass) && found.modeActionMethod.equals(merged.modeActionMethod),
                         "Mode action lost in merge");
@@ -141,6 +178,7 @@ public final class PlaybackDiscovery {
             File a = new File(args[0]), b = new File(args[args.length-1]);
             StringBuilder log = new StringBuilder();
             Targets conflict = TargetDiscovery.scanApks(new File[]{a,b},log);
+            check(conflict.repeatSetMethod == null && conflict.repeatResetMethod == null,"Conflicting repeat action");
             check(conflict.modeActionClass == null && conflict.modeActionMethod == null
                     && log.indexOf("ambiguous play mode action") >= 0, "Ambiguous mode action was accepted\n"+log);
             check(conflict.playSeekMethod == null && conflict.seekSourceClass == null && log.indexOf("ambiguous seek source") >= 0,
@@ -148,6 +186,7 @@ public final class PlaybackDiscovery {
             check(conflict.ringClass == null && conflict.ringRadiusField == null && conflict.ringPaintField == null
                     && log.indexOf("ambiguous progress ring")>=0, "Ambiguous ring accepted");
             Targets missing = TargetDiscovery.scanApks(new File[]{a,dir.resolve("missing.apk").toFile()},null);
+            check(missing.repeatSetMethod == null && missing.repeatResetMethod == null,"Incomplete repeat action");
             check(missing.scanIncomplete && missing.ringClass == null && missing.ringCornerMethod == null,
                     "Incomplete ring discovery accepted");
             System.out.println("PASS progress ring field groups, conflicts and missing split");
