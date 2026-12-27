@@ -44,14 +44,16 @@ final class TargetDiscovery {
     private static final String A_DESK_NAV = "MainDeskNavigateContainer";
     private static final String A_BOTTOM_PLAY = "BottomPlayController";
     private static final String A_IS_LIKE = "isILike";
-    private static final String A_PLAY_ENV = "playEnv";
+    private static final String A_PLAYER_PAGE = "FROM_PLAYER_PAGE";
+    private static final String A_MEDIA_BUTTON = "FROM_MEDIA_BUTTON";
+    private static final String A_MODE = "SwitchPlayModeUseCase";
     private static final String A_AUTO_CLOSE = "AutoClose#Manager4MainProcess";
     private static final String A_QUEUE = "PlayerPopupPlayListNormal";
 
     private static final String[] ALL_ANCHORS = {
             A_LOADER, A_TASK, A_HELPER, A_MANAGER, A_IMAGE_LOADER, A_PHOTO,
             A_UCAR_TITLE, A_UCAR_ARTIST, A_TOTAL_DURATION, A_MEDIA_ID, A_ALBUM, A_MINIBAR, A_DESK_NAV,
-            A_BOTTOM_PLAY, A_IS_LIKE, A_PLAY_ENV, A_AUTO_CLOSE, A_QUEUE
+            A_BOTTOM_PLAY, A_QUEUE
     };
 
     private final Targets out = new Targets();
@@ -79,7 +81,19 @@ final class TargetDiscovery {
         try {
             td.run(apks);
         } catch (Throwable t) {
+            td.incompletePlayback = true;
             td.log("scan error: " + t);
+        }
+        if (td.incompletePlayback) {
+            // A transient failure must not get cached across host restarts.
+            td.out.scanIncomplete = true;
+            // A missing split may contain a second candidate. Do not guess a write target.
+            td.out.modeActionClass = td.out.modeActionMethod = null;
+            td.out.autoCloseClass = null;
+            td.log("incomplete playback scan, disabling direct writes");
+        }
+        if (td.incompletePlayback || td.out.playSeekMethod == null || td.out.seekSourceClass == null) {
+            td.out.playSeekMethod = td.out.seekSourceClass = td.out.seekSourceField = td.out.seekValueField = null;
         }
         if (logOut != null) logOut.append(td.log);
         return td.out;
@@ -103,7 +117,7 @@ final class TargetDiscovery {
         ArrayList<DexEntry> entries = new ArrayList<>();
         try {
             for (File apk : apks) {
-                if (apk == null || !apk.isFile()) continue;
+                if (apk == null || !apk.isFile()) { incompletePlayback = true; continue; }
                 ZipFile zf = new ZipFile(apk);
                 zips.add(zf);
                 Enumeration<? extends ZipEntry> en = zf.entries();
@@ -131,21 +145,32 @@ final class TargetDiscovery {
             });
 
             for (DexEntry de : entries) {
-                if (done()) break;
-                byte[] bytes;
+                DexScan d;
                 try {
-                    bytes = readEntry(de.zip, de.entry);
+                    byte[] bytes = readEntry(de.zip, de.entry);
+                    if (bytes.length < 112) throw new IOException("short dex");
+                    d = new DexScan(bytes);
                 } catch (Throwable t) {
+                    incompletePlayback = true;
                     log("read dex " + de.entry.getName() + " failed: " + t);
                     continue;
                 }
-                if (bytes == null || bytes.length < 112) continue;
-                DexScan d;
+                // Check subsequent dex files and split APKs even if the core is complete.
+                // Only exact strings are needed to rule out duplicate playback targets.
                 try {
-                    d = new DexScan(bytes);
+                    if (!modeAmbiguous && d.containsString(A_MODE)) extractModeAction(d);
+                    if (!timerAmbiguous && d.containsString(A_AUTO_CLOSE)) extractAutoClose(d);
+                    if (!likeAmbiguous && d.containsString(A_IS_LIKE)) extractLike(d);
+                    if (!sourceAmbiguous && d.containsString(A_PLAYER_PAGE) && d.containsString(A_MEDIA_BUTTON))
+                        extractSeekSource(d);
+                    boolean env = d.containsString("getPlaySong") && d.containsString("getPlayMode");
+                    boolean service = d.containsString("getCurrTime") && d.containsString("getDuration") && d.containsString("getPlaySpeed");
+                    if (env || service) extractPlayback(d, env, service);
                 } catch (Throwable t) {
-                    continue;
+                    incompletePlayback = true;
+                    log("playback scan " + de.entry.getName() + " failed: " + t);
                 }
+                if (done()) continue;
                 Map<String, List<Integer>> anchors;
                 try {
                     anchors = d.findAnchorStrings(ALL_ANCHORS);
@@ -200,27 +225,6 @@ final class TargetDiscovery {
                         log("extractBottomPlay error: " + t);
                     }
                 }
-                if (anchors.containsKey(A_IS_LIKE) && out.likeInteractorClass == null) {
-                    try {
-                        extractLike(d);
-                    } catch (Throwable t) {
-                        log("extractLike error: " + t);
-                    }
-                }
-                if (out.playEnvClass == null || out.serviceHolderClass == null) {
-                    try {
-                        extractPlayback(d);
-                    } catch (Throwable t) {
-                        log("extractPlayback error: " + t);
-                    }
-                }
-                if (anchors.containsKey(A_AUTO_CLOSE) && out.autoCloseClass == null) {
-                    try {
-                        extractAutoClose(d);
-                    } catch (Throwable t) {
-                        log("extractAutoClose error: " + t);
-                    }
-                }
                 if (anchors.containsKey(A_QUEUE) && out.queueDialogClass == null) {
                     try {
                         extractQueue(d);
@@ -272,8 +276,6 @@ final class TargetDiscovery {
                 && out.minibarHelperClass != null && out.minibarSongPicMethod != null
                 && out.deskNavClass != null && out.bottomPlayClass != null
                 && out.bottomPlayMainField != null
-                && out.playEnvClass != null && out.serviceHolderClass != null
-                && out.likeInteractorClass != null && out.autoCloseClass != null
                 && out.queueDialogClass != null
                 && out.songPathMethod != null && out.songTitleMethod != null
                 && out.songArtistMethod != null && out.songAlbumMethod != null
@@ -283,6 +285,11 @@ final class TargetDiscovery {
 
     private static byte[] readEntry(ZipFile zip, ZipEntry e) throws IOException {
         try (InputStream in = zip.getInputStream(e)) {
+            if (e.getSize() >= 0 && e.getSize() <= 32 * 1024 * 1024) {
+                byte[] data = new byte[(int)e.getSize()];
+                new java.io.DataInputStream(in).readFully(data);
+                return data;
+            }
             ByteArrayOutputStream bo = new ByteArrayOutputStream(Math.max(8192, (int) Math.min(e.getSize(), 32 * 1024 * 1024)));
             byte[] buf = new byte[65536];
             int n;
@@ -858,6 +865,61 @@ final class TargetDiscovery {
 
     // ------------------------------------------------------------------ player page
 
+    private boolean incompletePlayback, modeAmbiguous, timerAmbiguous, likeAmbiguous, serviceAmbiguous;
+    private boolean sourceAmbiguous;
+    private int bestEnvScore = Integer.MIN_VALUE;
+
+    // Discover the complete host use case so the current shuffle policy and finite
+    // repeats are handled by QQ. Never infer a write target from an (int,int) shape.
+    private void extractModeAction(DexScan d) {
+        for (DexScan.ClassInfo c : d.classes()) {
+            if (!c.desc.startsWith("Lcom/tencent/qqmusic/") || c.isInterface()) continue;
+            boolean constructible = false;
+            DexScan.MethodInfo action = null;
+            for (DexScan.MethodInfo m : c.methods()) {
+                if (!m.isPublic() || m.isStatic() || m.codeOff == 0) continue;
+                if ("<init>".equals(m.name) && m.params.length == 0) constructible = true;
+                if (m.params.length != 1 || !"Lkotlin/Unit;".equals(m.params[0]) || !m.ret.startsWith("L")) continue;
+                boolean anchor = false, delegates = false;
+                for (DexScan.Event e : d.events(m)) {
+                    if (e.kind == DexScan.EV_STR && A_MODE.equals(e.str)) anchor = true;
+                    if (e.kind == DexScan.EV_INVOKE && e.method != null && c.desc.equals(e.method.cls)
+                            && m.ret.equals(e.method.ret) && e.method.params.length == 0) delegates = true;
+                }
+                if (anchor && delegates) {
+                    if (action != null) {
+                        modeAmbiguous = true;
+                        out.modeActionClass = out.modeActionMethod = null;
+                        log("ambiguous play mode methods");
+                        return;
+                    }
+                    action = m;
+                }
+            }
+            if (!constructible || action == null) continue;
+            boolean writesMode = false;
+            for (DexScan.MethodInfo m : c.methods()) {
+                if (m.codeOff == 0) continue;
+                for (DexScan.Event e : d.events(m)) {
+                    if (e.kind != DexScan.EV_INVOKE || e.method == null) continue;
+                    DexScan.MethodRef ref = e.method;
+                    if ("setPlayMode".equals(ref.name) && "Z".equals(ref.ret) && ref.params.length==2
+                            && "I".equals(ref.params[0]) && "I".equals(ref.params[1])) writesMode = true;
+                }
+            }
+            if (!writesMode) continue;
+            if (out.modeActionClass != null) {
+                modeAmbiguous = true;
+                out.modeActionClass = out.modeActionMethod = null;
+                log("ambiguous play mode action");
+                return;
+            }
+            out.modeActionClass = c.dotted();
+            out.modeActionMethod = action.name;
+            log("mode action=" + c.dotted() + "#" + action.name);
+        }
+    }
+
     /** 收藏状态：SongInfo -> Boolean 且调用 UserDataManager.isILike（排除电台/播客收藏）。 */
     private void extractLike(DexScan d) {
         for (DexScan.ClassInfo ci : d.classes()) {
@@ -876,77 +938,142 @@ final class TargetDiscovery {
                             || name.startsWith("collect")) other = true;
                 }
                 if (like && !other) {
+                    if (out.likeInteractorClass != null) {
+                        likeAmbiguous = true;
+                        out.likeInteractorClass = out.likeInteractorMethod = null;
+                        log("ambiguous like interactor");
+                        return;
+                    }
                     out.likeInteractorClass = dn;
                     out.likeInteractorMethod = m.name;
                     log("like=" + dn + "#" + m.name);
-                    return;
                 }
             }
         }
     }
 
-    /** 播放进程接口与后台服务接口：按方法签名定位，不依赖类名。 */
-    private void extractPlayback(DexScan d) {
-        if (out.playEnvClass != null && out.serviceHolderClass != null) return;
-        String playApi = null, serviceApi = null;
-        for (DexScan.ClassInfo ci : d.classes()) {
-            if (!ci.isInterface()) continue;
-            boolean gps = false, gpm = false, cr = false, gd = false, gs = false;
-            for (DexScan.MethodInfo m : ci.methods()) {
-                if (m.params.length != 0) continue;
-                if ("getPlaySong".equals(m.name) && SONGINFO_DESC.equals(m.ret)) gps = true;
-                if ("getPlayMode".equals(m.name) && "I".equals(m.ret)) gpm = true;
-                if ("getCurrTime".equals(m.name) && "J".equals(m.ret)) cr = true;
-                if ("getDuration".equals(m.name) && "J".equals(m.ret)) gd = true;
-                if ("getPlaySpeed".equals(m.name) && "F".equals(m.ret)) gs = true;
-            }
-            if (gps && gpm) playApi = ci.desc;
-            if (cr && gd && gs) serviceApi = ci.desc;
-        }
-        if (playApi != null) {
-            out.playApiClass = DexScan.dot(playApi);
-            for (DexScan.ClassInfo ci : d.classes()) {
-                String dn = ci.dotted();
-                if (dn == null) continue;
-                DexScan.MethodInfo best = null;
-                int bestScore = Integer.MIN_VALUE;
-                for (DexScan.MethodInfo m : ci.methods()) {
-                    if (!m.isStatic() || m.params.length != 0 || !playApi.equals(m.ret)) continue;
-                    int score = 0;
-                    if (m.name.toLowerCase().contains("env")) score += 2;
-                    for (DexScan.Event e : d.events(m)) {
-                        if (e.kind == DexScan.EV_STR && e.str != null) {
-                            if (e.str.contains("playEnv()")) score += 4;
-                            if (e.str.contains("IfConnected")) score -= 5;
-                        }
-                    }
-                    if (score > bestScore) {
-                        bestScore = score;
-                        best = m;
-                    }
+    // Use the host's own player-page reason, never an ordinal or a sample-specific int.
+    private void extractSeekSource(DexScan d) {
+        for (DexScan.ClassInfo c : d.classes()) {
+            if (!"Ljava/lang/Enum;".equals(c.superDesc) || !c.desc.startsWith("Lcom/tencent/")) continue;
+            String source = null, value = null;
+            boolean media = false;
+            int numbers = 0;
+            for (DexScan.FieldInfo field : c.fields()) {
+                if ((field.access & 0x11) != 0x11) continue; // public final
+                if (field.isStatic && c.desc.equals(field.type) && (field.access & 0x4000) != 0) {
+                    if (A_PLAYER_PAGE.equals(field.name)) source = field.name;
+                    if (A_MEDIA_BUTTON.equals(field.name)) media = true;
+                } else if (!field.isStatic && "I".equals(field.type)) {
+                    numbers++;
+                    value = field.name;
                 }
-                if (best != null) {
-                    out.playEnvClass = dn;
-                    out.playEnvMethod = best.name;
-                    log("playEnv=" + dn + "#" + best.name + " api=" + out.playApiClass);
+            }
+            if (!media || source == null || numbers != 1) continue;
+            if (out.seekSourceClass != null) {
+                sourceAmbiguous = true;
+                out.seekSourceClass = out.seekSourceField = out.seekValueField = null;
+                log("ambiguous seek source");
+                return;
+            }
+            out.seekSourceClass = c.dotted();
+            out.seekSourceField = source;
+            out.seekValueField = value;
+        }
+    }
+
+    static String seekMethod(List<DexScan.MethodInfo> members) {
+        String found = null;
+        for (DexScan.MethodInfo m : members) {
+            if (!m.isPublic() || m.isStatic() || !"seek".equals(m.name) || m.params.length != 2
+                    || !"J".equals(m.params[0]) || !"I".equals(m.params[1])) continue;
+            if (found != null || !"J".equals(m.ret)) return null;
+            found = m.name;
+        }
+        return found;
+    }
+
+    // Stable IPC labels are discovery anchors. Bind only a public instance member of
+    // this exact interface. Reflection by name alone cannot distinguish return types.
+    static String getter(List<DexScan.MethodInfo> methods, String anchor, String result) {
+        String found = null;
+        for (DexScan.MethodInfo m : methods) {
+            if (!m.isPublic() || m.isStatic() || m.params.length != 0 || !anchor.equals(m.name)) continue;
+            if (found != null || !result.equals(m.ret)) return null;
+            found = m.name;
+        }
+        return found;
+    }
+
+    /** 播放进程接口与后台服务接口。只保留本次实际选中接口上的读取方法。 */
+    private void extractPlayback(DexScan d, boolean env, boolean service) {
+        Map<String,List<DexScan.MethodInfo>> playApis = new HashMap<>(), serviceApis = new HashMap<>();
+        for (DexScan.ClassInfo ci : d.classes()) {
+            if (!ci.isInterface() || !ci.desc.startsWith("Lcom/tencent/")) continue;
+            List<DexScan.MethodInfo> members = ci.methods();
+            if (env && getter(members,"getPlaySong",SONGINFO_DESC) != null && getter(members,"getPlayMode","I") != null)
+                playApis.put(ci.desc, members);
+            if (service && getter(members,"getCurrTime","J") != null && getter(members,"getDuration","J") != null
+                    && getter(members,"getPlaySpeed","F") != null) serviceApis.put(ci.desc, members);
+        }
+        if (playApis.isEmpty() && serviceApis.isEmpty()) return;
+        for (DexScan.ClassInfo ci : d.classes()) {
+            if (!ci.desc.startsWith("Lcom/tencent/")) continue;
+            if (!playApis.isEmpty()) for (DexScan.MethodInfo m : ci.methods()) {
+                if (!m.isPublic() || !m.isStatic() || m.params.length != 0 || !playApis.containsKey(m.ret)) continue;
+                int score = m.name.equals("playEnv") ? 2 : 0;
+                for (DexScan.Event e : d.events(m)) {
+                    if (e.kind != DexScan.EV_STR || e.str == null) continue;
+                    if (e.str.contains("playEnv()")) score += 4;
+                    if (e.str.contains("IfConnected")) score -= 5;
+                }
+                if (score < 0 || score < bestEnvScore) continue;
+                if (score == bestEnvScore) {
+                    out.playEnvClass = out.playEnvMethod = out.playApiClass = null;
+                    out.playSongMethod = out.playModeMethod = out.queueListMethod = out.queueFocusMethod = null;
+                    out.repeatCountMethod = out.repeatRemainingMethod = out.playSeekMethod = null;
+                    log("ambiguous play environment at score " + score);
+                    continue;
+                }
+                bestEnvScore = score;
+                out.playEnvClass = ci.dotted();
+                out.playEnvMethod = m.name;
+                out.playApiClass = DexScan.dot(m.ret);
+                List<DexScan.MethodInfo> api = playApis.get(m.ret);
+                out.playSeekMethod = seekMethod(api);
+                out.playSongMethod = getter(api,"getPlaySong",SONGINFO_DESC);
+                out.playModeMethod = getter(api,"getPlayMode","I");
+                out.queueListMethod = getter(api,"getPlayListInActualPlay","Ljava/util/List;");
+                out.queueFocusMethod = getter(api,"getPlayFocusInActualPlay","I");
+                out.repeatCountMethod = getter(api,"getOneShotMultiRepeatCount","I");
+                out.repeatRemainingMethod = getter(api,"getOneShotMultiRepeatRemainCount","I");
+                log("playEnv=" + ci.dotted() + "#" + m.name + " api=" + out.playApiClass);
+            }
+            // AIDL proxy classes also hold a static default implementation. Only
+            // the live connection owner has a ServiceConnection alongside the binder.
+            if (serviceAmbiguous || serviceApis.isEmpty()) continue;
+            boolean ownsConnection = false;
+            for (DexScan.FieldInfo f : ci.fields()) {
+                if (f.isStatic && "Landroid/content/ServiceConnection;".equals(f.type)) ownsConnection = true;
+            }
+            if (!ownsConnection) continue;
+            for (DexScan.FieldInfo f : ci.fields()) {
+                if (!f.isStatic || !serviceApis.containsKey(f.type)) continue;
+                if (out.serviceHolderClass != null) {
+                    serviceAmbiguous = true;
+                    out.serviceHolderClass = out.serviceHolderField = out.serviceApiClass = null;
+                    out.serviceTimeMethod = out.serviceDurationMethod = out.serviceSpeedMethod = null;
+                    log("ambiguous playback service");
                     break;
                 }
-            }
-        }
-        if (serviceApi != null) {
-            out.serviceApiClass = DexScan.dot(serviceApi);
-            for (DexScan.ClassInfo ci : d.classes()) {
-                String dn = ci.dotted();
-                if (dn == null) continue;
-                for (DexScan.FieldInfo f : ci.fields()) {
-                    if (f.isStatic && serviceApi.equals(f.type)) {
-                        out.serviceHolderClass = dn;
-                        out.serviceHolderField = f.name;
-                        log("service=" + dn + "#" + f.name + " api=" + out.serviceApiClass);
-                        break;
-                    }
-                }
-                if (out.serviceHolderClass != null) break;
+                out.serviceHolderClass = ci.dotted();
+                out.serviceHolderField = f.name;
+                out.serviceApiClass = DexScan.dot(f.type);
+                List<DexScan.MethodInfo> api = serviceApis.get(f.type);
+                out.serviceTimeMethod = getter(api,"getCurrTime","J");
+                out.serviceDurationMethod = getter(api,"getDuration","J");
+                out.serviceSpeedMethod = getter(api,"getPlaySpeed","F");
+                log("service=" + ci.dotted() + "#" + f.name + " api=" + out.serviceApiClass);
             }
         }
     }
@@ -978,7 +1105,13 @@ final class TargetDiscovery {
                         && "I".equals(m.params[1]) && "V".equals(m.ret) && !m.isStatic()) set = m.name;
                 if (m.isStatic() && m.params.length == 0 && "V".equals(m.ret) && install) init = m.name;
             }
-            if (!anchor) continue;
+            if (!anchor || cancel == null || set == null || init == null) continue;
+            if (out.autoCloseClass != null) {
+                timerAmbiguous = true;
+                out.autoCloseClass = null;
+                log("ambiguous auto-close action");
+                return;
+            }
             out.autoCloseClass = dn;
             if (cancel != null) out.autoCloseCancelMethod = cancel;
             if (set != null) out.autoCloseSetMethod = set;
@@ -988,7 +1121,6 @@ final class TargetDiscovery {
             }
             log("autoClose=" + dn + " cancel=" + cancel + " set=" + set
                     + " init=" + init + " instance=" + out.autoCloseSingletonField);
-            return;
         }
     }
 

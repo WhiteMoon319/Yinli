@@ -11,13 +11,13 @@ import java.io.File;
 /**
  * 运行时自动发现（带缓存）：QQ 音乐升级后首次启动时扫描 APK 里的 dex，
  * 用锚点重新定位 hook 目标；结果按 versionCode + lastUpdateTime 缓存在
- * 宿主应用的 files/yinli_targets.txt。发现失败则回退 20.7.5.8 硬编码。
+ * 宿主应用的 files/yinli_targets.txt。歌词等历史功能保留旧版兜底，播放控制仅使用本次发现结果。
  */
 final class QqDiscovery {
 
     static final String TARGET_PACKAGE = "com.tencent.qqmusic";
     /** 发现算法版本：逻辑有变时 +1，强制丢弃旧缓存。 */
-    private static final int ALGO_VERSION = 7;
+    private static final int ALGO_VERSION = 10;
 
     private static volatile Targets sTargets;
 
@@ -68,7 +68,7 @@ final class QqDiscovery {
                 if (!line.isEmpty()) Utils.log("disc: " + line);
             }
             Targets merged = Targets.merge(legacy, scanned);
-            boolean ok = scanned.isCoreDiscovered() && validate(merged, cl);
+            boolean ok = !scanned.scanIncomplete && scanned.isCoreDiscovered() && validate(merged, cl);
             if (ok) {
                 merged.cacheKey = key;
                 if (cache != null) merged.save(cache);

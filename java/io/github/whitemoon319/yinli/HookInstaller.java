@@ -115,9 +115,9 @@ final class HookInstaller {
 
     private static void hookQueue(XposedModule xp, ClassLoader cl, Targets t) {
         try {
-            String cls = t != null && t.queueDialogClass != null ? t.queueDialogClass
-                    : "com.tencent.qqmusic.business.playercommon.normalplayer.playlist.PlayerPopupPlayListNormal";
-            String showName = t != null && t.queueShowMethod != null ? t.queueShowMethod : "show";
+            if (t == null || t.queueDialogClass == null || t.queueShowMethod == null) return;
+            String cls = t.queueDialogClass;
+            String showName = t.queueShowMethod;
             Class<?> c = Class.forName(cls, false, cl);
             Method show = c.getDeclaredMethod(showName);
             xp.hook(show).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {

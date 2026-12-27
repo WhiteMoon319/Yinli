@@ -60,20 +60,35 @@ final class Targets {
     String minibarHelperClass;      // com.tencent.qqmusic.ui.minibar.n1
     String minibarSongPicMethod;    // x(SongInfo)V —— 检查缓存/通知监听者
 
-    // 播放页相关（按接口/结构发现，失败回退 20.7.5.8 硬编码）
-    String playEnvClass;            // com.tencent.qqmusic.common.ipc.MusicProcess
-    String playEnvMethod;           // playEnv()IPlayProcessMethods
-    String playApiClass;            // IPlayProcessMethods
-    String likeInteractorClass;     // business.playernew.interactor.p0
-    String likeInteractorMethod;    // g(SongInfo)Boolean
-    String serviceHolderClass;      // com.tencent.qqmusicplayerprocess.servicenew.k
-    String serviceHolderField;      // a (IQQPlayerServiceNew)
-    String serviceApiClass;         // IQQPlayerServiceNew
-    String autoCloseClass;          // business.autoclose.c
-    String autoCloseCancelMethod;   // l()V
-    String autoCloseSetMethod;      // y(Context,I)V
-    String autoCloseInitMethod;     // getInstance()V
-    String autoCloseSingletonField; // i
+    // 播放环境、收藏、播放服务及写入操作仅在运行时发现，缺失时保留原生入口。
+    String playEnvClass;
+    String playEnvMethod;
+    String playApiClass;
+    String playSongMethod;
+    String playModeMethod;
+    String queueListMethod;
+    String queueFocusMethod;
+    String repeatCountMethod;
+    String repeatRemainingMethod;
+    String playSeekMethod;
+    String seekSourceClass;
+    String seekSourceField;
+    String seekValueField;
+    String likeInteractorClass;
+    String likeInteractorMethod;
+    String serviceHolderClass;
+    String serviceHolderField;
+    String serviceApiClass;
+    String serviceTimeMethod;
+    String serviceDurationMethod;
+    String serviceSpeedMethod;
+    String modeActionClass;
+    String modeActionMethod;
+    String autoCloseClass;
+    String autoCloseCancelMethod;
+    String autoCloseSetMethod;
+    String autoCloseInitMethod;
+    String autoCloseSingletonField;
     String queueDialogClass;        // PlayerPopupPlayListNormal
     String queueShowMethod;         // show()V
 
@@ -96,6 +111,7 @@ final class Targets {
 
     /** 缓存元信息（不参与合并） */
     long cacheKey;
+    boolean scanIncomplete;
 
     Targets() {}
 
@@ -135,22 +151,6 @@ final class Targets {
 
         t.minibarHelperClass = "com.tencent.qqmusic.ui.minibar.n1";
         t.minibarSongPicMethod = "x";
-
-        t.playEnvClass = "com.tencent.qqmusic.common.ipc.MusicProcess";
-        t.playEnvMethod = "playEnv";
-        t.playApiClass = "com.tencent.qqmusic.common.ipc.IPlayProcessMethods";
-        t.likeInteractorClass = "com.tencent.qqmusic.business.playernew.interactor.p0";
-        t.likeInteractorMethod = "g";
-        t.serviceHolderClass = "com.tencent.qqmusicplayerprocess.servicenew.k";
-        t.serviceHolderField = "a";
-        t.serviceApiClass = "com.tencent.qqmusicplayerprocess.servicenew.IQQPlayerServiceNew";
-        t.autoCloseClass = "com.tencent.qqmusic.business.autoclose.c";
-        t.autoCloseCancelMethod = "l";
-        t.autoCloseSetMethod = "y";
-        t.autoCloseInitMethod = "getInstance";
-        t.autoCloseSingletonField = "i";
-        t.queueDialogClass = "com.tencent.qqmusic.business.playercommon.normalplayer.playlist.PlayerPopupPlayListNormal";
-        t.queueShowMethod = "show";
 
         t.coverOuterClass = "com.tencent.qqmusiccommon.appconfig.albumpic.b";
         t.coverInnerClass = "com.tencent.qqmusiccommon.appconfig.albumpic.b$e";
@@ -204,21 +204,60 @@ final class Targets {
         if (notEmpty(scanned.minibarHelperClass)) legacy.minibarHelperClass = scanned.minibarHelperClass;
         if (notEmpty(scanned.minibarSongPicMethod)) legacy.minibarSongPicMethod = scanned.minibarSongPicMethod;
 
-        if (notEmpty(scanned.playEnvClass)) legacy.playEnvClass = scanned.playEnvClass;
-        if (notEmpty(scanned.playEnvMethod)) legacy.playEnvMethod = scanned.playEnvMethod;
-        if (notEmpty(scanned.playApiClass)) legacy.playApiClass = scanned.playApiClass;
-        if (notEmpty(scanned.likeInteractorClass)) legacy.likeInteractorClass = scanned.likeInteractorClass;
-        if (notEmpty(scanned.likeInteractorMethod)) legacy.likeInteractorMethod = scanned.likeInteractorMethod;
-        if (notEmpty(scanned.serviceHolderClass)) legacy.serviceHolderClass = scanned.serviceHolderClass;
-        if (notEmpty(scanned.serviceHolderField)) legacy.serviceHolderField = scanned.serviceHolderField;
-        if (notEmpty(scanned.serviceApiClass)) legacy.serviceApiClass = scanned.serviceApiClass;
-        if (notEmpty(scanned.autoCloseClass)) legacy.autoCloseClass = scanned.autoCloseClass;
-        if (notEmpty(scanned.autoCloseCancelMethod)) legacy.autoCloseCancelMethod = scanned.autoCloseCancelMethod;
-        if (notEmpty(scanned.autoCloseSetMethod)) legacy.autoCloseSetMethod = scanned.autoCloseSetMethod;
-        if (notEmpty(scanned.autoCloseInitMethod)) legacy.autoCloseInitMethod = scanned.autoCloseInitMethod;
-        if (notEmpty(scanned.autoCloseSingletonField)) legacy.autoCloseSingletonField = scanned.autoCloseSingletonField;
-        if (notEmpty(scanned.queueDialogClass)) legacy.queueDialogClass = scanned.queueDialogClass;
-        if (notEmpty(scanned.queueShowMethod)) legacy.queueShowMethod = scanned.queueShowMethod;
+        // Keep class and member names from the same complete discovery result.
+        if (notEmpty(scanned.playEnvClass) && notEmpty(scanned.playEnvMethod) && notEmpty(scanned.playApiClass)
+                && notEmpty(scanned.playSongMethod) && notEmpty(scanned.playModeMethod)) {
+            legacy.playEnvClass = scanned.playEnvClass;
+            legacy.playEnvMethod = scanned.playEnvMethod;
+            legacy.playApiClass = scanned.playApiClass;
+            legacy.playSongMethod = scanned.playSongMethod;
+            legacy.playModeMethod = scanned.playModeMethod;
+            if (!scanned.scanIncomplete && notEmpty(scanned.playSeekMethod) && notEmpty(scanned.seekSourceClass)
+                    && notEmpty(scanned.seekSourceField) && notEmpty(scanned.seekValueField)) {
+                legacy.playSeekMethod = scanned.playSeekMethod;
+                legacy.seekSourceClass = scanned.seekSourceClass;
+                legacy.seekSourceField = scanned.seekSourceField;
+                legacy.seekValueField = scanned.seekValueField;
+            }
+            if (notEmpty(scanned.queueListMethod) && notEmpty(scanned.queueFocusMethod)) {
+                legacy.queueListMethod = scanned.queueListMethod;
+                legacy.queueFocusMethod = scanned.queueFocusMethod;
+            }
+            if (notEmpty(scanned.repeatCountMethod) && notEmpty(scanned.repeatRemainingMethod)) {
+                legacy.repeatCountMethod = scanned.repeatCountMethod;
+                legacy.repeatRemainingMethod = scanned.repeatRemainingMethod;
+            }
+        }
+        if (notEmpty(scanned.serviceApiClass) && notEmpty(scanned.serviceHolderClass) && notEmpty(scanned.serviceHolderField)
+                && notEmpty(scanned.serviceTimeMethod) && notEmpty(scanned.serviceDurationMethod) && notEmpty(scanned.serviceSpeedMethod)) {
+            legacy.serviceApiClass = scanned.serviceApiClass;
+            legacy.serviceHolderClass = scanned.serviceHolderClass;
+            legacy.serviceHolderField = scanned.serviceHolderField;
+            legacy.serviceTimeMethod = scanned.serviceTimeMethod;
+            legacy.serviceDurationMethod = scanned.serviceDurationMethod;
+            legacy.serviceSpeedMethod = scanned.serviceSpeedMethod;
+        }
+        if (notEmpty(scanned.modeActionClass) && notEmpty(scanned.modeActionMethod)) {
+            legacy.modeActionClass = scanned.modeActionClass;
+            legacy.modeActionMethod = scanned.modeActionMethod;
+        }
+        if (notEmpty(scanned.likeInteractorClass) && notEmpty(scanned.likeInteractorMethod)) {
+            legacy.likeInteractorClass = scanned.likeInteractorClass;
+            legacy.likeInteractorMethod = scanned.likeInteractorMethod;
+        }
+        if (notEmpty(scanned.autoCloseClass) && notEmpty(scanned.autoCloseCancelMethod)
+                && notEmpty(scanned.autoCloseSetMethod) && notEmpty(scanned.autoCloseInitMethod)
+                && notEmpty(scanned.autoCloseSingletonField)) {
+            legacy.autoCloseClass = scanned.autoCloseClass;
+            legacy.autoCloseCancelMethod = scanned.autoCloseCancelMethod;
+            legacy.autoCloseSetMethod = scanned.autoCloseSetMethod;
+            legacy.autoCloseInitMethod = scanned.autoCloseInitMethod;
+            legacy.autoCloseSingletonField = scanned.autoCloseSingletonField;
+        }
+        if (notEmpty(scanned.queueDialogClass) && notEmpty(scanned.queueShowMethod)) {
+            legacy.queueDialogClass = scanned.queueDialogClass;
+            legacy.queueShowMethod = scanned.queueShowMethod;
+        }
 
         if (notEmpty(scanned.coverOuterClass)) legacy.coverOuterClass = scanned.coverOuterClass;
         if (notEmpty(scanned.coverInnerClass)) legacy.coverInnerClass = scanned.coverInnerClass;
@@ -235,6 +274,24 @@ final class Targets {
         if (notEmpty(scanned.songDurMethod)) legacy.songDurMethod = scanned.songDurMethod;
         if (notEmpty(scanned.songIdMethod)) legacy.songIdMethod = scanned.songIdMethod;
         return legacy;
+    }
+
+    // Reject partial IPC entries even when the lyric portion of a cache is intact.
+    private boolean completeReaders() {
+        boolean hasEnv = playEnvClass != null || playEnvMethod != null || playApiClass != null
+                || playSongMethod != null || playModeMethod != null || queueListMethod != null
+                || queueFocusMethod != null || repeatCountMethod != null || repeatRemainingMethod != null;
+        boolean hasClock = serviceApiClass != null || serviceHolderClass != null || serviceHolderField != null
+                || serviceTimeMethod != null || serviceDurationMethod != null || serviceSpeedMethod != null;
+        boolean hasSeek = playSeekMethod != null || seekSourceClass != null || seekSourceField != null || seekValueField != null;
+        return (!hasSeek || (hasEnv && playSeekMethod != null && seekSourceClass != null
+                && seekSourceField != null && seekValueField != null))
+                && (!hasEnv || (playEnvClass != null && playEnvMethod != null && playApiClass != null
+                && playSongMethod != null && playModeMethod != null
+                && (queueListMethod == null) == (queueFocusMethod == null)
+                && (repeatCountMethod == null) == (repeatRemainingMethod == null)))
+                && (!hasClock || (serviceApiClass != null && serviceHolderClass != null && serviceHolderField != null
+                && serviceTimeMethod != null && serviceDurationMethod != null && serviceSpeedMethod != null));
     }
 
     /** 是否是完整发现（核心字段都被覆盖）。 */
@@ -254,10 +311,11 @@ final class Targets {
     // ------------------------------------------------------------------ persistence
 
     void save(File file) {
-        File tmp = new File(file.getPath() + ".tmp." + android.os.Process.myPid());
+        File tmp = null;
         try {
             File dir = file.getParentFile();
             if (dir != null && !dir.isDirectory()) dir.mkdirs();
+            tmp = File.createTempFile("yinli-targets-", ".tmp", dir);
             try (FileOutputStream fo = new FileOutputStream(tmp);
                  OutputStreamWriter w = new OutputStreamWriter(fo, StandardCharsets.UTF_8)) {
                 w.write("cacheKey=" + cacheKey + "\n");
@@ -291,11 +349,26 @@ final class Targets {
                 put(w, "playEnvClass", playEnvClass);
                 put(w, "playEnvMethod", playEnvMethod);
                 put(w, "playApiClass", playApiClass);
+                put(w, "playSongMethod", playSongMethod);
+                put(w, "playModeMethod", playModeMethod);
+                put(w, "queueListMethod", queueListMethod);
+                put(w, "queueFocusMethod", queueFocusMethod);
+                put(w, "repeatCountMethod", repeatCountMethod);
+                put(w, "repeatRemainingMethod", repeatRemainingMethod);
+                put(w, "playSeekMethod", playSeekMethod);
+                put(w, "seekSourceClass", seekSourceClass);
+                put(w, "seekSourceField", seekSourceField);
+                put(w, "seekValueField", seekValueField);
                 put(w, "likeInteractorClass", likeInteractorClass);
                 put(w, "likeInteractorMethod", likeInteractorMethod);
                 put(w, "serviceHolderClass", serviceHolderClass);
                 put(w, "serviceHolderField", serviceHolderField);
+                put(w, "modeActionClass", modeActionClass);
+                put(w, "modeActionMethod", modeActionMethod);
                 put(w, "serviceApiClass", serviceApiClass);
+                put(w, "serviceTimeMethod", serviceTimeMethod);
+                put(w, "serviceDurationMethod", serviceDurationMethod);
+                put(w, "serviceSpeedMethod", serviceSpeedMethod);
                 put(w, "autoCloseClass", autoCloseClass);
                 put(w, "autoCloseCancelMethod", autoCloseCancelMethod);
                 put(w, "autoCloseSetMethod", autoCloseSetMethod);
@@ -319,9 +392,8 @@ final class Targets {
                 w.flush();
             }
             // Atomic replace so the other QQ Music process never reads a half-written cache.
-            if (!tmp.renameTo(file)) {
-                if (!file.delete() || !tmp.renameTo(file)) return;
-            }
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             tmp = null;
         } catch (Throwable ignored) {
         } finally {
@@ -376,11 +448,26 @@ final class Targets {
             t.playEnvClass = emptyToNull(m.get("playEnvClass"));
             t.playEnvMethod = emptyToNull(m.get("playEnvMethod"));
             t.playApiClass = emptyToNull(m.get("playApiClass"));
+            t.playSongMethod = emptyToNull(m.get("playSongMethod"));
+            t.playModeMethod = emptyToNull(m.get("playModeMethod"));
+            t.queueListMethod = emptyToNull(m.get("queueListMethod"));
+            t.queueFocusMethod = emptyToNull(m.get("queueFocusMethod"));
+            t.repeatCountMethod = emptyToNull(m.get("repeatCountMethod"));
+            t.repeatRemainingMethod = emptyToNull(m.get("repeatRemainingMethod"));
+            t.playSeekMethod = emptyToNull(m.get("playSeekMethod"));
+            t.seekSourceClass = emptyToNull(m.get("seekSourceClass"));
+            t.seekSourceField = emptyToNull(m.get("seekSourceField"));
+            t.seekValueField = emptyToNull(m.get("seekValueField"));
             t.likeInteractorClass = emptyToNull(m.get("likeInteractorClass"));
             t.likeInteractorMethod = emptyToNull(m.get("likeInteractorMethod"));
             t.serviceHolderClass = emptyToNull(m.get("serviceHolderClass"));
             t.serviceHolderField = emptyToNull(m.get("serviceHolderField"));
+            t.modeActionClass = emptyToNull(m.get("modeActionClass"));
+            t.modeActionMethod = emptyToNull(m.get("modeActionMethod"));
             t.serviceApiClass = emptyToNull(m.get("serviceApiClass"));
+            t.serviceTimeMethod = emptyToNull(m.get("serviceTimeMethod"));
+            t.serviceDurationMethod = emptyToNull(m.get("serviceDurationMethod"));
+            t.serviceSpeedMethod = emptyToNull(m.get("serviceSpeedMethod"));
             t.autoCloseClass = emptyToNull(m.get("autoCloseClass"));
             t.autoCloseCancelMethod = emptyToNull(m.get("autoCloseCancelMethod"));
             t.autoCloseSetMethod = emptyToNull(m.get("autoCloseSetMethod"));
@@ -401,7 +488,7 @@ final class Targets {
             t.songAlbumMethod = emptyToNull(m.get("songAlbumMethod"));
             t.songDurMethod = emptyToNull(m.get("songDurMethod"));
             t.songIdMethod = emptyToNull(m.get("songIdMethod"));
-            return t;
+            return t.completeReaders() ? t : null;
         } catch (Throwable t) {
             return null;
         }
