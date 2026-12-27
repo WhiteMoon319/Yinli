@@ -165,6 +165,7 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
             if (live.activeQueueItemId!=focus || live.actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM==0L ||
                 live.state!=state.state || !matches(c,song,true)) return Result.STALE
             val controls=c.transportControls
+            if (!active || c!==current || song.key!=Yinli.track.key) return Result.STALE
             submitted=true
             controls.skipToQueueItem(target.queueId)
             Result.SENT

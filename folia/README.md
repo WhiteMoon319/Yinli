@@ -27,6 +27,8 @@ python3 tests/check-folia.py build/Yinli.apk
 
 `build/folia/Yinli-source.zip` 包含构建所需的 Android 工程、固定上游源码、许可、预编译接口和依赖锁文件。仅修改 Android 代码、说明或测试后，可用 `python3 folia/tools/pack.py --source-only` 更新源码压缩包，再运行 `python3 tests/check-folia.py build/Yinli.apk` 核对。网页代码、字体、图片或笔顺数据变化时需执行上面的完整构建。Android 使用 JDK 17 与 Android SDK 37，签名参数见根目录的 `build.sh`。APK 保留 `assets/legal/` 下的许可及归属信息。公开发布时，主仓相同版本下应同时提供对应源码和规格文件指向的资源包。2.3 的下载前缀在 `StagePack.kt` 中指定。发布时将源码包命名为 `Yinli-2.3-source.zip`，保留带摘要的舞台包原名。本地构建不会发布附件。
 
+`2.4-dev` 的听歌卡仅修改 Android 端。网页舞台继续使用 2.3 的资源包，设置中的线上源码入口仍指向 2.3。要查看含听歌卡的对应源码，请使用开发分支或按上文生成的本地 `build/folia/Yinli-source.zip`。
+
 ## 储存与回退
 
 用户确认下载后，由所在应用的主进程执行 HTTPS 请求，QQ 音乐播放页只在 QQ 私有 `files/yinli/folia/` 中写入。预览页有独立副本。下载不附带歌曲或账号参数。每次启动进程首次使用前核对完整 ZIP 的长度、摘要、名称、条目数和解压大小上限。验证后通过同目录原子替换就绪文件，按需从 ZIP 读单个条目，不将资源解压到磁盘。不同摘要使用独立文件名，旧版模块可继续使用原来的包。当前版本不执行未匹配的旧包。

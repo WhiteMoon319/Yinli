@@ -502,7 +502,7 @@ internal object Yinli {
     fun nativeCover(b: Bitmap) {
         val id = track.key
         if (id.isBlank() || b.isRecycled || track.cover === b || config.has("cover.$id")) return
-        if (!enabled("dynamic") && !enabled("player")) return
+        if (!enabled("dynamic") && !enabled("player") && !enabled("homeCard")) return
         val bmp = runCatching { if (b.config == Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888, false) else b }.getOrNull() ?: return
         async {
             if (bmp.isRecycled || id!=activeId) return@async

@@ -73,6 +73,7 @@ object GlassNavOverlay {
         if (retired) return@ui
         lastController = WeakReference(controller)
         lastMain = active
+        HostUi.navigationChanged()
         current?.takeIf { it.controller === controller }?.let {
             it.onDesktop = active
             it.layoutChanged = true
@@ -92,6 +93,7 @@ object GlassNavOverlay {
                 act.isFinishing || act.isDestroyed) return@post
             try {
                 lastNav = WeakReference(container)
+                HostUi.navigationChanged()
                 val all = readTabs(container)
                 if (all.isEmpty()) { current?.close(); return@post }
                 Yinli.reportTabs(all.joinToString(",") { it.title })
@@ -140,6 +142,15 @@ object GlassNavOverlay {
                 GlassLog.e("attach failed, native controls restored", t)
             }
         }
+    }
+
+    // Called independently of the two glass switches. A translated native row is still authoritative.
+    internal fun homeNav(activity:Activity):ViewGroup? {
+        val nav=lastNav.get() ?: return null
+        if (retired || activity.isFinishing || activity.isDestroyed || !nav.isAttachedToWindow ||
+            !nav.isShown || nav.width<=0 || nav.height<=0 || nav.rootView!==activity.window.decorView ||
+            activityOf(nav.context)!==activity || onDesktop(activity,controller(activity))!=true) return null
+        return nav.takeIf { HostNavigation.homeSelected(it) }
     }
 
     private fun controller(act:Activity)=runCatching { act.javaClass.getMethod("getBottomPlayController").invoke(act) }.getOrNull()

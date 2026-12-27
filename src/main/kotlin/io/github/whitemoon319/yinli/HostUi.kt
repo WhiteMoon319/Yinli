@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.*
 import android.widget.*
+import io.github.whitemoon319.yinli.glass.GlassNavOverlay
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -31,6 +32,8 @@ internal fun View.visibleNodes(): Sequence<View> = sequence {
     }
 }
 internal fun View.nodes(depth: Int = 32): Sequence<View> = sequence {
+    // Host cleanup must not treat a song called “直播” or “会员中心” as a native promotion.
+    if (this@nodes is ListeningCard) return@sequence
     yield(this@nodes)
     if (this@nodes is ViewGroup && depth > 0) for (i in 0 until childCount) {
         val child = getChildAt(i) ?: continue
@@ -96,6 +99,7 @@ internal object HostUi : Application.ActivityLifecycleCallbacks {
         pages.values.toList().forEach { runCatching { it.reconfigure() }.onFailure { e -> GlassLog.w("refresh $e") } }
         if (!Yinli.enabled("queue")) { sheet?.close(); sheet = null }
     }
+    fun navigationChanged() { pages.values.forEach { it.homeChanged() } }
     fun trackChanged() { pages.values.forEach { it.newSong() } }
     @JvmStatic fun onQueue(obj: Any?) {
         val dialog = obj as? Dialog ?: return
@@ -143,6 +147,7 @@ private class Page(private val act: Activity) {
     private var player: PlayerPanel? = null
     private var decorations: Decorations? = null
     private var shell:HostShell?=null
+    private var home:HomeFeed?=null
     private var configured = false
     private var bypass = !desktop && HostUi.consumeNative()
     var active = false
@@ -191,7 +196,7 @@ private class Page(private val act: Activity) {
             }
         })
         player=panel
-        decorations?.stop()
+        decorations?.stop();home?.pause()
         shell=HostShell(act,under,panel,::removePlayer) { player?.back() }
         shell?.show()
         panel.resumePanel()
@@ -206,6 +211,16 @@ private class Page(private val act: Activity) {
             removePlayer();GlassLog.e("inline player",it);false
         }
     }
+    fun homeChanged() { home?.navigationChanged() }
+    private fun startHome() {
+        if (!desktop || !active || shell!=null || !Yinli.enabled("homeCard") || Yinli.stopped) return
+        if (home==null) home=HomeFeed(root, {
+            if (!active || shell!=null || Yinli.stopped) null else GlassNavOverlay.homeNav(act)
+        }, { target ->
+            if (!openInline(target) && target.isEnabled && target.isShown) target.performClick()
+        })
+        home?.start()
+    }
     private fun openQueue() {
         // Restore the QQ subtree first. Its button can be replaced during a skin or layout change.
         root.postOnAnimation {
@@ -219,7 +234,7 @@ private class Page(private val act: Activity) {
         return false
     }
     private val coverRead = Runnable {
-        if (active && !Yinli.stopped && (Yinli.enabled("dynamic") || Yinli.enabled("player"))) runCatching {
+        if (active && !Yinli.stopped && (Yinli.enabled("dynamic") || Yinli.enabled("player") || home!=null)) runCatching {
             // Structurally locate the native artwork; never overwrite a cover we
             // already resolved ourselves (only fills a missing one).
             if (shell!=null || Yinli.track.cover!=null) return@runCatching
@@ -231,7 +246,7 @@ private class Page(private val act: Activity) {
         if (!active) return
         root.removeCallbacks(coverRead)
         root.postDelayed(coverRead, 320); root.postDelayed(coverRead, 1450)
-        player?.refresh()
+        player?.refresh();home?.songChanged()
     }
     fun resume() {
         if (active) return
@@ -244,6 +259,7 @@ private class Page(private val act: Activity) {
         }
     }
     private fun schedulePlayer() {
+        startHome()
         if (!desktop && !bypass && Yinli.enabled("player")) {
             root.postDelayed(attachPlayer, 180); root.postDelayed(attachPlayer, 850); root.postDelayed(attachPlayer, 1750)
         }
@@ -251,12 +267,12 @@ private class Page(private val act: Activity) {
     fun pause() {
         active = false
         root.removeCallbacks(coverRead); root.removeCallbacks(attachPlayer)
-        decorations?.stop();player?.pausePanel()
+        home?.pause();decorations?.stop();player?.pausePanel()
     }
     private fun removePlayer() {
         val p = player ?: return
         player = null; p.pausePanel(); shell?.close();shell=null
-        if (active && desktop) decorations?.start()
+        if (active && desktop && configured) { decorations?.start();startHome() }
     }
     fun reconfigure() {
         reset(); configured = active
@@ -278,6 +294,8 @@ private class Page(private val act: Activity) {
         newSong()
     }
     private fun reset() {
+        configured=false
+        home?.close();home=null
         edge?.close(); edge=null
         root.removeCallbacks(attachPlayer); root.removeCallbacks(coverRead)
         swipe?.let { it.enabled = false; if (act.window.callback === it) act.window.callback = it.native }
@@ -301,13 +319,7 @@ private class MinibarSwipe(val native: Window.Callback, val root: View, val desk
         return native.dispatchKeyEvent(event)
     }
     fun opener():View? = findMinibar()?.let(::findMinibarOpen)
-    fun queueButton():View? {
-        val bar=findMinibar() ?: return null
-        return bar.visibleNodes().singleOrNull { v ->
-            v.isClickable && v.isEnabled && v.isShown && v.alpha>.5f && v.getGlobalVisibleRect(Rect()) &&
-                v.contentDescription?.toString()?.trim() in setOf("播放队列","播放列表","当前播放列表","打开播放队列","打开播放列表")
-        }
-    }
+    fun queueButton():View? = findMinibar()?.let(::findMinibarQueue)
     var enabled = true
     private var downX = 0f
     private var downY = 0f
@@ -370,34 +382,5 @@ private class MinibarSwipe(val native: Window.Callback, val root: View, val desk
             return v
         }
         return null
-    }
-
-    /** 点击 minibar 里覆盖整条歌曲区域的可点击子控件（避开小图标按钮）。 */
-    private fun findMinibarOpen(bar: View): View? {
-        val base = Rect()
-        if (!bar.getGlobalVisibleRect(base)) return null
-        // Prefer the active song cell. Its clickable ancestors only expand the minibar.
-        val pages=bar.visibleNodes().filter { it.kind.contains("ViewPager") }.filterIsInstance<ViewGroup>()
-        val cells=pages.flatMap { pager -> (0 until pager.childCount).asSequence().map { pager.getChildAt(it) } }
-            .filter { cell ->
-                val rect=Rect()
-                cell.isClickable && cell.isEnabled && cell.isShown && cell.getGlobalVisibleRect(rect) &&
-                    rect.width()>=base.width()*.40f && rect.height()>=base.height()*.35f
-            }.toList()
-        if (cells.isNotEmpty()) return cells.singleOrNull()
-        var best: View? = null
-        var bestArea = 0L
-        for (v in bar.visibleNodes()) {
-            if (v === bar || !v.isClickable || !v.isShown || !v.isEnabled) continue
-            val r = Rect()
-            if (!v.getGlobalVisibleRect(r)) continue
-            if (r.width() < base.width() * 0.45f || r.height() < base.height() * 0.35f) continue
-            val area = r.width().toLong() * r.height()
-            if (area > bestArea) {
-                bestArea = area
-                best = v
-            }
-        }
-        return best
     }
 }

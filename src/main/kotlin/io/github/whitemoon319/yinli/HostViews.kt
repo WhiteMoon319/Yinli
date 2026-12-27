@@ -368,3 +368,39 @@ internal fun View.minibarCoverBitmap(): Bitmap? {
     val image = minibarArtLayer(ring) ?: return null
     return runCatching { image.bitmapFromImage() }.getOrNull()?.takeIf { it.width>=48 && it.height>=48 }
 }
+
+internal fun findMinibarQueue(bar:View):View? {
+    return bar.visibleNodes().singleOrNull { v ->
+        v.isClickable && v.isEnabled && v.isShown && v.alpha>.5f && v.getGlobalVisibleRect(Rect()) &&
+            v.contentDescription?.toString()?.trim() in setOf("播放队列","播放列表","当前播放列表","打开播放队列","打开播放列表")
+    }
+}
+
+/** 点击 minibar 里覆盖整条歌曲区域的可点击子控件（避开小图标按钮）。 */
+internal fun findMinibarOpen(bar: View): View? {
+    val base = Rect()
+    if (!bar.getGlobalVisibleRect(base)) return null
+    // Prefer the active song cell. Its clickable ancestors only expand the minibar.
+    val pages=bar.visibleNodes().filter { it.kind.contains("ViewPager") }.filterIsInstance<ViewGroup>()
+    val cells=pages.flatMap { pager -> (0 until pager.childCount).asSequence().map { pager.getChildAt(it) } }
+        .filter { cell ->
+            val rect=Rect()
+            cell.isClickable && cell.isEnabled && cell.isShown && cell.getGlobalVisibleRect(rect) &&
+                rect.width()>=base.width()*.40f && rect.height()>=base.height()*.35f
+        }.toList()
+    if (cells.isNotEmpty()) return cells.singleOrNull()
+    var best: View? = null
+    var bestArea = 0L
+    for (v in bar.visibleNodes()) {
+        if (v === bar || !v.isClickable || !v.isShown || !v.isEnabled) continue
+        val r = Rect()
+        if (!v.getGlobalVisibleRect(r)) continue
+        if (r.width() < base.width() * 0.45f || r.height() < base.height() * 0.35f) continue
+        val area = r.width().toLong() * r.height()
+        if (area > bestArea) {
+            bestArea = area
+            best = v
+        }
+    }
+    return best
+}

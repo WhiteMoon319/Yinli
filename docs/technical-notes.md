@@ -188,6 +188,17 @@ Android 17，WebView 159，预览页使用 800 × 1664 虚拟显示和 800 × 81
 - **播放页收藏与更多**（2.1.2）：`PlayerPanel` 的「更多操作」与收藏按钮不再缺失入口，改为从原生播放页根遍历可点击叶子并按尺寸/形状筛选图标：`更多` 取播放控制栏正上方那一排等距图标的最右项，`收藏` 取右侧中部、位于该行上方的同尺寸图标；不依赖资源 ID 或混淆类名。2.1.3 起两者共用一次图标扫描，并清理 `DesktopInsets` 残留的旧版资源 ID 与未使用的 `HostUi.hostId/child`，桌面父容器改按父子结构判断。
 - **边缘手势/顶栏/迷你播放器**：`GestureNavigation` 以 `TouchEventAwareFrameLayout` 和 `ClipBottomConstraintLayout` 定位；`DesktopHeader`/`NativeBottom` 以类名与层级关系定位，不写死混淆 ID。
 
+## 推荐页听歌卡
+
+`2.4-dev` 使用独立的 `homeCard` 开关，默认关闭。每个桌面 Activity 最多持有一个 `HomeFeed`。开关关闭时不注册卡片的布局与滚动监听。播放页接管、Activity 暂停、换页或容器消失时，取消未完成的请求，移除卡片并放开封面引用。播放器与动态配色都关闭时，听歌卡仍可使用迷你播放器提供的封面。
+
+- `GlassNavOverlay.homeNav` 核对原生底栏所属窗口、桌面状态和唯一选中的「首页」标签。读取原生按钮的选中状态，即使玻璃层把底栏平移到屏外也可以判断。两项玻璃开关独立于听歌卡。
+- `ListeningSlot` 从底栏定位同一页面的 `StackLayout` 和 `MinibarRootLayout`。沿桌面和分类两级 ViewPager 查找当前页，排除保留在屏外的子页。只接受唯一的 `MusicHallCellRecyclerView` 和符合结构的头部。搜索有层数与节点数上限。
+- QQ 音乐 21.0.7.8 的本地样本中，`RefreshHeaderLayout` 后面是高度随内容变化的纵向 `LinearLayout`。内层提示容器会替换自己的子视图。识别到 `MusicHallPersonalMultiPlatBar` 后，`ListeningCard` 加到外层，保留原提示容器。已挂载时允许前面的刷新行先被回收。遇到固定高度、缺失标记或多处匹配时退出，保留 QQ 的布局参数。没有更换适配器或修改 QQ 的头部高度缓存。
+- `HomeRequests` 给每次异步读取和选歌分配序号。折叠、切页、切歌及回收都会作废旧请求。回调仍需核对歌曲和可见位置。选歌沿用 `Playback` 和 `HostTransport` 的播放会话核对，发出命令之前再核对会话是否仍有效。卡片空闲时不轮询队列，工作线程可超时退出。
+
+[离屏预览和使用方法](home-card.md)展示了在模拟推荐列表中的样子。RecyclerView 的离屏测试没有运行 QQ 的下拉刷新逻辑，宿主缓存的初始头部高度在反复展开、刷新和关闭后是否正确，仍需在 QQ 内核对。
+
 ## 自动匹配与当前歌曲
 
 - `FakeQrc.timedText` 只解析副歌词时间戳和文字。`Timing.lines` 将 `tlyric` 和 `romalrc` 的每一句分配给最近的主句，容差为 1200 ms。多个候选争用一行时保留时间差最小的一条。`Timing.shiftText` 同步平移时间戳。

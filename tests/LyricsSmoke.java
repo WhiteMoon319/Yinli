@@ -22,12 +22,17 @@ final class Yinli {
     final JSONObject config = new JSONObject();
     public void requestCurrent() { throw new AssertionError("unexpected discovery"); }
     public JSONObject getConfig() { return config; }
+    public static boolean enabled(String k) { return RecordsKt.enabled(INSTANCE.config,k); }
     static Targets discovered;
     public static Targets targets() { return discovered; }
     public String identify(Object item) { return ((Track)item).getKey(); }
     Track current = new Track();
     public Track getTrack() { return current; }
     public void nativeCover(Bitmap bitmap) { throw new AssertionError("No artwork in the test session"); }
+}
+
+final class GlassLog {
+    public static void e(String message,Throwable cause) { throw new AssertionError(message,cause); }
 }
 
 public final class LyricsSmoke {
@@ -440,28 +445,32 @@ public final class LyricsSmoke {
         }
         b.recycle();for(LyricsCanvas v:views) v.stop();
     }
+    static Context testContext() throws Exception {
+        Looper.prepareMainLooper();
+        Class<?> at=Class.forName("android.app.ActivityThread");
+        Object thread=at.getMethod("systemMain").invoke(null);
+        Context ctx=(Context)at.getMethod("getSystemContext").invoke(thread);
+        // app_process is started without the normal zygote font preload.
+        Class<?> typeface=android.graphics.Typeface.class;
+        try {
+            android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT,700,false);
+        } catch (IllegalStateException unloaded) {
+            for (java.lang.reflect.Method m:typeface.getDeclaredMethods()) {
+                if (!m.getName().equals("setSystemFontMap") || m.getParameterCount()!=1 ||
+                        m.getParameterTypes()[0]!=android.os.SharedMemory.class) continue;
+                m.setAccessible(true);
+                m.invoke(null,new Object[]{null});
+                break;
+            }
+        }
+        return ctx;
+    }
     public static void main(String[] args) {
         try {
             File dir=new File(args[0]);
             timing();backup(dir);folia();
-            Looper.prepareMainLooper();
-            Class<?> at=Class.forName("android.app.ActivityThread");
-            Object thread=at.getMethod("systemMain").invoke(null);
-            Context ctx=(Context)at.getMethod("getSystemContext").invoke(thread);
-            // app_process is started without the normal zygote font preload.
-            Class<?> typeface=android.graphics.Typeface.class;
-            try {
-                android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT,700,false);
-            } catch (IllegalStateException unloaded) {
-                for (java.lang.reflect.Method m:typeface.getDeclaredMethods()) {
-                    if (!m.getName().equals("setSystemFontMap") || m.getParameterCount()!=1 ||
-                            m.getParameterTypes()[0]!=android.os.SharedMemory.class) continue;
-                    m.setAccessible(true);
-                    m.invoke(null,new Object[]{null});
-                    break;
-                }
-            }
-            glass();layout(ctx);HostUiSmoke.run(ctx);WindowSmoke.run(ctx);
+            Context ctx=testContext();
+            glass();layout(ctx);HostUiSmoke.run(ctx);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
             if (Arrays.asList(args).contains("--minibar-gpu")) {
                 if (android.os.Build.VERSION.SDK_INT < 34) throw new IllegalArgumentException("--minibar-gpu requires API 34+");
                 new MinibarRender(ctx).run(dir);

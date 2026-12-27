@@ -85,12 +85,12 @@ final class HostUiSmoke {
         row.getChildAt(0).setSelected(true);
         active.setTextColor(0xff05c47f);
         var entries = nav.read(row);
-        check(entries.size()==3 && nav.selected(row)==71, "native tag and selection");
+        check(entries.size()==3 && nav.selected(row)==71 && nav.homeSelected(row), "native tag and selection");
         check(entries.get(0).getButton()==row.getChildAt(0) && entries.get(2).getButton()==row.getChildAt(2),"original QQ targets");
         row.getChildAt(0).setSelected(false);row.getChildAt(2).setSelected(true);
-        check(nav.selected(row)==23,"profile tab");
+        check(nav.selected(row)==23 && !nav.homeSelected(row),"profile tab");
         row.getChildAt(2).setSelected(false);row.getChildAt(0).setSelected(true);
-        check(nav.selected(row)==71,"return to native home");
+        check(nav.selected(row)==71 && nav.homeSelected(row),"return to native home");
         row.getChildAt(2).setTag(9);
         check(nav.read(row).isEmpty(), "duplicate tag");
         row.getChildAt(2).setTag(23);
@@ -101,7 +101,7 @@ final class HostUiSmoke {
         check(nav.read(row).size()==2, "hidden route");
         row.getChildAt(1).setVisibility(View.VISIBLE);
         row.getChildAt(1).setSelected(true);
-        check(nav.selected(row)==null, "competing selections");
+        check(nav.selected(row)==null && !nav.homeSelected(row), "competing selections");
         row.getChildAt(1).setSelected(false);
         System.out.println("PASS native QQ tab fixtures, original targets, round trip, selection and ambiguous labels");
 

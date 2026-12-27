@@ -46,6 +46,13 @@ internal object HostNavigation {
         }.getOrNull()
     }
 
+    /** QQ can keep its recommendation pager attached while a different tab is selected. */
+    fun homeSelected(nav:ViewGroup):Boolean {
+        val key=selected(nav) ?: return false
+        val entry=read(nav).singleOrNull { it.key==key } ?: return false
+        return entry.button.isEnabled && entry.title=="首页"
+    }
+
     // Prefer the host's neutral, unselected captions. The active accent, artwork,
     // badges and our own recoloured minibar text never vote on the skin.
     fun dark(entries:List<Entry>, plate:android.graphics.drawable.Drawable?):Boolean? {

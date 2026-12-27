@@ -22,10 +22,52 @@ J=build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
 OUT=$(mktemp -d build/lyrics-test-XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/$PKG"
-cp "$K/$PKG/"{HostShell,ArtworkRing,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,WordTimeline}*.class "$OUT/$PKG/"
+cp "$K/$PKG/"{ListeningSlot,ListeningCard,RecordCover,HomeRequests,HomeFeed,HostShell,ArtworkRing,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,WordTimeline}*.class "$OUT/$PKG/"
 mkdir -p "$OUT/$PKG/glass"
 cp "$K/$PKG/glass/"{MinibarInk,HostNavigation}*.class "$OUT/$PKG/glass/"
 cp "$J/$PKG/"{FakeQrc,NeteaseClient,SuperLyricBridge,Targets,Songs}*.class "$OUT/$PKG/"
-javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/WindowSmoke.java tests/StageDownloadSmoke.java
+javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/HomeSmoke.java tests/WindowSmoke.java tests/StageDownloadSmoke.java
 java -Xmx384m -XX:ActiveProcessorCount=2 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 --lib "$ANDROID_JAR" --output "$OUT/smoke.jar" "$OUT/$PKG/"*.class "$OUT/$PKG/glass/"*.class "$KOTLIN_JAR" libs/SuperLyricApi-4.0.jar
 mv "$OUT/smoke.jar" build/lyrics-smoke.jar
+
+# Optional isolated RecyclerView fixture. Keep AndroidX and generated test resource IDs out of the APK.
+if [[ ${1:-} == --recycler ]]; then
+    RV=$OUT/recycler
+    mkdir -p "$RV/classes" "$RV/libs"
+    python3 - "$CACHE" "$RV" <<'PY'
+from pathlib import Path
+import shutil, sys, zipfile
+cache, dest = map(Path,sys.argv[1:])
+for idx, (module, version) in enumerate([('recyclerview','1.1.0'), ('core','1.16.0'), ('customview','1.1.0'),
+                        ('annotation-jvm','1.9.1'), ('collection-jvm','1.5.0')]):
+    package = 'androidx.' + module.removesuffix('-jvm')
+    ext = 'jar' if module.endswith('-jvm') else 'aar'
+    matches = list((cache/package/module/version).glob(f'*/{module}-{version}.{ext}'))
+    if len(matches)!=1:
+        raise SystemExit(f'Expected one cached {package}:{module}:{version} ({ext}), found {len(matches)}')
+    target=dest/'libs'/f'{module}.jar'
+    if ext=='jar':
+        shutil.copyfile(matches[0],target)
+        continue
+    # No XML inflation or resource lookup. RecyclerView needs the styleable arrays and distinct tag IDs.
+    with zipfile.ZipFile(matches[0]) as aar:
+        target.write_bytes(aar.read('classes.jar'))
+        fields={}
+        for i,line in enumerate(aar.read('R.txt').decode().splitlines()):
+            typ,kind,name,value=line.split(maxsplit=3)
+            if typ=='int[]': value='new int[] '+value
+            elif kind!='styleable': value=hex(0x7f010000+idx*0x10000+i)
+            fields.setdefault(kind,[]).append(f'public static final {typ} {name}={value};')
+        out=dest/package/'R.java'
+        out.parent.mkdir()
+        body=''.join('public static final class '+k+' {\n'+'\n'.join(v)+'\n}\n' for k,v in fields.items())
+        out.write_text('package '+package+'; public final class R {\n'+body+'}\n')
+PY
+    javac --release 17 -proc:none -cp "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar:$RV/libs/*" -d "$RV/classes" \
+        "$RV"/androidx.*/R.java tests/RecyclerHome.java
+    jar cf "$RV/fixture.jar" -C "$RV/classes" .
+    java -Xmx320m -XX:ActiveProcessorCount=2 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 \
+        --lib "$ANDROID_JAR" --classpath "$KOTLIN_JAR" --classpath libs/SuperLyricApi-4.0.jar --classpath "$OUT" --output "$RV/recycler-home.jar" \
+        "$RV/fixture.jar" "$RV"/libs/*.jar
+    mv "$RV/recycler-home.jar" build/recycler-home.jar
+fi
