@@ -315,19 +315,37 @@ public final class LyricsSmoke {
         coverLayers(ctx);
         minibarInk(ctx);
         PlayerLayout p=new PlayerLayout(ctx);
-        View header=new View(ctx),stage=new View(ctx),details=new View(ctx),controls=new android.widget.LinearLayout(ctx);
-        p.setHeader(header);p.setStage(stage);p.setDetails(details);p.setControls(controls);
+        View header=new View(ctx),stage=new View(ctx),words=new View(ctx),details=new View(ctx),controls=new android.widget.LinearLayout(ctx);
+        p.setHeader(header);p.setStage(stage);p.setLyrics(words);p.setDetails(details);p.setControls(controls);
         p.addView(header,-1,HostUiKt.dp(p,62));p.addView(stage,new android.widget.LinearLayout.LayoutParams(-1,0,1));
-        p.addView(details,-1,HostUiKt.dp(p,103));controls.setMinimumHeight(HostUiKt.dp(p,112));p.addView(controls,-1,-2);
+        p.addView(words,new android.widget.LinearLayout.LayoutParams(-1,0,1));
+        p.addView(details,-1,HostUiKt.dp(p,103));controls.setMinimumHeight(HostUiKt.dp(p,107));p.addView(controls,-1,-2);
+        int inset=HostUiKt.dp(p,19);
+        p.setPadding(inset,inset,inset,inset);
         for (int[] size:new int[][]{{390,820},{820,390},{700,300},{400,328},{390,820}}) {
-            int w=HostUiKt.dp(p,size[0]), h=HostUiKt.dp(p,size[1]);
-            p.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
-            p.layout(0,0,w,h);
-            check(controls.getHeight()>0 && controls.getBottom()<=h && stage.getHeight()>0,"bounds "+w+"x"+h+" controls="+controls.getHeight()+" y="+controls.getBottom()+" stage="+stage.getHeight());
-            if (w>h) check(stage.getRight()<controls.getLeft() && header.getBottom()<=details.getTop() && details.getBottom()<=controls.getTop(),"two columns");
-            else check(stage.getBottom()<=details.getTop() && details.getBottom()<=controls.getTop(),"portrait");
+            int w=HostUiKt.dp(p,size[0]),h=HostUiKt.dp(p,size[1]);
+            boolean wide=w>h;
+            for(int mode:new int[]{0,1,2,0}) {
+                p.display(wide,!wide && mode==1,wide && mode==1,wide && mode==2);
+                p.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+                p.layout(0,0,w,h);
+                if(wide && mode!=0) {
+                    int border=mode==2 ? 0 : inset;
+                    check(words.getLeft()==border && words.getRight()==w-border && words.getTop()==border && words.getBottom()==h-border,"fullscreen insets");
+                    check(mode!=2 || !p.getClipToPadding(),"edge to edge stage clipped");
+                    for(View v:List.of(header,stage,details,controls)) check(v.getVisibility()==View.GONE,"hidden split view measured");
+                    continue;
+                }
+                check(controls.getVisibility()==View.VISIBLE && controls.getHeight()>0 && controls.getBottom()<=h && header.getVisibility()==View.VISIBLE,"controls clipped");
+                if (wide) {
+                    check(words.getVisibility()==View.VISIBLE && stage.getRight()<words.getLeft() && controls.getRight()<words.getLeft(),"lyrics on right");
+                    check(stage.getHeight()>0 && header.getBottom()<=stage.getTop() && stage.getBottom()<=details.getTop() && details.getBottom()<=controls.getTop(),"left column overlap");
+                } else if(mode==1) {
+                    check(stage.getVisibility()==View.GONE && details.getVisibility()==View.GONE && words.getVisibility()==View.VISIBLE && words.getHeight()>0 && words.getBottom()<=controls.getTop(),"portrait lyrics");
+                } else check(words.getVisibility()==View.GONE && stage.getHeight()>0 && stage.getBottom()<=details.getTop() && details.getBottom()<=controls.getTop(),"portrait art");
+            }
         }
-        System.out.println("PASS portrait, landscape, compact landscape, portrait round trip");
+        System.out.println("PASS portrait art and lyrics, landscape right lyrics, inset lyrics, edge-to-edge stage and rotation");
     }
     private static void fullList(Context ctx, File dir) throws Exception {
         JSONObject config=Yinli.INSTANCE.config;
