@@ -29,12 +29,16 @@ Android 14 及以上可追加 `--minibar-gpu`，用手机的 `HardwareBufferRend
 
 ```sh
 chmod 444 recycler-home.jar lyrics-smoke.jar
-CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 30 app_process /system/bin io.github.whitemoon319.yinli.RecyclerHome "$PWD"
+CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 75 app_process /system/bin io.github.whitemoon319.yinli.RecyclerHome "$PWD"
 ```
 
-`RecyclerHome.java` 使用 AndroidX RecyclerView、LinearLayoutManager 和 60 项测试数据。每次运行输出 43 步和 6 行 `PASS`，生成 `home-light.png`、`home-dark.png`、`home-compact.png`。先让原列表完成测量、布局、绘制，确认计数器有效，再统计新首页显示时原列表的 `onMeasure`、`onLayout` 和 `dispatchDraw`。用例覆盖主动请求布局、手势拖动、换肤、窄屏、点击、刷新、切页、恢复滚动位置、移除和重新挂载。另调用 `PageSampler` 与 `Frost`，检查排队、旧位图清除和原页恢复后的背景取样。
+`RecyclerHome.java` 使用 AndroidX RecyclerView、LinearLayoutManager 和 60 项测试数据。默认运行输出 54 步和 10 行 `PASS`，生成 `home-light.png`、`home-dark.png`、`home-compact.png`。先让原列表完成测量、布局、绘制，确认计数器有效，再统计新首页显示时原列表的 `onMeasure`、`onLayout` 和 `dispatchDraw`。用例覆盖主动请求布局、手势拖动、换肤、窄屏、点击、刷新、切页、恢复滚动位置、移除和重新挂载。另调用 `PageSampler` 与 `Frost`，检查排队、旧位图清除和原页恢复后的背景取样。
 
-测试进程使用模拟 QQ 控件、窗口坐标、`ViewParent` 和 Compose 状态容器。布局回调由测试派发，需要允许测试进程调用 `View.assignParent`。测试不创建真实窗口，不能覆盖 QQ 的真实触摸拦截、控件监听器、数据加载、返回栈或 GPU 合成行为。
+新增场景在列表设为 `GONE` 后调用 `startAnimation`，逐帧检查列表和音璃面板各自的绘制计数。切换全尺寸兄弟视图的 `VISIBLE`、`INVISIBLE`，验证覆盖期间点击不会穿透、列表不绘制、恢复时无需额外布局信号。还检查首次布局时的横纵位置、两个控制器、反复暂停和外部移除面板。
+
+在 Android 14 及以上，把 `--home-gpu` 追加到测试目录参数之后可额外检查硬件绘制。`RenderNode` 记录浅色和深色两帧，交由 `HardwareBufferRenderer` 绘制。检查桌面、面板与原列表的绘制次数，以及背景色、问候文字和歌单封面像素，输出 `home-light-gpu.png` 与 `home-dark-gpu.png`。
+
+测试进程使用模拟 QQ 控件、窗口坐标、`ViewParent` 和 Compose 状态容器。布局回调由测试派发，需要允许测试进程调用 `View.assignParent`。测试不创建真实窗口，不能覆盖 QQ 的真实触摸拦截、控件监听器、数据加载、返回栈或真实 QQ 窗口的系统合成行为。
 
 ## 播放接口的运行时发现
 

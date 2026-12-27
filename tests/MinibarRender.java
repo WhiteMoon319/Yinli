@@ -88,7 +88,11 @@ final class MinibarRender {
             scene.drawRenderNode(node);
         }
         parent.endRecording();
-        try (HardwareBuffer buffer = HardwareBuffer.create(WIDTH, HEIGHT, HardwareBuffer.RGBA_8888, 1,
+        return readFrame(parent);
+    }
+
+    static Bitmap readFrame(RenderNode parent) throws Exception {
+        try (HardwareBuffer buffer = HardwareBuffer.create(parent.getWidth(), parent.getHeight(), HardwareBuffer.RGBA_8888, 1,
                      HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
              HardwareBufferRenderer renderer = new HardwareBufferRenderer(buffer)) {
             renderer.setContentRoot(parent);

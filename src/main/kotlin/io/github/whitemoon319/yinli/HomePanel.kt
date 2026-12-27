@@ -20,6 +20,19 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
     private val covers=ArrayList<Cover>()
     private var shelf:HorizontalScrollView?=null
     private var last:HomeSource.Model?=null
+    // Store coordinates and titles only. Never keep QQ rows or artwork alive across a page change.
+    data class Position(val y:Int,val x:Int,val albums:List<String>)
+    private var pending:Position?=null
+    private fun albumNames()=last?.shelf?.map { it.title }.orEmpty()
+    fun position()=pending ?: Position(scrollY,shelf?.scrollX ?: 0,albumNames())
+    fun restore(position:Position) { pending=position }
+    override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
+        super.onLayout(changed,l,t,r,b)
+        val saved=pending ?: return
+        pending=null
+        scrollTo(0,saved.y)
+        if (saved.x>0 && saved.albums==albumNames()) shelf?.scrollTo(saved.x,0)
+    }
     private var night=false
     private var span=0
     private var scale=0f
@@ -57,7 +70,7 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
         if (last==model && night==dark && span==width && scale==font && hello==greeting) {
             refreshArt();return
         }
-        val x=shelf?.scrollX ?: 0
+        if (last!=null) pending=position()
         body.removeAllViews();covers.clear();shelf=null
         last=model;night=dark;span=width;scale=font;greeting=hello
         setBackgroundColor(if (night) 0xff101316.toInt() else 0xfff6f8fa.toInt())
@@ -72,7 +85,7 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
         for (section in model.order) when (section) {
             HomeSource.SHORTCUTS -> if (model.quick.isNotEmpty()) shortcuts(model.quick)
             HomeSource.SHELF -> if (model.shelf.isNotEmpty()) {
-                heading(model.shelfTitle);albums(model.shelf,x)
+                heading(model.shelfTitle);albums(model.shelf)
             }
             HomeSource.SONGS -> if (model.songs.isNotEmpty()) {
                 heading(HomeSource.SONGS)
@@ -82,7 +95,7 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
     }
     fun refreshArt() { for (cover in covers) cover.refresh() }
     fun clear() {
-        body.removeAllViews();covers.clear();shelf=null;last=null
+        body.removeAllViews();covers.clear();shelf=null;last=null;pending=null
         scrollTo(0,0)
     }
     private fun heading(name:String) {
@@ -118,7 +131,7 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
         }
     }
     private fun cover(entry:HomeSource.Entry,corner:Int)=Cover(context,entry,corner).also { covers.add(it);it.refresh() }
-    private fun albums(entries:List<HomeSource.Entry>,x:Int) {
+    private fun albums(entries:List<HomeSource.Entry>) {
         val scroll=HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled=false;isSaveEnabled=false }
         val strip=row().apply { gravity=Gravity.TOP;setPadding(side,dp(4),dp(6),0) }
         val size=((span-side)*.355f).toInt().coerceIn(dp(102),dp(162))
@@ -131,11 +144,6 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
             strip.addView(album,box(size).apply { rightMargin=dp(12) })
         }
         scroll.addView(strip,FrameLayout.LayoutParams(WRAP_CONTENT,WRAP_CONTENT))
-        if (x>0) scroll.addOnLayoutChangeListener(object:OnLayoutChangeListener {
-            override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int) {
-                v.removeOnLayoutChangeListener(this);v.scrollTo(x,0)
-            }
-        })
         shelf=scroll;body.addView(scroll,box())
     }
     private fun songRow(song:HomeSource.Entry) {

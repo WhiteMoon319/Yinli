@@ -47,6 +47,16 @@ public final class RecyclerHome {
     private int searches,daily,profile,albums,songs,opened,full;
     private View prior;
     private Bitmap scratch;
+    private RelativeLayout replacement;
+    private HomeFeed competitor;
+    private boolean gpu;
+    private int shelfX,firstY=-1,firstX=-1;
+    private boolean observeReturn;
+    private final class PanelProbe extends android.graphics.drawable.ColorDrawable {
+        int draws;
+        @Override public void draw(Canvas canvas){draws++;}
+    }
+    private final PanelProbe probe=new PanelProbe();
     private int dp(int n) {return Math.round(n*c.getResources().getDisplayMetrics().density);}
     private TextView text(String label,int size,int color) {
         var t=HomeSmoke.label(c,label);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
@@ -146,10 +156,15 @@ public final class RecyclerHome {
         host.requestLayout();
     }
     private void frame(){
+        if(panel()!=null && panel().getForeground()!=probe)panel().setForeground(probe);
         if(dirty || host.isLayoutRequested()) {
             dirty=false;layouts++;HomeSmoke.layout(host,width,height);host.getViewTreeObserver().dispatchOnGlobalLayout();
         }
-        host.getViewTreeObserver().dispatchOnPreDraw();handler.postDelayed(this::frame,18);
+        host.getViewTreeObserver().dispatchOnPreDraw();
+        if(observeReturn && panel()!=null && panel().isShown() && !panel().isLayoutRequested()){
+            firstY=panel().getScrollY();firstX=shelf().getScrollX();observeReturn=false;
+        }
+        handler.postDelayed(this::frame,18);
     }
     private void start(Context system,File base) throws Exception {
         dir=base;handler=new Handler(Looper.getMainLooper());createRoot(system);createPage();createBottom();
@@ -199,6 +214,33 @@ public final class RecyclerHome {
         int before=list.draws;host.draw(new Canvas(scratch));
         if(panel()!=null && panel().isShown()) {check(before==list.draws,"dual draw");drawn++;}
     }
+    private HorizontalScrollView shelf() {
+        var body=(ViewGroup)home().getChildAt(0);
+        for(int i=0;i<body.getChildCount();i++)if(body.getChildAt(i) instanceof HorizontalScrollView strip)return strip;
+        throw new AssertionError("missing album strip");
+    }
+    // Draw the same detached hierarchy into a hardware canvas and read back a real GPU buffer.
+    private void hardware(String name,boolean night) throws Exception {
+        var p=home();int old=list.draws,panels=probe.draws,desktops=page.draws;
+        var node=new RenderNode("isolated home");node.setPosition(0,0,host.getWidth(),host.getHeight());
+        host.getViewTreeObserver().dispatchOnPreDraw();
+        var canvas=node.beginRecording();check(canvas.isHardwareAccelerated(),"software recording");
+        try {host.draw(canvas);} finally {node.endRecording();}
+        var result=MinibarRender.readFrame(node);node.discardDisplayList();
+        try {
+            check(probe.draws==panels+1 && page.draws==desktops+1 && list.draws==old,"not one home draw on hardware");
+            int top=main.getTop()+p.getTop();int color=result.getPixel(1,top+dp(8));
+            check(Color.alpha(color)==255 && (night?Color.luminance(color)<.1:Color.luminance(color)>.8),"wrong surface colour");
+            var tile=button("海岸线以北");var b=new Rect();check(tile.getGlobalVisibleRect(b),"album offscreen");
+            int pixel=result.getPixel(b.centerX(),b.top+b.width()/2);
+            check(Color.alpha(pixel)==255 && pixel!=color && Color.green(pixel)>Color.red(pixel),"missing cover on GPU");
+            int ink=0;
+            for(int x=dp(53);x<dp(148);x++)for(int y=top+dp(12);y<top+dp(45);y++)
+                if(Math.abs(Color.green(color)-Color.green(result.getPixel(x,y)))>48)ink++;
+            check(ink>200,"missing greeting on GPU");
+            try(var out=new FileOutputStream(new File(dir,name+"-gpu.png"))){check(result.compress(Bitmap.CompressFormat.PNG,100,out),"GPU PNG");}
+        } finally {result.recycle();}
+    }
     private void capture(String name) throws Exception {
         draw();var p=home();int text=0;int y=main.getTop()+p.getTop();int bg=scratch.getPixel(0,y+2);
         for(int i=dp(52);i<dp(148);i++)for(int j=y+dp(12);j<y+dp(45);j++)if(scratch.getPixel(i,j)!=bg)text++;
@@ -225,7 +267,8 @@ public final class RecyclerHome {
         var config=Yinli.INSTANCE.config;
         switch(n) {
             case 0 -> {
-                sample(false);capture("home-light");check(Yinli.INSTANCE.current.getKey().isEmpty(),"requires a song");
+                sample(false);capture("home-light");if(gpu)hardware("home-light",false);
+                check(Yinli.INSTANCE.current.getKey().isEmpty(),"requires a song");
                 check(HostViewsKt.findMinibarQueue(minibar)==queue,"missing native queue");
                 queue.callOnClick();mini.callOnClick();check(full==1 && opened==1,"native player");
                 list.resetCounters();drawn=0;baseline=layouts;prior=button("沿海慢车，南岸");
@@ -241,6 +284,7 @@ public final class RecyclerHome {
             }
             case 2 -> {
                 sample(false);capture("home-dark");check(songs==0,"drag dispatched a song");
+                if(gpu){hardware("home-dark",true);System.out.println("PASS GPU light and dark, each desktop=1 panel=1 native=0, surface, greeting and album pixels");}
                 check(list.measures==0 && list.layouts==0 && list.draws==0 && drawn==9,"native feed work behind panel");
                 System.out.println("PASS home single render, 9 panel frames, native measure=0 layout=0 draw=0, drag and skin");
                 skin(false);width=310;host.requestLayout();
@@ -293,9 +337,15 @@ public final class RecyclerHome {
                 config.remove("homeSections");config.remove("homeSongCount");feed.navigationChanged();
                 System.out.println("PASS category swipe, rebind, stale or disabled actions, one dispatch and settings");
             }
-            case 25 -> {home().scrollTo(0,dp(85));check(home().getScrollY()>0,"no scroll");previous=home().getScrollY();feed.pause();}
+            case 25 -> {
+                shelf().scrollTo(dp(74),0);shelfX=shelf().getScrollX();home().scrollTo(0,dp(85));
+                check(shelfX>0 && home().getScrollY()>0,"no scroll");previous=home().getScrollY();feed.pause();observeReturn=true;
+            }
             case 26 -> {nativePage();feed.start();feed.start();}
-            case 27 -> {check(home().getScrollY()==previous,"scroll not restored");tap("完整推荐");}
+            case 27 -> {
+                check(firstY==previous && firstX==shelfX && home().getScrollY()==previous && shelf().getScrollX()==shelfX,"first frame scroll restore");
+                System.out.println("PASS shelf and vertical offsets restored on first layout");tap("完整推荐");
+            }
             case 28 -> {nativePage();sample(true);draw();check(list.draws>0,"no native rendering");list.scrollBy(0,dp(1800));}
             case 29 -> {nativePage();check(recycled>0 && holder(2)==null,"header not recycled");list.scrollToPosition(0);}
             case 30 -> {nativePage();check(holder(2)!=null,"no native refresh");tab(1);}
@@ -309,8 +359,68 @@ public final class RecyclerHome {
             case 38 -> {nativePage();tab(0);}
             case 39 -> {home();frame.removeView(list);}
             case 40 -> {check(panel()==null && list.getVisibility()==View.VISIBLE,"orphan or hidden recycler");frame.addView(list,-1,-1);}
-            case 41 -> {home();feed.close();feed.start();}
-            case 42 -> {
+            case 41 -> {
+                home();list.resetCounters();
+                // Android still draws a GONE child while a legacy animation is attached.
+                var fade=new android.view.animation.AlphaAnimation(1f,.8f);fade.setDuration(3000);
+                int before=probe.draws;list.startAnimation(fade);draw();
+                check(probe.draws==before && list.draws==1,"animated frame did not belong to QQ");
+                check(panel()==null || !panel().isShown(),"native animation and custom panel in the same frame");
+                check(list.getAnimation()==fade,"host animation cancelled");
+            }
+            case 42 -> {nativePage();list.clearAnimation();host.requestLayout();}
+            case 43 -> {
+                home();prior=button("将夏天收进口袋，山谷计划");
+                replacement=new RelativeLayout(c);replacement.setBackgroundColor(0xff7e45bd);
+                replacement.setVisibility(View.GONE);frame.addView(replacement,-1,-1);
+            }
+            case 44 -> {
+                home();replacement.setVisibility(View.VISIBLE);HomeSmoke.layout(host,width,height);
+                // No global-layout or scheduled reconciliation between visibility change and draw.
+                prior.callOnClick();check(songs==1,"click leaked through replacement");
+                int before=probe.draws,nativeBefore=list.draws;draw();
+                check(probe.draws==before && list.draws==nativeBefore && scratch.getPixel(dp(30),dp(200))==0xff7e45bd,"replacement not exclusive");
+                check(panel()==null || !panel().isShown(),"panel painted below replacement");
+            }
+            case 45 -> {
+                check(panel()==null || !panel().isShown(),"panel reclaimed covered frame");
+                check(replacement.getVisibility()==View.VISIBLE && replacement.getParent()==frame,"replacement altered");
+                replacement.setVisibility(View.INVISIBLE);draw();
+            }
+            case 46 -> {
+                home();frame.removeView(replacement);replacement=null;
+                System.out.println("PASS animation on GONE feed, immediate replacement, blocked taps and visibility-only recovery");
+                competitor=new HomeFeed(host,()->nav);competitor.start();
+            }
+            case 47 -> {
+                home();check(frame.getChildCount()==2,"multiple controllers attached");
+                competitor.close();check(HomeRendering.INSTANCE.active(page),"other owner cleared sampling guard");
+                for(int i=0;i<12;i++){feed.pause();nativePage();feed.start();}
+            }
+            case 48 -> {
+                home();sample(false);prior=button("完整推荐");
+                var obsolete=panel();frame.removeView(obsolete);draw();prior.callOnClick();
+                check(!obsolete.isShown(),"detached panel visible");
+            }
+            case 49 -> {
+                home();sample(false);check(frame.getChildCount()==2,"orphan after panel replacement");
+                System.out.println("PASS second owner, repeated pause/resume, external panel removal and reacquisition");
+                feed.pause();replacement=new RelativeLayout(c);frame.addView(replacement,-1,-1);feed.start();
+            }
+            case 50 -> {
+                check(panel()==null && list.getVisibility()==View.VISIBLE,"claimed a frame already covered by QQ");
+                replacement.setVisibility(View.INVISIBLE);draw();
+            }
+            case 51 -> {
+                home();var lp=replacement.getLayoutParams();lp.width=dp(25);lp.height=dp(25);
+                replacement.setLayoutParams(lp);replacement.setVisibility(View.VISIBLE);
+            }
+            case 52 -> {
+                home();frame.removeView(replacement);replacement=null;
+                System.out.println("PASS covered initial frame, INVISIBLE recovery and small sibling");
+                feed.close();feed.start();
+            }
+            case 53 -> {
                 nativePage();sample(true);draw();check(opened==1 && full==1 && songs==1 && daily==1 && profile==3 && searches==1 && albums==1,"side effects");
                 check(holder(2).getHeight()==0 && holder(3).getTop()==dp(46),"native header altered");
                 System.out.println("PASS bottom sampler and frost, blocked in home, no retained bitmap, other windows and restoration");
@@ -323,7 +433,10 @@ public final class RecyclerHome {
     }
     private static void fail(Throwable e){e.printStackTrace(System.out);System.exit(1);}
     public static void main(String[] args){
-        try {new RecyclerHome().start(LyricsSmoke.testContext(),new File(args[0]));Looper.loop();}
+        try {
+            var test=new RecyclerHome();test.gpu=List.of(args).contains("--home-gpu");
+            test.start(LyricsSmoke.testContext(),new File(args[0]));Looper.loop();
+        }
         catch(Throwable e){fail(e);}
     }
 }

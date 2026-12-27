@@ -12,6 +12,22 @@ internal object ListeningSlot {
         private val tab=desktop.scrollX
         private val page=category.scrollX
         fun moved()=desktop.scrollX!=tab || category.scrollX!=page
+        // A GONE view with a legacy Animation can still be drawn by ViewGroup.dispatchDraw.
+        fun safeParent()=feed.parent===frame && feed.animation==null && !frame.measureAllChildren &&
+            frame.layoutTransition==null && frame.layoutAnimation==null
+
+        /** Only inspect the immediate frame. QQ keeps a replacement layout and a ViewStub here. */
+        fun covered(panel:View):Boolean {
+            for (i in 0 until frame.childCount) {
+                val sibling=frame.getChildAt(i)
+                if (sibling===feed || sibling===panel) continue
+                if (sibling.visibility!=View.VISIBLE && sibling.animation==null) continue
+                val lp=sibling.layoutParams
+                if ((lp.width==ViewGroup.LayoutParams.MATCH_PARENT && lp.height==ViewGroup.LayoutParams.MATCH_PARENT) ||
+                    (sibling.width>=frame.width*.8f && sibling.height>=frame.height*.65f)) return true
+            }
+            return false
+        }
         // QQ owns its RecyclerView implementation and class loader. Never bundle a copy in the module.
         fun pending()=runCatching { feed.javaClass.getMethod("hasPendingAdapterUpdates").invoke(feed)==true }.getOrDefault(false)
     }
@@ -66,12 +82,12 @@ internal object ListeningSlot {
                 feeds++
                 val frame=v.parent as? FrameLayout ?: return
                 // A FrameLayout with measureAllChildren would keep measuring a hidden feed.
-                if (frame.javaClass!=FrameLayout::class.java || frame.measureAllChildren || frame.layoutTransition!=null || v.animation!=null ||
+                if (frame.javaClass!=FrameLayout::class.java ||
                     v.layoutParams !is FrameLayout.LayoutParams || v.left!=0 || v.top!=0 ||
                     v!==owned && (v.width!=frame.width || v.height!=frame.height ||
                     v.canScrollVertically(-1))) return
                 val row=header(v) ?: return
-                result=Slot(desktop,category,v,frame,row)
+                result=Slot(desktop,category,v,frame,row).takeIf { it.safeParent() }
                 return
             }
             if (name.endsWith("RecyclerView") || name.endsWith("ListView")) return
