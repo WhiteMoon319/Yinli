@@ -567,12 +567,11 @@ class SettingsActivity : ComponentActivity() {
                         group("尺寸和材质") { number("blur", "模糊半径", 4, 0..20, 1); number("lens", "折射强度", 24, 0..36, 2); number("opacity", "底板不透明度", 62, 20..98, 4, "%"); number("corner", "播放器圆角", 25, 12..32, 1); number("width", "单项宽度", 76, 54..104, 2); number("side", "水平边距", 18, 8..36, 2); number("bottom", "底部间距", 8, 0..20, 2) }
                     }
                     "导航与精简" -> {
-                        group("首页") { toggle("listeningHome","听歌首页（实验）","显示当前歌曲、附近队列与原生导航。可单独开启，点右上角返回原首页。") }
                         group("显示与排序") { order("tabs", "底部标签", navs); order("top", "首页分类", main.order("top").ifEmpty { listOf("推荐", "乐馆", "听书", "刷歌", "AI作歌", "会评") }); row("启动页面", settings.txt("start", "跟随应用"), { choice("下一次冷启动", listOf("跟随应用") + navs) { change("start", navs.getOrNull(it - 1)) } }) }
                         group("按需隐藏") { toggle("vip", "会员推广和签到", "同时去掉账号卡的等级背景和装饰"); toggle("live", "直播入口"); toggle("shop", "商城入口"); toggle("hint", "搜索推荐词"); toggle("dots", "红点和角标"); toggle("tips", "气泡与悬浮挂件"); toggle("mine", "精简我的页面", "保留收藏、本地、最近播放和歌单") }
                     }
                     "播放页与歌词" -> {
-                        group("播放器") { toggle("player", "音璃播放页", "长按歌名编辑歌曲，右上角更多可切回原生界面。");
+                        group("播放器") { toggle("player", "音璃播放页", "长按歌名编辑。横屏时歌词在右侧，Folia 舞台就绪后全屏显示。");
                             toggle("directPlayer","从迷你播放器直接打开", "轻点歌名或上滑进入音璃，保留 QQ 音乐原生播放页入口。")
                             row("播放页方向", orientationNames.getOrElse(settings.optInt("playerOrientation")) { orientationNames[0] }, {
                                 choice("播放页方向", orientationNames) { change("playerOrientation",it) }
@@ -589,7 +588,7 @@ class SettingsActivity : ComponentActivity() {
                                 startActivity(Intent(this@SettingsActivity,FoliaPreview::class.java).putExtra("mode",style.id))
                             })
                             row("获取对应源码与许可", "© 2026 chthollyphile 及贡献者 · AGPL-3.0", {
-                                runCatching { startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(stageRelease+"Yinli-source.zip"))) }
+                                runCatching { startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(stageRelease+"Yinli-2.3-source.zip"))) }
                                     .onFailure { toast("请访问 GitHub 的 WhiteMoon319/Yinli 发布页") }
                             })
                             number("lyricMotion", "原生样式动效强度", 75, 0..100, 5, "%")

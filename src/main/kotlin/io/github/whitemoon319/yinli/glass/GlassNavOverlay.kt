@@ -142,15 +142,6 @@ object GlassNavOverlay {
         }
     }
 
-    internal fun routes(activity:Activity):List<Pair<String,View>> {
-        if (retired || activity.isFinishing || activity.isDestroyed) return emptyList()
-        val nav=lastNav.get() ?: return emptyList()
-        if (!nav.isAttachedToWindow || !nav.isShown || nav.width<=0 || nav.height<=0 ||
-            nav.rootView!==activity.window.decorView || activityOf(nav.context)!==activity) return emptyList()
-        if (onDesktop(activity,controller(activity))!=true) return emptyList()
-        return HostNavigation.routes(nav,Yinli.config.order("tabs"))
-    }
-
     private fun controller(act:Activity)=runCatching { act.javaClass.getMethod("getBottomPlayController").invoke(act) }.getOrNull()
     private fun onDesktop(act:Activity, controller:Any?):Boolean? {
         if (controller!=null && controller===lastController.get()) return lastMain

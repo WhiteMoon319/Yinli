@@ -46,13 +46,6 @@ internal object HostNavigation {
         }.getOrNull()
     }
 
-    fun routes(nav:ViewGroup, order:List<String>):List<Pair<String,View>> {
-        val entries=read(nav)
-        if (entries.isEmpty() || entries.any { !it.button.isEnabled }) return emptyList()
-        val ranked=order.distinct().mapNotNull { name -> entries.find { it.title==name } }
-        return ranked.ifEmpty { entries }.map { it.title to it.button }
-    }
-
     // Prefer the host's neutral, unselected captions. The active accent, artwork,
     // badges and our own recoloured minibar text never vote on the skin.
     fun dark(entries:List<Entry>, plate:android.graphics.drawable.Drawable?):Boolean? {
