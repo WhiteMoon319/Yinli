@@ -13,7 +13,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** One owner per desktop Activity. No private window, adapter changes or continuous playback observer. */
+/** One owner per desktop Activity. No private window, adapter changes or media session polling. */
 internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,private val launch:(View)->Unit):
     ListeningCard.Actions, ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnScrollChangedListener {
     private val main=Handler(Looper.getMainLooper())
@@ -21,6 +21,7 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
     private var active=false
     private var key=""
     private val requests=HomeRequests()
+    private var nextPlaybackClick=0L
     private val playback by lazy { Playback(root.context.classLoader) }
     private val transport=HostTransport(root.context) {}
     // Only the queue needs a worker. Let the thread expire while the host stays open.
@@ -33,6 +34,12 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
         }
     }
     private val settle=Runnable { schedule() }
+    private var buttons:MinibarPlayback?=null
+    private val watchButtons=ViewTreeObserver.OnPreDrawListener {
+        // Native play/pause changes can redraw the minibar without changing the song or layout.
+        if (runCatching { buttons?.changed()==true }.getOrDefault(true)) { buttons=null;schedule() }
+        true
+    }
     private fun schedule() {
         if (active && !main.hasCallbacks(attach)) main.postDelayed(attach,48)
     }
@@ -50,6 +57,7 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
         if (active || worker.isShutdown) return
         active=true
         root.viewTreeObserver.addOnGlobalLayoutListener(this)
+        root.viewTreeObserver.addOnPreDrawListener(watchButtons)
         root.viewTreeObserver.addOnScrollChangedListener(this)
         schedule()
     }
@@ -59,10 +67,12 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
         main.removeCallbacks(attach);main.removeCallbacks(settle)
         root.viewTreeObserver.takeIf { it.isAlive }?.let {
             it.removeOnGlobalLayoutListener(this);it.removeOnScrollChangedListener(this)
+            it.removeOnPreDrawListener(watchButtons)
         }
         unmount()
     }
     private fun unmount() {
+        buttons=null
         cancel();key="";card.mount(null)
     }
     fun close() { pause();worker.shutdownNow() }
@@ -79,10 +89,10 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
     }
     private fun reconcile() {
         val song=Yinli.track
-        val row=if (song.key.isBlank() || root.windowVisibility!=View.VISIBLE) null else nav()?.let { n ->
-            slot(n)?.takeIf { ListeningSlot.minibar(n)?.let(::findMinibarOpen)!=null }
-        }
-        if (row==null) {
+        val n=if (song.key.isBlank() || root.windowVisibility!=View.VISIBLE) null else nav()
+        val row=n?.let(::slot)
+        val bar=if (row==null) null else ListeningSlot.minibar(n)
+        if (row==null || bar==null || findMinibarOpen(bar)==null) {
             if (card.parent!=null || key.isNotEmpty()) unmount()
             return
         }
@@ -90,6 +100,10 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
         key=song.key
         val color=Yinli.config.glassColor() ?: if (Yinli.enabled("dynamic")) song.accent else 0xff377b80.toInt()
         card.render(song,color)
+        // Leave room for the song title on narrow windows and at larger font scales.
+        val extra=((row.resources.configuration.fontScale-1f).coerceAtLeast(0f)*90).toInt()
+        buttons=if (row.width>=row.dp(324+extra)) MinibarPlayback(bar) else null
+        card.playbackState(buttons?.current()?.playing)
         card.mount(row)
     }
     private fun currentBar():ViewGroup? {
@@ -109,6 +123,17 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
     }
     override fun open() = guarded { bar ->
         findMinibarOpen(bar)?.let { target -> cancel();launch(target) } ?: schedule()
+    }
+    override fun playback(playing:Boolean) = guarded { bar ->
+        val target=findMinibarPlayback(bar)
+        val now=SystemClock.uptimeMillis()
+        // Re-read immediately before dispatch. A replaced button can now mean the opposite action.
+        if (target==null || target.playing!=playing || now<nextPlaybackClick || findMinibarOpen(bar)==null) {
+            schedule();return@guarded
+        }
+        nextPlaybackClick=now+450
+        target.button.performClick()
+        schedule()
     }
     override fun fullQueue() = guarded { bar ->
         cancel()
@@ -131,7 +156,7 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?,pri
     override fun refresh() = guarded {
         val song=Yinli.track
         val token=requests.begin() ?: return@guarded
-        card.preview(emptyList(),"正在读取附近歌曲…")
+        card.loading()
         worker.execute {
             if (!requests.valid(token)) return@execute
             val rows=requests.nearby(playback.queue(song.key),song.key)

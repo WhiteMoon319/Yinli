@@ -25,8 +25,9 @@ final class HomeSmoke implements ListeningCard.Actions {
     static final class MusicHallPersonalMultiPlatBar extends View { MusicHallPersonalMultiPlatBar(Context c){super(c);} }
     static final class ClipBottomConstraintLayout extends FrameLayout { ClipBottomConstraintLayout(Context c){super(c);} }
     static final class MinibarRootLayout extends FrameLayout { MinibarRootLayout(Context c){super(c);} }
-    private int opens, toggles, refreshes, full, picks;
+    private int opens, toggles, refreshes, full, picks, plays, pauses;
     public void open(){ opens++; }
+    public void playback(boolean playing){ if(playing) pauses++; else plays++; }
     public void toggle(){ toggles++; }
     public void fullQueue(){ full++; }
     public void refresh(){ refreshes++; }
@@ -140,7 +141,13 @@ final class HomeSmoke implements ListeningCard.Actions {
     private static void card(Context c,File dir) throws Exception {
         var cb=new HomeSmoke();var card=new ListeningCard(c,cb);var slot=header(c);
         var art=artwork();var track=song(art);card.render(track,track.getAccent());card.mount(slot);
-        layout(slot,390,800);var row=(ViewGroup)card.getChildAt(0);var song=row.getChildAt(0);var toggle=row.getChildAt(2);
+        layout(slot,390,800);var row=(ViewGroup)card.getChildAt(0);var song=row.getChildAt(0);var toggle=row.getChildAt(3);
+        var play=row.getChildAt(1);
+        check(play.getVisibility()==View.GONE,"unconfirmed play action visible");
+        card.playbackState(false);layout(slot,390,800);
+        check(play.getWidth()>=dp(card,48) && "播放".contentEquals(play.getContentDescription()),"play action size");
+        play.callOnClick();card.playbackState(true);play.callOnClick();
+        check("暂停".contentEquals(play.getContentDescription()) && cb.plays==1 && cb.pauses==1,"state-specific actions");
         int height=card.getHeight();check(height>=dp(card,78) && height<dp(card,130) && toggle.getWidth()>=dp(card,48),"card or target size");
         check(song.getContentDescription().toString().contains(track.getTitle()),"title accessibility");
         slot.layout(0,0,slot.getWidth(),card.getBottom()+dp(slot,12));capture(slot,new File(dir,"home-card.png"));
@@ -151,8 +158,14 @@ final class HomeSmoke implements ListeningCard.Actions {
         footer.getChildAt(0).callOnClick();footer.getChildAt(1).callOnClick();
         check(cb.picks==1 && cb.refreshes==1 && cb.full==1,"selection or footer action");
         slot.layout(0,0,slot.getWidth(),card.getBottom()+dp(slot,12));capture(slot,new File(dir,"home-expanded.png"));
+        var oldRow=details.getChildAt(1);int expandedHeight=card.getHeight();
+        card.loading();layout(slot,390,800);
+        check(card.getHeight()==expandedHeight && details.getChildAt(1)==oldRow && !oldRow.isEnabled(),"refresh layout jump");
+        oldRow.callOnClick();footer.getChildAt(0).callOnClick();
+        check(cb.picks==1 && cb.refreshes==1 && footer.getChildAt(1).isEnabled(),"stale row or repeated refresh");
         card.preview(List.of(),"请在完整队列选歌");check(details.getChildCount()==3,"rows retained on fallback");
-        card.collapse();card.render(new Track(),0xfff8f8f8);layout(slot,300,650);
+        footer.getChildAt(1).callOnClick();check(cb.full==1,"obsolete footer opened queue");
+        card.collapse();card.playbackState(null);card.render(new Track(),0xfff8f8f8);layout(slot,300,650);
         check(!card.getExpanded() && details.getChildCount()==0 && card.getHeight()<=height && song.getWidth()>dp(card,120),"compact restore");
         check(!song.getContentDescription().toString().contains(track.getTitle()),"previous track retained");
         card.render(track,track.getAccent());
@@ -160,7 +173,30 @@ final class HomeSmoke implements ListeningCard.Actions {
         check(image.getDrawable()!=null,"cover not rebound");
         card.mount(null);check(image.getDrawable()==null && !art.isRecycled(),"retained or recycled shared cover");
         art.recycle();
-        System.out.println("PASS home card, native-sized targets, inline queue actions, fallback, compact size and old track cleared");
+        System.out.println("PASS home card, state-specific targets, stable refresh, stale controls, fallback and compact size");
     }
-    static void run(Context c,File dir) throws Exception {slots(c);queues();card(c,dir);}
+    private static int pixel(View v) {
+        var image=Bitmap.createBitmap(v.getWidth(),v.getHeight(),Bitmap.Config.ARGB_8888);
+        v.draw(new Canvas(image));int result=image.getPixel(v.getWidth()/2,v.getHeight()/2);
+        image.recycle();return result;
+    }
+    private static void artworkChanges(Context c,File dir) throws Exception {
+        var slot=header(c);var card=new ListeningCard(c,new HomeSmoke());card.mount(slot);
+        var row=(ViewGroup)card.getChildAt(0);var song=(ViewGroup)row.getChildAt(0);
+        var image=(android.widget.ImageView)song.getChildAt(0);
+        Bitmap first=artwork();first.eraseColor(0xffac533e);
+        card.render(song(first),0xff29a58d);layout(slot,390,800);
+        check(pixel(image)==0xffac533e,"first track art");
+        var next=new Track("d","风经过街角","山谷计划","",0L,"",null,0,List.of(),"","风经过街角","山谷计划");
+        card.render(next,0xff7893ea);layout(slot,390,800);
+        check(image.getDrawable()==null && !first.isRecycled() && pixel(image)==0xff19202b,"blank or stale cover");
+        slot.layout(0,0,slot.getWidth(),card.getBottom()+dp(slot,12));capture(slot,new File(dir,"home-no-cover.png"));
+        Bitmap second=artwork();second.eraseColor(0xff3475b8);
+        card.render(song(second),0xff29a58d);layout(slot,390,800);
+        check(pixel(image)==0xff3475b8,"replacement cover");
+        second.recycle();check(pixel(image)==0xff19202b,"recycled cover drawn");
+        card.mount(null);first.recycle();
+        System.out.println("PASS home artwork replacement, visible record placeholder, recycled bitmap and original ownership");
+    }
+    static void run(Context c,File dir) throws Exception {slots(c);queues();card(c,dir);artworkChanges(c,dir);}
 }

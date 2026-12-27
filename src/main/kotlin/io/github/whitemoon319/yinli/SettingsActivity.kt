@@ -568,7 +568,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                     "导航与精简" -> {
                         group("首页") {
-                            toggle("homeCard", "推荐页听歌卡（实验）", "在推荐列表中显示当前歌曲，点歌名打开播放页，点队列就地展开。搜索、每日推荐和底栏沿用 QQ 音乐。")
+                            toggle("homeCard", "推荐页听歌卡（实验）", "在推荐列表显示当前歌曲，点歌名打开播放页，点队列就地展开。识别到迷你播放器按钮时可直接播放或暂停。")
                         }
                         group("显示与排序") { order("tabs", "底部标签", navs); order("top", "首页分类", main.order("top").ifEmpty { listOf("推荐", "乐馆", "听书", "刷歌", "AI作歌", "会评") }); row("启动页面", settings.txt("start", "跟随应用"), { choice("下一次冷启动", listOf("跟随应用") + navs) { change("start", navs.getOrNull(it - 1)) } }) }
                         group("按需隐藏") { toggle("vip", "会员推广和签到", "同时去掉账号卡的等级背景和装饰"); toggle("live", "直播入口"); toggle("shop", "商城入口"); toggle("hint", "搜索推荐词"); toggle("dots", "红点和角标"); toggle("tips", "气泡与悬浮挂件"); toggle("mine", "精简我的页面", "保留收藏、本地、最近播放和歌单") }

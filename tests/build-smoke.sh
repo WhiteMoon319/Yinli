@@ -22,7 +22,7 @@ J=build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
 OUT=$(mktemp -d build/lyrics-test-XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/$PKG"
-cp "$K/$PKG/"{ListeningSlot,ListeningCard,RecordCover,HomeRequests,HomeFeed,HostShell,ArtworkRing,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,WordTimeline}*.class "$OUT/$PKG/"
+cp "$K/$PKG/"{ListeningSlot,ListeningCard,RecordCover,HomeRequests,HomeFeed,MinibarPlayback,HostShell,ArtworkRing,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,WordTimeline}*.class "$OUT/$PKG/"
 mkdir -p "$OUT/$PKG/glass"
 cp "$K/$PKG/glass/"{MinibarInk,HostNavigation}*.class "$OUT/$PKG/glass/"
 cp "$J/$PKG/"{FakeQrc,NeteaseClient,SuperLyricBridge,Targets,Songs}*.class "$OUT/$PKG/"

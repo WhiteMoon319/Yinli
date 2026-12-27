@@ -3,6 +3,7 @@ package io.github.whitemoon319.yinli
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.*
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
@@ -18,7 +19,8 @@ private class RecordCover(ctx:Context):ImageView(ctx) {
     private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
     var tint=0xff52d9b0.toInt()
     override fun onDraw(canvas:Canvas) {
-        if (drawable!=null) { super.onDraw(canvas);return }
+        val image=(drawable as? BitmapDrawable)?.bitmap
+        if (image!=null && !image.isRecycled) { super.onDraw(canvas);return }
         val r=minOf(width,height)*.5f
         canvas.translate(width*.5f,height*.5f)
         ink.style=Paint.Style.FILL;ink.color=mix(tint,0xff11141e.toInt(),.45f);canvas.drawColor(ink.color)
@@ -34,6 +36,7 @@ private class RecordCover(ctx:Context):ImageView(ctx) {
 internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLayout(ctx) {
     interface Actions {
         fun open()
+        fun playback(playing:Boolean)
         fun toggle()
         fun refresh()
         fun fullQueue()
@@ -60,9 +63,15 @@ internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLay
     private val artist=label(13,450,207)
     private val caption=label(11,580,230).apply { text="当前歌曲";letterSpacing=.08f }
     private val song=LinearLayout(ctx)
+    private var playing:Boolean?=null
+    private val play=Glyph(ctx,"播放").apply {
+        compact=true;visibility=GONE
+        button { playing?.let(actions::playback) }
+    }
     private val toggle=LinearLayout(ctx)
     private val toggleText=label(12,530,235)
     private val details=LinearLayout(ctx).apply { orientation=VERTICAL;visibility=GONE }
+    private var refreshButton:TextView?=null
     private var bound:Bitmap?=null
     private var tint:Int?=null
     val expanded get()=details.visibility==VISIBLE
@@ -76,6 +85,7 @@ internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLay
         info.addView(artist,-1,-2)
         song.addView(cover,dp(60),dp(60));song.addView(info,LayoutParams(0,-2,1f))
         row.addView(song,LayoutParams(0,-2,1f))
+        row.addView(play,LayoutParams(dp(50),dp(58)).apply { marginEnd=dp(6) })
         row.addView(View(ctx).apply { setBackgroundColor(0x36ffffff) },1,dp(34))
         toggle.orientation=VERTICAL;toggle.gravity=Gravity.CENTER;toggle.minimumHeight=dp(58)
         toggle.button(actions::toggle)
@@ -86,12 +96,20 @@ internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLay
         addView(row,-1,-2);addView(details,-1,-2);collapse()
     }
     fun mount(slot:LinearLayout?) {
-        if (slot==null && bound!=null) {
-            bound=null;cover.setImageDrawable(null)
+        if (slot==null) {
+            playbackState(null)
+            if (bound!=null) { bound=null;cover.setImageDrawable(null) }
         }
         if (parent===slot) return
         (parent as? ViewGroup)?.removeView(this)
         slot?.addView(this,LayoutParams(-1,-2).apply { setMargins(dp(16),dp(5),dp(16),dp(12)) })
+    }
+    fun playbackState(value:Boolean?) {
+        if (value==playing) return
+        playing=value
+        play.visibility=if (value==null) GONE else VISIBLE
+        if (value!=null) play.setStatus(value)
+        caption.text=if (value==true) "正在播放" else "当前歌曲"
     }
     fun render(track:Track,color:Int) {
         val name=track.title.ifBlank { "打开播放器" }
@@ -101,7 +119,10 @@ internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLay
             song.contentDescription=listOf("打开播放页",name,sub).filter { it.isNotEmpty() }.joinToString("，")
         }
         val image=track.cover?.takeUnless { it.isRecycled }
-        if (bound!==image) { bound=image;cover.setImageBitmap(image) }
+        if (bound!==image) {
+            // setImageBitmap(null) can retain a non-null, empty BitmapDrawable.
+            bound=image;cover.setImageDrawable(image?.let { BitmapDrawable(resources,it) })
+        }
         if (tint==color) return
         tint=color;cover.tint=color;cover.invalidate()
         val dark=0xff0c1420.toInt()
@@ -111,8 +132,17 @@ internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLay
         }
     }
     fun collapse() {
-        details.visibility=GONE;details.removeAllViews()
+        refreshButton=null;details.visibility=GONE;details.removeAllViews()
         toggle.contentDescription="展开附近歌曲";toggleText.text="队列"
+    }
+    fun loading() {
+        if (!expanded) preview(emptyList(),"正在读取附近歌曲…")
+        // Keep the previous rows in place so the rest of the feed does not jump twice.
+        for (i in 1 until details.childCount-1) {
+            val row=details.getChildAt(i)
+            if (row.isClickable) { row.isEnabled=false;row.alpha=.55f }
+        }
+        refreshButton?.apply { isEnabled=false;text="刷新中…" }
     }
     fun preview(items:List<Playback.Item>,message:String="") {
         details.removeAllViews();details.visibility=VISIBLE
@@ -126,7 +156,7 @@ internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLay
             val line=LinearLayout(context).apply {
                 gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(48);setPadding(dp(6),dp(5),dp(6),dp(5))
                 contentDescription="播放第${item.index+1}首，${item.title}，${item.artist}"
-                button { actions.select(item) }
+                button { if (isEnabled && parent===details) actions.select(item) }
             }
             line.addView(label(12,550,180).apply { text=(item.index+1).toString() },dp(39),-2)
             line.addView(label(15,550,252).apply { text=item.title },LayoutParams(0,-2,1.55f))
@@ -136,12 +166,12 @@ internal class ListeningCard(ctx:Context, private val actions:Actions):LinearLay
             details.addView(line,-1,-2)
         }
         val footer=LinearLayout(context)
-        fun link(name:String,action:()->Unit) {
-            footer.addView(label(13,550,230).apply {
-                text=name;gravity=Gravity.CENTER;minimumHeight=dp(48);button(action)
-            },LayoutParams(0,-2,1f))
+        fun link(name:String,action:()->Unit)=label(13,550,230).apply {
+            text=name;gravity=Gravity.CENTER;minimumHeight=dp(48)
+            button { if (isEnabled && footer.parent===details) action() }
+            footer.addView(this,LayoutParams(0,-2,1f))
         }
-        link("刷新队列",actions::refresh);link("完整队列",actions::fullQueue)
+        refreshButton=link("刷新队列",actions::refresh);link("完整队列",actions::fullQueue)
         details.addView(footer,-1,-2)
     }
     override fun onDetachedFromWindow() {

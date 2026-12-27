@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.SeekBar
 import kotlin.math.abs
@@ -369,12 +370,77 @@ internal fun View.minibarCoverBitmap(): Bitmap? {
     return runCatching { image.bitmapFromImage() }.getOrNull()?.takeIf { it.width>=48 && it.height>=48 }
 }
 
-internal fun findMinibarQueue(bar:View):View? {
-    return bar.visibleNodes().singleOrNull { v ->
-        v.isClickable && v.isEnabled && v.isShown && v.alpha>.5f && v.getGlobalVisibleRect(Rect()) &&
-            v.contentDescription?.toString()?.trim() in setOf("播放队列","播放列表","当前播放列表","打开播放队列","打开播放列表")
+private val minibarQueueNames=setOf("歌曲队列","播放队列","播放列表","当前播放列表","打开播放队列","打开播放列表")
+
+private fun View.usableIn(bar:ViewGroup):Boolean {
+    if (!isClickable || !isShown) return false
+    var node=this
+    while (true) {
+        if (!node.isEnabled || node.alpha<=.5f) return false
+        if (node===bar) return true
+        node=node.parent as? View ?: return false
     }
 }
+
+internal fun findMinibarQueue(bar:View):View? {
+    if (bar !is ViewGroup) return null
+    return bar.visibleNodes().singleOrNull { v ->
+        v!==bar && v.contentDescription?.toString()?.trim() in minibarQueueNames &&
+            v.usableIn(bar) && v.rectIn(bar)!=null
+    }
+}
+
+private fun ImageView.playbackAction():Boolean? = when (contentDescription?.toString()?.trim()) {
+    "暂停", "暂停播放" -> true
+    "播放" -> false
+    else -> null
+}
+
+/** QQ swaps the two children of one FrameLayout using INVISIBLE, often without a layout pass.
+ * Retain only these candidates between draws. A click always uses a fresh snapshot. */
+internal class MinibarPlayback(private val bar:ViewGroup) {
+    class Action(val button:ImageView,val playing:Boolean,bar:ViewGroup) {
+        val visible=button.visibility==View.VISIBLE
+        val usable=visible && button.usableIn(bar)
+    }
+    private val actions=ArrayList<Action>(2)
+    init {
+        for (box in bar.visibleNodes()) {
+            if (box !is FrameLayout) continue
+            for (i in 0 until box.childCount) {
+                val icon=box.getChildAt(i) as? ImageView ?: continue
+                val playing=icon.playbackAction() ?: continue
+                actions.add(Action(icon,playing,bar))
+            }
+        }
+    }
+    fun changed():Boolean {
+        for (i in actions.indices) {
+            val action=actions[i]
+            val icon=action.button
+            if ((icon.visibility==View.VISIBLE)!=action.visible) return true
+            if (action.visible && (icon.usableIn(bar)!=action.usable || icon.playbackAction()!=action.playing)) return true
+        }
+        return false
+    }
+    fun current():Action? {
+        val bounds=Rect()
+        if (!bar.getGlobalVisibleRect(bounds)) return null
+        var found:Action?=null
+        for (action in actions) {
+            if (!action.visible) continue
+            val area=action.button.rectIn(bar) ?: continue
+            if (area.centerX()<bounds.width()*.67f || area.width()>bounds.width()*.16f ||
+                area.width()<bar.dp(14) || area.height()<bar.dp(14)) continue
+            // A skin transition can leave both icons visible, including a disabled old one.
+            if (found!=null || !action.usable) return null
+            found=action
+        }
+        return found
+    }
+}
+
+internal fun findMinibarPlayback(bar:ViewGroup)=MinibarPlayback(bar).current()
 
 /** 点击 minibar 里覆盖整条歌曲区域的可点击子控件（避开小图标按钮）。 */
 internal fun findMinibarOpen(bar: View): View? {

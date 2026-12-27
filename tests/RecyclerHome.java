@@ -54,7 +54,12 @@ public final class RecyclerHome {
     private HomeSmoke.MainDesckChildViewPager pager;
     private MusicHallCellRecyclerView list;
     private LinearLayout nav;
-    private TextView search;
+    private TextView search,queue;
+    private HomeSmoke.MinibarRootLayout minibar;
+    private ImageView miniPause,miniPlay;
+    private int plays,pauses,expandedBottom;
+    private View oldRow,oldRefresh;
+    private int windowWidth=390,layouts,layoutsBeforeExternal;
     private HomeFeed feed;
     private boolean desktop=true, dirty=true;
     private int opened,full,dailyClicks,searchClicks,recycled,binds;
@@ -148,16 +153,32 @@ public final class RecyclerHome {
         search.setOnClickListener(v->{searchClicks++;desktop(false);});
         var sp=new FrameLayout.LayoutParams(-1,dp(43));sp.setMargins(dp(16),dp(58),dp(16),0);page.addView(search,sp);
     }
+    private ImageView miniIcon(FrameLayout box,String name,int resource) {
+        var icon=new ImageView(c);icon.setImageResource(resource);icon.setColorFilter(0xff243445);
+        icon.setContentDescription(name);box.addView(icon,-1,-1);return icon;
+    }
+    private void showPlaying(boolean playing) {
+        miniPause.setVisibility(playing?View.VISIBLE:View.INVISIBLE);
+        miniPlay.setVisibility(playing?View.INVISIBLE:View.VISIBLE);
+    }
     private void createBottom() {
         var bottom=new FrameLayout(c);bottom.setBackgroundColor(Color.WHITE);
         host.addView(bottom,new FrameLayout.LayoutParams(-1,dp(104),Gravity.BOTTOM));
         var clip=new HomeSmoke.ClipBottomConstraintLayout(c);bottom.addView(clip);
         var box=new FrameLayout(c);clip.addView(box,-1,dp(53));
-        var mini=new HomeSmoke.MinibarRootLayout(c);box.addView(mini);
+        minibar=new HomeSmoke.MinibarRootLayout(c);box.addView(minibar);
         var cell=text("晴日来信  ·  南岸",15,0xff192531);
-        cell.setPadding(dp(21),0,0,0);cell.setOnClickListener(v->opened++);mini.addView(cell,dp(298),-1);
-        var queue=text("队列",14,0xff243445);queue.setContentDescription("播放队列");
-        queue.setOnClickListener(v->full++);mini.addView(queue,new FrameLayout.LayoutParams(dp(58),-1,Gravity.END));
+        cell.setPadding(dp(21),0,0,0);cell.setOnClickListener(v->opened++);
+        var cellParams=new FrameLayout.LayoutParams(-1,-1);cellParams.rightMargin=dp(105);minibar.addView(cell,cellParams);
+        var controls=new FrameLayout(c);
+        var iconParams=new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.END|Gravity.CENTER_VERTICAL);
+        iconParams.rightMargin=dp(69);minibar.addView(controls,iconParams);
+        miniPause=miniIcon(controls,"暂停",android.R.drawable.ic_media_pause);
+        miniPlay=miniIcon(controls,"播放",android.R.drawable.ic_media_play);
+        miniPause.setOnClickListener(v->pauses++);
+        miniPlay.setOnClickListener(v->{plays++;showPlaying(true);});showPlaying(true);
+        queue=text("队列",14,0xff243445);queue.setContentDescription("歌曲队列");
+        queue.setOnClickListener(v->full++);minibar.addView(queue,new FrameLayout.LayoutParams(dp(52),-1,Gravity.END));
         nav=new LinearLayout(c);clip.addView(nav,new FrameLayout.LayoutParams(-1,dp(50),Gravity.BOTTOM));
         for (var label:List.of(text("首页",16,0xff00875d),text("我的",16,0xff666b73))) {
             var tab=new FrameLayout(c);tab.setTag(19+nav.getChildCount()*12);
@@ -193,11 +214,13 @@ public final class RecyclerHome {
     }
     private void frame() {
         if (dirty || host.isLayoutRequested()) {
-            dirty=false;
-            host.measure(View.MeasureSpec.makeMeasureSpec(dp(390),View.MeasureSpec.EXACTLY),
+            dirty=false;layouts++;
+            host.measure(View.MeasureSpec.makeMeasureSpec(dp(windowWidth),View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(dp(810),View.MeasureSpec.EXACTLY));
-            host.layout(0,0,dp(390),dp(810));host.getViewTreeObserver().dispatchOnGlobalLayout();
+            host.layout(0,0,dp(windowWidth),dp(810));host.getViewTreeObserver().dispatchOnGlobalLayout();
         }
+        // QQ can swap VISIBLE and INVISIBLE without requesting another layout.
+        host.getViewTreeObserver().dispatchOnPreDraw();
         handler.postDelayed(this::frame,20);
     }
     private View holder(int pos) {
@@ -215,12 +238,20 @@ public final class RecyclerHome {
     private void desktop(boolean value) { desktop=value;feed.navigationChanged(); }
     private void tab(int pos) { nav.getChildAt(pos).callOnClick(); }
     private ViewGroup details() { return (ViewGroup)card().getChildAt(1); }
-    private void tapSong() { ((ViewGroup)card().getChildAt(0)).getChildAt(0).callOnClick(); }
-    private void toggle() { ((ViewGroup)card().getChildAt(0)).getChildAt(2).callOnClick(); }
+    private ViewGroup controls() { return (ViewGroup)card().getChildAt(0); }
+    private View playButton() { return controls().getChildAt(1); }
+    private View queueButton() { return controls().getChildAt(3); }
+    private ImageView cover() { return (ImageView)((ViewGroup)controls().getChildAt(0)).getChildAt(0); }
+    private void tapSong() { controls().getChildAt(0).callOnClick(); }
+    private void toggle() { queueButton().callOnClick(); }
+    private void checkPlayback(String action) {
+        checkCard();var b=playButton();
+        check(action==null?b.getVisibility()==View.GONE:b.isShown() && action.contentEquals(b.getContentDescription()),"expected playback action "+action);
+    }
     private ViewGroup tips() { return (ViewGroup)((ViewGroup)holder(2)).getChildAt(0); }
     // Dispatch to this View tree only. Cancel before release to avoid flinging a detached test list.
     private void dragFromQueue() {
-        var button=((ViewGroup)card().getChildAt(0)).getChildAt(2);
+        var button=queueButton();
         Rect area=new Rect();check(button.getGlobalVisibleRect(area),"button bounds");
         int before=holder(3).getTop();
         long start=android.os.SystemClock.uptimeMillis();
@@ -245,7 +276,7 @@ public final class RecyclerHome {
     private void runStep(int n) throws Exception {
         switch(n) {
             case 0 -> {
-                checkCard();check(HostQueue.reads==0,"eager queue");capture("native");
+                checkPlayback("暂停");check(HostQueue.reads==0,"eager queue");capture("native");
                 tapSong();check(opened==1,"player");toggle();
             }
             case 1 -> {
@@ -311,10 +342,100 @@ public final class RecyclerHome {
                 checkCard();check(!card().getExpanded() && HostQueue.reads==3 && opened==1,"drag triggered click");
                 list.scrollToPosition(0);
             }
-            case 29 -> { checkCard();feed.close(); }
+            case 29 -> {
+                checkPlayback("暂停");showPlaying(false);
+                check(HostViewsKt.findMinibarPlayback(minibar).getButton()==miniPlay,"missing native play button");
+                playButton().callOnClick();
+                check(plays==0 && pauses==0,"stale action reversed playback");
+            }
             case 30 -> {
+                checkPlayback("播放");playButton().callOnClick();check(plays==1,"play not sent");
+            }
+            case 31 -> {
+                checkPlayback("暂停");miniPlay.setVisibility(View.VISIBLE);
+                check(HostViewsKt.findMinibarPlayback(minibar)==null,"ambiguous playback");
+                playButton().callOnClick();check(plays==1 && pauses==0,"ambiguous action dispatched");
+            }
+            case 32 -> {
+                checkPlayback(null);miniPlay.setEnabled(false);
+                check(HostViewsKt.findMinibarPlayback(minibar)==null,"disabled duplicate ignored");
+                miniPlay.setEnabled(true);showPlaying(true);miniPause.setContentDescription("暂停播放");
+            }
+            case 33 -> {
+                checkPlayback("暂停");playButton().callOnClick();playButton().callOnClick();
+                check(pauses==1 && plays==1,"duplicate pause");
+            }
+            case 34 -> {
+                checkPlayback("暂停");showPlaying(false); // The host confirms the command later.
+                var parent=(View)miniPlay.getParent();parent.setAlpha(.4f);
+                check(HostViewsKt.findMinibarPlayback(minibar)==null,"faded slot");parent.setAlpha(1f);
+                miniPlay.setEnabled(false);check(HostViewsKt.findMinibarPlayback(minibar)==null,"disabled action");miniPlay.setEnabled(true);
+                miniPlay.setTranslationX(-dp(150));check(HostViewsKt.findMinibarPlayback(minibar)==null,"left icon");miniPlay.setTranslationX(0);
+            }
+            case 35 -> {
+                checkPlayback("播放");windowWidth=310;host.requestLayout();
+            }
+            case 36 -> {
+                checkPlayback(null);check(queueButton().isShown(),"narrow queue hidden");windowWidth=390;host.requestLayout();
+                System.out.println("PASS offscreen RecyclerView guarded playback, duplicate tap, delayed host state, skin transition and narrow window");
+            }
+            case 37 -> {
+                checkPlayback("播放");check(HostViewsKt.findMinibarQueue(minibar)==queue,"queue description");
+                queue.setAlpha(.3f);check(HostViewsKt.findMinibarQueue(minibar)==null,"faded queue");queue.setAlpha(1f);
+                queue.setContentDescription("播放列表");check(HostViewsKt.findMinibarQueue(minibar)==queue,"old queue alias");
+                miniPlay.setContentDescription("歌曲队列");check(HostViewsKt.findMinibarQueue(minibar)==null,"duplicate queue");
+                miniPlay.setContentDescription("播放");queue.setContentDescription("歌曲队列");toggle();
+            }
+            case 38 -> {
+                checkCard();check(HostQueue.reads==4 && details().getChildCount()==5,"open for refresh");
+                expandedBottom=holder(3).getTop();oldRow=details().getChildAt(1);
+                oldRefresh=((ViewGroup)details().getChildAt(4)).getChildAt(0);
+                HostQueue.hold=new CountDownLatch(1);oldRefresh.callOnClick();oldRefresh.callOnClick();
+            }
+            case 39 -> {
+                checkCard();check(HostQueue.reads==5 && holder(3).getTop()==expandedBottom,"refresh jump or duplicate read");
+                check(details().getChildAt(1)==oldRow && !oldRow.isEnabled() && !oldRefresh.isEnabled(),"old queue active");
+                HostQueue.hold.countDown();
+            }
+            case 40 -> {
+                checkCard();check(holder(3).getTop()==expandedBottom && oldRow.getParent()==null && details().getChildAt(1).isEnabled(),"refresh did not replace rows");
+                oldRefresh.callOnClick();HostQueue.hold=new CountDownLatch(1);
+                ((ViewGroup)details().getChildAt(4)).getChildAt(0).callOnClick();
+            }
+            case 41 -> {
+                check(HostQueue.reads==6,"second refresh");
+                Yinli.INSTANCE.current=new Track("d","风经过街角","山谷计划","",0L,"",null,0,List.of(),"","风经过街角","山谷计划");
+                playButton().callOnClick();check(plays==1,"playback after track change");
+                feed.songChanged();HostQueue.hold.countDown();
+            }
+            case 42 -> {
+                checkCard();check(!card().getExpanded() && cover().getDrawable()==null && !art.isRecycled(),"stale rows or cover");
+                check(controls().getChildAt(0).getContentDescription().toString().contains("风经过街角"),"old track title");
+                Yinli.INSTANCE.current=HomeSmoke.song(art);feed.songChanged();
+            }
+            case 43 -> {
+                checkCard();check(((android.graphics.drawable.BitmapDrawable)cover().getDrawable()).getBitmap()==art,"art not rebound");
+                System.out.println("PASS offscreen RecyclerView queue aliases, disabled rows, stable refresh, song switch and artwork rebind");
+                layoutsBeforeExternal=layouts;showPlaying(true);
+                check(!host.isLayoutRequested() && !dirty,"fixture forced a layout when changing visibility");
+            }
+            case 44 -> {
+                checkPlayback("暂停");check(plays==1 && pauses==1,"external state triggered a command");
+                check(layouts-layoutsBeforeExternal<=2,"layout loop");
+                ((View)miniPause.getParent()).setEnabled(false);
+            }
+            case 45 -> {
+                checkPlayback(null);check(HostViewsKt.findMinibarPlayback(minibar)==null,"disabled host slot");
+                ((View)miniPause.getParent()).setEnabled(true);
+            }
+            case 46 -> {
+                checkPlayback("暂停");check(HostQueue.reads==6,"playback state polled queue");
+                System.out.println("PASS offscreen RecyclerView external state without layout, disabled container and recovery");
+                feed.close();showPlaying(false);
+            }
+            case 47 -> {
                 check(card()==null && holder(2).getHeight()==0 && holder(3).getTop()==initialTop,"header not restored");
-                check(tips().getChildAt(0)==marker && HostQueue.reads==3,"host state changed");
+                check(tips().getChildAt(0)==marker && HostQueue.reads==6 && plays==1 && pauses==1 && full==1,"host state changed");
                 System.out.println("PASS offscreen RecyclerView cancelled swipe, native tips, replacement, fixed height, touch drag and teardown");
                 System.exit(0);return;
             }
