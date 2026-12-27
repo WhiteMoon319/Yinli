@@ -31,4 +31,18 @@ python3 tests/check-folia.py build/Yinli.apk
 
 用户确认下载后，由所在应用的主进程执行 HTTPS 请求，QQ 音乐播放页只在 QQ 私有 `files/yinli/folia/` 中写入。预览页有独立副本。下载不附带歌曲或账号参数。每次启动进程首次使用前核对完整 ZIP 的长度、摘要、名称、条目数和解压大小上限。验证后通过同目录原子替换就绪文件，按需从 ZIP 读单个条目，不将资源解压到磁盘。不同摘要使用独立文件名，旧版模块可继续使用原来的包。当前版本不执行未匹配的旧包。
 
-播放页只允许固定的 `https://yinli-stage.invalid/` 本地 GET 请求，禁用 WebView 的网络、文件和内容访问。浏览全词、省电模式、空间不足及错误时保留原生列表。下载与删除入口在「⋯ → Folia 资源包」，预览中的入口在底部。源码和授权入口在音璃「播放页与歌词」。
+播放页只允许固定的 `https://yinli-stage.invalid/` 本地 GET 请求，禁用 WebView 的网络、文件和内容访问。浏览全词、省电模式、空间不足及错误时保留原生列表。下载、导入与删除入口在「⋯ → Folia 资源包」，预览中的入口在底部。源码和授权入口在音璃「播放页与歌词」。
+
+## 本机导入
+
+没有发布附件或无法访问 GitHub 时，可使用本次构建的 `build/folia/Yinli-Folia-*.zip`。在需要使用舞台的应用中打开「Folia 资源包 → 本机导入」，以弹窗显示的路径和文件名为准。文件管理器无法访问应用专属目录时，可在已授权 ADB 的开发机上运行对应的一条命令。下面使用当前开发包的文件名。
+
+```sh
+# QQ 音乐播放页
+adb push build/folia/Yinli-Folia-ac20ca4e470fb503.zip /sdcard/Android/data/com.tencent.qqmusic/files/
+
+# 音璃预览
+adb push build/folia/Yinli-Folia-ac20ca4e470fb503.zip /sdcard/Android/data/io.github.whitemoon319.yinli/files/
+```
+
+在相应应用中点「校验并导入」。只会读取该应用专属目录中与规格文件同名的普通文件。传输到私有目录后再次检查大小、完整 SHA-256 和 ZIP 条目，失败时保留原有有效缓存。这个流程不需要额外的存储权限，WebView 不读取共享存储。成功后可以删除推送的文件。
