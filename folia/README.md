@@ -12,6 +12,23 @@
 
 2026-12-25，音璃改为向限定来源的网页发送 JSON 消息。`tools/build.mjs` 让雾笺的雨滴图、群唱的图片和调谐的点阵字库以独立文件加载。这些改动只作用于构建输出。
 
-## 从导出包重新构建
+## 构建与分发
 
-从「播放页与歌词 → 导出 Folia 舞台源码与许可」保存并解压源码包。使用 Node.js 24、npm 和 Python 3，在 `folia/tools` 下运行 `npm ci` 和 `python3 pack.py`。脚本会重新生成 `src/main/assets/folia`。项目仓库已带这些文件，日常 Android 编译无需 npm。使用 JDK 17 和 Android SDK 37，在含 `AndroidManifest.xml` 的根目录运行 `bash build.sh`，签名环境变量见脚本开头。导出包包含 Android 项目源码、构建脚本、所用预编译接口库和前端依赖锁文件，不包含私钥、Gradle 缓存或 npm 缓存。工程主页见 https://github.com/WhiteMoon319/Yinli 。
+使用 Node.js 24、npm 和 Python 3，在项目根目录运行以下命令。
+
+```sh
+(cd folia/tools && npm ci)
+python3 folia/tools/pack.py
+bash build.sh
+python3 tests/check-folia.py build/Yinli.apk
+```
+
+前端脚本先核对固定上游文件并生成 `build/folia/runtime`，再把白名单内的网页、字体、笔顺和图像写入 `build/folia/Yinli-Folia-<摘要前缀>.zip`。`FoliaPackSpec.kt` 同步记录文件名、精确大小、条目数和 SHA-256。Android 日常编译使用已提交的规格文件，无需安装 npm 依赖。重新打包后应在同一次构建中生成 APK，避免压缩工具版本差异导致摘要不匹配。
+
+`build/folia/Yinli-source.zip` 包含构建所需的 Android 工程、固定上游源码、许可、预编译接口和依赖锁文件。仅修改 Android 代码、说明或测试后，可用 `python3 folia/tools/pack.py --source-only` 更新源码压缩包，再运行 `python3 tests/check-folia.py build/Yinli.apk` 核对。网页代码、字体、图片或笔顺数据变化时需执行上面的完整构建。Android 使用 JDK 17 与 Android SDK 37，签名参数见根目录的 `build.sh`。APK 保留 `assets/legal/` 下的许可及归属信息。公开发布时，主仓相同版本下应同时提供对应源码和规格文件指向的资源包。当前开发分支预留 `v2.3`，下载前缀定义在 `StagePack.kt`。本地构建不会发布附件。
+
+## 储存与回退
+
+用户确认下载后，由所在应用的主进程执行 HTTPS 请求，QQ 音乐播放页只在 QQ 私有 `files/yinli/folia/` 中写入。预览页有独立副本。下载不附带歌曲或账号参数。每次启动进程首次使用前核对完整 ZIP 的长度、摘要、名称、条目数和解压大小上限。验证后通过同目录原子替换就绪文件，按需从 ZIP 读单个条目，不将资源解压到磁盘。不同摘要使用独立文件名，旧版模块可继续使用原来的包。当前版本不执行未匹配的旧包。
+
+播放页只允许固定的 `https://yinli-stage.invalid/` 本地 GET 请求，禁用 WebView 的网络、文件和内容访问。浏览全词、省电模式、空间不足及错误时保留原生列表。下载与删除入口在「⋯ → Folia 资源包」，预览中的入口在底部。源码和授权入口在音璃「播放页与歌词」。
