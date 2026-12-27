@@ -167,6 +167,15 @@ private class Page(private val act: Activity) {
     }
     private fun showPlayer(under:View, native:NativePlayer?, opener:View?) {
         val panel=PlayerPanel(act,native,{
+            if (native==null) {
+                removePlayer()
+                openQueue()
+            } else {
+                val button=native.button("队列")
+                if (button==null || !native.available(button) || !button.performClick())
+                    Toast.makeText(act,"当前播放模式下无法打开队列",Toast.LENGTH_SHORT).show()
+            }
+        },{
             if (desktop) removePlayer()
             else if (native?.collapse?.takeIf { native.available(it) }?.performClick()!=true) act.finish()
         },{
@@ -211,14 +220,21 @@ private class Page(private val act: Activity) {
                     hideHome();if (!openInline(opener) && opener.isShown) runCatching { opener.performClick() }
                 }, {
                     hideHome()
-                    val dispatched=runCatching { swipe?.queueButton()?.performClick()==true }.getOrDefault(false)
-                    if (!dispatched) Toast.makeText(act,"请点迷你播放器右侧的队列按钮",Toast.LENGTH_SHORT).show()
+                    openQueue()
                 }, routes)
                 home=panel
                 decorations?.stop()
                 shell=HostShell(act,under,panel,::hideHome,::hideHome)
                 shell?.show();homeShown=true;panel.resumeHome()
             }.onFailure { hideHome();GlassLog.e("home fallback",it) }
+        }
+    }
+    private fun openQueue() {
+        // Restore the QQ subtree first. Its button can be replaced during a skin or layout change.
+        root.postOnAnimation {
+            if (!active || shell!=null || act.isFinishing || act.isDestroyed) return@postOnAnimation
+            val dispatched=runCatching { swipe?.queueButton()?.performClick()==true }.getOrDefault(false)
+            if (!dispatched) Toast.makeText(act,"请点迷你播放器右侧的队列按钮",Toast.LENGTH_SHORT).show()
         }
     }
     private fun hideHome() {

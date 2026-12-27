@@ -121,6 +121,17 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
         it.name.toString() in listOf("收藏","未收藏","已收藏","添加收藏","取消收藏","喜欢","已喜欢","取消喜欢")
     }
 
+    // Only expose an unambiguous action supplied by the current QQ session. Use its own
+    // action token and extras, and re-check the direction when the menu item is selected.
+    private fun desktop(s:PlaybackState) = s.customActions.singleOrNull {
+        it.name.toString() in listOf("显示桌面歌词","隐藏桌面歌词","关闭桌面歌词")
+    }
+    fun desktopLyrics(song:Track):String? = runCatching {
+        val c=current ?: return null
+        if (!matches(c,song)) return null
+        lastState?.let(::desktop)?.name?.toString()
+    }.getOrNull()
+
     enum class Result { SENT, UNAVAILABLE, STALE, UNCERTAIN, NEED_NATIVE_SEEK }
     fun interface PausedSeek {
         fun seekWhilePaused(song:Track, ms:Long, stillPaused:()->Boolean):Result
@@ -194,6 +205,11 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
                 name=="播放" && s.state==PlaybackState.STATE_PLAYING && has(PlaybackState.ACTION_PAUSE) -> command::pause
                 name=="播放" && s.state in listOf(PlaybackState.STATE_PAUSED,PlaybackState.STATE_STOPPED) && has(PlaybackState.ACTION_PLAY) -> command::play
                 name=="定位" && seekMs!=null -> ({ command.seekTo(seekMs) })
+                name.endsWith("桌面歌词") -> {
+                    val action=desktop(s) ?: return Result.UNAVAILABLE
+                    if (name!=action.name.toString()) return Result.STALE
+                    ({ command.sendCustomAction(action,action.extras) })
+                }
                 name=="收藏" && liked!=null && has(PlaybackState.ACTION_SET_RATING) && c.ratingType==Rating.RATING_HEART ->
                     ({ command.setRating(Rating.newHeartRating(!liked)) })
                 name=="收藏" || name=="循环" -> {

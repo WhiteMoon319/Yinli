@@ -46,6 +46,8 @@ final class TargetDiscovery {
     private static final String A_IS_LIKE = "isILike";
     private static final String A_PLAYER_PAGE = "FROM_PLAYER_PAGE";
     private static final String A_MEDIA_BUTTON = "FROM_MEDIA_BUTTON";
+    private static final String SET_REPEAT = "setOneShotMultiRepeatCount";
+    private static final String RESET_REPEAT = "resetOneShotMultiRepeatCount";
     private static final String A_MODE = "SwitchPlayModeUseCase";
     private static final String A_AUTO_CLOSE = "AutoClose#Manager4MainProcess";
     private static final String A_QUEUE = "PlayerPopupPlayListNormal";
@@ -95,6 +97,10 @@ final class TargetDiscovery {
         if (td.incompletePlayback || td.out.playSeekMethod == null || td.out.seekSourceClass == null) {
             td.out.playSeekMethod = td.out.seekSourceClass = td.out.seekSourceField = td.out.seekValueField = null;
         }
+        // The environment and the mode use case can be found in either order, in different dex files.
+        if (!td.out.completeRepeatControl() || !td.out.playApiClass.equals(td.repeatOwner)) {
+            td.out.repeatSetMethod = td.out.repeatResetMethod = null;
+        }
         if (td.incompletePlayback || td.ringAmbiguous) {
             td.out.ringClass = td.out.ringCornerMethod = td.out.ringPaintField = null;
             td.out.ringRadiusField = td.out.ringWidthField = null;
@@ -116,7 +122,7 @@ final class TargetDiscovery {
     private static final Pattern DEX_NAME = Pattern.compile("classes(\\d*)\\.dex");
 
     private void run(File[] apks) throws IOException {
-        if (apks == null) return;
+        if (apks == null || apks.length == 0) { incompletePlayback = true; return; }
         ArrayList<ZipFile> zips = new ArrayList<>();
         ArrayList<DexEntry> entries = new ArrayList<>();
         try {
@@ -139,6 +145,7 @@ final class TargetDiscovery {
                     entries.add(de);
                 }
             }
+            if (entries.isEmpty()) incompletePlayback = true;
             Collections.sort(entries, new Comparator<DexEntry>() {
                 @Override
                 public int compare(DexEntry a, DexEntry b) {
@@ -154,6 +161,8 @@ final class TargetDiscovery {
                     byte[] bytes = readEntry(de.zip, de.entry);
                     if (bytes.length < 112) throw new IOException("short dex");
                     d = new DexScan(bytes);
+                    if (d.u4(0) != 0x0a786564 || d.u4(32) != bytes.length || d.u4(36) != 112
+                            || d.u4(40) != 0x12345678) throw new IOException("unsupported or truncated dex");
                 } catch (Throwable t) {
                     incompletePlayback = true;
                     log("read dex " + de.entry.getName() + " failed: " + t);
@@ -936,6 +945,22 @@ final class TargetDiscovery {
     private boolean sourceAmbiguous;
     private int bestEnvScore = Integer.MIN_VALUE;
 
+    private String repeatOwner;
+
+    // The semantic API name alone is insufficient. Also require the same IPC interface in the
+    // finite-repeat branch of the uniquely discovered mode action and a matching reset command.
+    static String repeatWriter(List<DexScan.MethodInfo> members, boolean reset) {
+        String found = null;
+        for (DexScan.MethodInfo m : members) {
+            if (!(reset ? RESET_REPEAT : SET_REPEAT).equals(m.name)) continue;
+            if (found != null || !m.isPublic() || m.isStatic()) return null;
+            if (reset ? !(m.params.length == 0 && "V".equals(m.ret))
+                    : !(m.params.length == 1 && "I".equals(m.params[0]) && "Z".equals(m.ret))) return null;
+            found = m.name;
+        }
+        return found;
+    }
+
     // Discover the complete host use case so the current shuffle policy and finite
     // repeats are handled by QQ. Never infer a write target from an (int,int) shape.
     private void extractModeAction(DexScan d) {
@@ -965,14 +990,26 @@ final class TargetDiscovery {
             }
             if (!constructible || action == null) continue;
             boolean writesMode = false;
+            int repeatCalls = 0;
+            String owner = null;
             for (DexScan.MethodInfo m : c.methods()) {
                 if (m.codeOff == 0) continue;
+                boolean modeWrite = false, finite = false;
+                String setter = null;
                 for (DexScan.Event e : d.events(m)) {
+                    if (e.str != null && e.str.startsWith("checkAndSetOneShotMultiRepeatCount ")) finite = true;
                     if (e.kind != DexScan.EV_INVOKE || e.method == null) continue;
                     DexScan.MethodRef ref = e.method;
                     if ("setPlayMode".equals(ref.name) && "Z".equals(ref.ret) && ref.params.length==2
-                            && "I".equals(ref.params[0]) && "I".equals(ref.params[1])) writesMode = true;
+                            && "I".equals(ref.params[0]) && "I".equals(ref.params[1])) modeWrite = true;
+                    if (SET_REPEAT.equals(ref.name)) {
+                        repeatCalls++;
+                        if ("Z".equals(ref.ret) && ref.params.length == 1 && "I".equals(ref.params[0]))
+                            setter = DexScan.dot(ref.cls);
+                    }
                 }
+                writesMode |= modeWrite;
+                if (modeWrite && finite && setter != null) owner = setter;
             }
             if (!writesMode) continue;
             if (out.modeActionClass != null) {
@@ -981,6 +1018,7 @@ final class TargetDiscovery {
                 log("ambiguous play mode action");
                 return;
             }
+            repeatOwner = repeatCalls == 1 ? owner : null;
             out.modeActionClass = c.dotted();
             out.modeActionMethod = action.name;
             log("mode action=" + c.dotted() + "#" + action.name);
@@ -1099,6 +1137,7 @@ final class TargetDiscovery {
                     out.playEnvClass = out.playEnvMethod = out.playApiClass = null;
                     out.playSongMethod = out.playModeMethod = out.queueListMethod = out.queueFocusMethod = null;
                     out.repeatCountMethod = out.repeatRemainingMethod = out.playSeekMethod = null;
+                    out.repeatSetMethod = out.repeatResetMethod = null;
                     log("ambiguous play environment at score " + score);
                     continue;
                 }
@@ -1114,6 +1153,8 @@ final class TargetDiscovery {
                 out.queueFocusMethod = getter(api,"getPlayFocusInActualPlay","I");
                 out.repeatCountMethod = getter(api,"getOneShotMultiRepeatCount","I");
                 out.repeatRemainingMethod = getter(api,"getOneShotMultiRepeatRemainCount","I");
+                out.repeatSetMethod = repeatWriter(api, false);
+                out.repeatResetMethod = repeatWriter(api, true);
                 log("playEnv=" + ci.dotted() + "#" + m.name + " api=" + out.playApiClass);
             }
             // AIDL proxy classes also hold a static default implementation. Only

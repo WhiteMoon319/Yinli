@@ -77,6 +77,8 @@ final class Targets {
     String queueFocusMethod;
     String repeatCountMethod;
     String repeatRemainingMethod;
+    String repeatSetMethod;
+    String repeatResetMethod;
     String playSeekMethod;
     String seekSourceClass;
     String seekSourceField;
@@ -239,6 +241,10 @@ final class Targets {
             if (notEmpty(scanned.repeatCountMethod) && notEmpty(scanned.repeatRemainingMethod)) {
                 legacy.repeatCountMethod = scanned.repeatCountMethod;
                 legacy.repeatRemainingMethod = scanned.repeatRemainingMethod;
+                if (scanned.completeRepeatControl()) {
+                    legacy.repeatSetMethod = scanned.repeatSetMethod;
+                    legacy.repeatResetMethod = scanned.repeatResetMethod;
+                }
             }
         }
         if (notEmpty(scanned.serviceApiClass) && notEmpty(scanned.serviceHolderClass) && notEmpty(scanned.serviceHolderField)
@@ -250,7 +256,7 @@ final class Targets {
             legacy.serviceDurationMethod = scanned.serviceDurationMethod;
             legacy.serviceSpeedMethod = scanned.serviceSpeedMethod;
         }
-        if (notEmpty(scanned.modeActionClass) && notEmpty(scanned.modeActionMethod)) {
+        if (!scanned.scanIncomplete && notEmpty(scanned.modeActionClass) && notEmpty(scanned.modeActionMethod)) {
             legacy.modeActionClass = scanned.modeActionClass;
             legacy.modeActionMethod = scanned.modeActionMethod;
         }
@@ -258,7 +264,7 @@ final class Targets {
             legacy.likeInteractorClass = scanned.likeInteractorClass;
             legacy.likeInteractorMethod = scanned.likeInteractorMethod;
         }
-        if (notEmpty(scanned.autoCloseClass) && notEmpty(scanned.autoCloseCancelMethod)
+        if (!scanned.scanIncomplete && notEmpty(scanned.autoCloseClass) && notEmpty(scanned.autoCloseCancelMethod)
                 && notEmpty(scanned.autoCloseSetMethod) && notEmpty(scanned.autoCloseInitMethod)
                 && notEmpty(scanned.autoCloseSingletonField)) {
             legacy.autoCloseClass = scanned.autoCloseClass;
@@ -289,6 +295,13 @@ final class Targets {
         return legacy;
     }
 
+    boolean completeRepeatControl() {
+        return !scanIncomplete && notEmpty(playEnvClass) && notEmpty(playEnvMethod) && notEmpty(playApiClass)
+                && notEmpty(playSongMethod) && notEmpty(playModeMethod) && notEmpty(modeActionClass) && notEmpty(modeActionMethod)
+                && notEmpty(repeatCountMethod) && notEmpty(repeatRemainingMethod)
+                && notEmpty(repeatSetMethod) && notEmpty(repeatResetMethod);
+    }
+
     boolean completeRing() {
         return notEmpty(ringClass) && notEmpty(ringCornerMethod) && notEmpty(ringPaintField)
                 && notEmpty(ringRadiusField) && notEmpty(ringWidthField);
@@ -304,7 +317,9 @@ final class Targets {
         boolean hasSeek = playSeekMethod != null || seekSourceClass != null || seekSourceField != null || seekValueField != null;
         boolean hasRing = ringClass != null || ringRadiusField != null || ringWidthField != null
                 || ringPaintField != null || ringCornerMethod != null;
-        return (!hasRing || completeRing()) && (!hasSeek || (hasEnv && playSeekMethod != null && seekSourceClass != null
+        return ((repeatSetMethod == null && repeatResetMethod == null) || completeRepeatControl())
+                && (modeActionClass == null) == (modeActionMethod == null)
+                && (!hasRing || completeRing()) && (!hasSeek || (hasEnv && playSeekMethod != null && seekSourceClass != null
                 && seekSourceField != null && seekValueField != null))
                 && (!hasEnv || (playEnvClass != null && playEnvMethod != null && playApiClass != null
                 && playSongMethod != null && playModeMethod != null
@@ -380,6 +395,8 @@ final class Targets {
                 put(w, "queueFocusMethod", queueFocusMethod);
                 put(w, "repeatCountMethod", repeatCountMethod);
                 put(w, "repeatRemainingMethod", repeatRemainingMethod);
+                put(w, "repeatSetMethod", repeatSetMethod);
+                put(w, "repeatResetMethod", repeatResetMethod);
                 put(w, "playSeekMethod", playSeekMethod);
                 put(w, "seekSourceClass", seekSourceClass);
                 put(w, "seekSourceField", seekSourceField);
@@ -484,6 +501,8 @@ final class Targets {
             t.queueFocusMethod = emptyToNull(m.get("queueFocusMethod"));
             t.repeatCountMethod = emptyToNull(m.get("repeatCountMethod"));
             t.repeatRemainingMethod = emptyToNull(m.get("repeatRemainingMethod"));
+            t.repeatSetMethod = emptyToNull(m.get("repeatSetMethod"));
+            t.repeatResetMethod = emptyToNull(m.get("repeatResetMethod"));
             t.playSeekMethod = emptyToNull(m.get("playSeekMethod"));
             t.seekSourceClass = emptyToNull(m.get("seekSourceClass"));
             t.seekSourceField = emptyToNull(m.get("seekSourceField"));

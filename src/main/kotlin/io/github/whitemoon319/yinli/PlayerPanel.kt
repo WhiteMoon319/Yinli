@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 /** The same view works on the QQ desktop and inside its existing player window. */
 internal class PlayerPanel(private val act:Activity, private val native: NativePlayer?,
-                           private val collapse:()->Unit, private val nativePage:()->Unit) : FrameLayout(act) {
+                           private val fullQueue:()->Unit, private val collapse:()->Unit, private val nativePage:()->Unit) : FrameLayout(act) {
     private val options = Yinli.config
     private val remote = Playback(act.classLoader)
     private val transport = HostTransport(act) { metadata ->
@@ -371,16 +371,68 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus) modeCheck=0L
     }
+    private fun nativeRepeat() {
+        menu("在 QQ 音乐播放页长按循环按钮设置次数",listOf("打开原生播放页")) { nativePage() }
+    }
     private fun showRepeatSettings() = action {
-        val target=nativeMode
-        if (target==null || native?.available(target)!=true || !target.isLongClickable || !target.performLongClick()) {
-            menu("在 QQ 音乐播放页长按循环按钮设置次数",listOf("打开原生播放页")) { nativePage() }
-        }
+        if (!active || commandPending || worker.isShutdown) return@action
         modeCheck=0L
+        val target=nativeMode
+        if (target!=null && native?.available(target)==true && target.isLongClickable && target.performLongClick()) return@action
+        val key=song.key
+        val epoch=uiSession
+        commandPending=true
+        worker.execute {
+            val state=remote.repeatState(key)
+            post {
+                if (epoch!=uiSession) return@post
+                commandPending=false
+                if (!active || key!=song.key || key!=Yinli.track.key || sheet?.isShowing==true) return@post
+                if (state==null) { nativeRepeat();return@post }
+                val choices=buildList {
+                    if (state.total>0) add(0)
+                    addAll(2..20)
+                }
+                val labels=choices.map { n -> when(n) {
+                    0 -> "结束本次限次循环"
+                    state.total -> "重新循环 $n 次"
+                    else -> "循环 $n 次"
+                } }
+                menu("单曲限次 · ${song.title}",labels) { i ->
+                    if (epoch==uiSession && state.key==song.key) dispatch("单曲限次",null,repeat=state to choices[i])
+                }
+            }
+        }
+    }
+    private fun more() {
+        val track=song
+        val desktop=transport.desktopLyrics(track)
+        val optionsList=buildList {
+            if (desktop!=null) add(desktop)
+            if ("循环" in selectedActions) add("单曲限次")
+            if (options.enabled("timer")) add("定时关闭")
+            if ("队列" in selectedActions) add("完整队列")
+            if (track.title.isNotBlank()) add("复制歌曲信息")
+            add("QQ 音乐更多操作")
+        }
+        menu(track.title.ifBlank { "更多操作" },optionsList) { i ->
+            if (track.key!=Yinli.track.key || track.key!=song.key) return@menu
+            when (val name=optionsList[i]) {
+                "单曲限次" -> showRepeatSettings()
+                "定时关闭" -> timer()
+                "完整队列" -> fullQueue()
+                "复制歌曲信息" -> {
+                    val text=listOf(song.title,song.artist,song.album).filter { it.isNotBlank() }.joinToString(" · ")
+                    act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("歌曲信息",text))
+                }
+                "QQ 音乐更多操作" -> if (native!=null) nativeCommand("更多") else nativePage()
+                else -> if (desktop!=null && name==desktop) dispatch(name,null)
+            }
+        }
     }
     private fun invoke(name:String) = action {
         if (name=="队列") { if (native!=null) nativeCommand(name) else queue();return@action }
-        if (name=="更多") { nativeCommand(name);return@action }
+        if (name=="更多") { more();return@action }
         dispatch(name,null)
     }
     private fun nativeCommand(name:String) {
@@ -392,7 +444,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         }
         if (!target.performClick()) toast("该操作在当前播放模式下不可用")
     }
-    private fun dispatch(name:String, value:Long?, item:Playback.Item?=null) {
+    private fun dispatch(name:String, value:Long?, item:Playback.Item?=null,
+                         repeat:Pair<Playback.RepeatState,Int>?=null) {
         if (!active || commandPending || worker.isShutdown) return
         val track=song
         val liked=likedNow
@@ -401,7 +454,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         worker.execute {
             transport.discover(SystemClock.uptimeMillis())
             if (epoch!=uiSession || !active) return@execute
-            val result=if (item!=null) remote.select(transport,track,item)
+            val result=if (repeat!=null) remote.setRepeats(repeat.first,repeat.second) { active && epoch==uiSession }
+            else if (item!=null) remote.select(transport,track,item)
             else if (name=="循环") remote.changeMode(track.key).let {
                 if (it==HostTransport.Result.UNAVAILABLE) transport.send(name,track) else it
             } else transport.send(name,track,value,liked,remote)
@@ -411,10 +465,14 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 if (!active || track.key!=song.key || song.key!=Yinli.track.key) return@post
                 action {
                     when(result) {
-                        HostTransport.Result.STALE -> { Yinli.requestCurrent();toast("曲目信息正在同步，请稍后重试");return@action }
+                        HostTransport.Result.STALE -> { modeCheck=0L;Yinli.requestCurrent();toast("播放状态已变，请刷新后重试");return@action }
                         HostTransport.Result.UNCERTAIN -> { readAt=0;toast("未收到播放服务确认");return@action }
                         HostTransport.Result.NEED_NATIVE_SEEK -> { offerNativeSeek();return@action }
-                        HostTransport.Result.UNAVAILABLE -> if (value!=null) {
+                        HostTransport.Result.UNAVAILABLE -> if (repeat!=null) { nativeRepeat();return@action }
+                        else if (item!=null) {
+                            menu("当前无法直接切换到这首歌",listOf("完整队列")) { fullQueue() }
+                            return@action
+                        } else if (value!=null) {
                             if (!playing) { offerNativeSeek();return@action }
                             if (!nativeJump(value)) return@action
                         } else nativeCommand(name)
@@ -439,9 +497,14 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             val items=remote.queue(key)
             post {
                 if (!active || epoch!=uiSession || key!=song.key || key!=Yinli.track.key) return@post
-                if (items.isEmpty()) nativeCommand("队列")
-                else menu("当前队列 · 附近歌曲",items.map { it.label }) { i ->
-                    if (key==song.key && items[i].offset!=0) dispatch("队列",null,items[i])
+                if (items.isEmpty()) fullQueue()
+                else menu("当前队列 · 附近歌曲",listOf("刷新队列","完整队列")+items.map { it.label }) { i ->
+                    if (epoch!=uiSession || key!=song.key || key!=Yinli.track.key) return@menu
+                    when (i) {
+                        0 -> queue()
+                        1 -> fullQueue()
+                        else -> items[i-2].takeIf { it.offset!=0 }?.let { dispatch("队列",null,it) }
+                    }
                 }
             }
         }
@@ -667,6 +730,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         inFlight=true; readAt=now+if (options.enabled("eco")) 850 else 480
         val key=song.key
         val snapshot=song
+        val epoch=uiSession
         val needDuration=duration<=0
         val bar=nativeSeek
         val approximate=if (bar!=null && bar.max>0) duration * bar.progress/bar.max else 0L
@@ -680,7 +744,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             if (worker.isShutdown) return@execute
             post {
                 inFlight=false
-                if (!active || key!=song.key || stamp < waitSeek) return@post
+                if (!active || epoch!=uiSession || key!=song.key || key!=Yinli.track.key || stamp < waitSeek) return@post
                 if (duration<=0) duration=reading?.second?.takeIf { it>0 } ?: session?.duration ?: 0
                 val value=reading?.first?.takeIf { it>=0 && (duration<=0 || it<=duration+1000) } ?: session?.ms?.coerceIn(0,duration.coerceAtLeast(0)) ?: approximate
                 if (speed!=null && speed in .25f..4f) rate=speed else if (reading==null && session!=null) rate=session.speed
@@ -714,8 +778,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 if (preview==null && !thumbDown && duration>0) seek.progress=(current*seek.max/duration).toInt()
                 if (current/1000!=previousSecond) { previousSecond=current/1000; leading.text=clock(current);trailing.text=clock(duration) }
                 if (lyrics) {
-                    words.update(song.lines,current,playing)
-                    lyricPane.sync(song,current,if (playing && now-lastTick<1700) rate else 0f)
+                    words.update(song.lines,current,playing && lastPos>=0)
+                    lyricPane.sync(song,current,if (playing && lastPos>=0 && now-lastTick<1700) rate else 0f)
                 } else if (options.enabled("breathing") && !options.enabled("eco")) {
                     val scale=if (playing) 1f+.014f*sin(now/1450f) else 1f
                     artwork.scaleX=scale;artwork.scaleY=scale
@@ -733,7 +797,9 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     }
     fun resumePanel() {
         if (active || worker.isShutdown) return
-        active=true;readLikeAt=0;modeCheck=0;Yinli.requestCurrent()
+        // A resumed panel may have missed a track change or a seek. Never project the old clock.
+        active=true;readAt=0;readLikeAt=0;modeCheck=0;lastClock=0;lastPos=-1;correction=0f
+        Yinli.requestCurrent()
         transport.start()
         if (lastOrientation==null) orient(options.optInt("playerOrientation"))
         requestApplyInsets(); post(tick)

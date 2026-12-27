@@ -17,7 +17,7 @@ final class QqDiscovery {
 
     static final String TARGET_PACKAGE = "com.tencent.qqmusic";
     /** 发现算法版本：逻辑有变时 +1，强制丢弃旧缓存。 */
-    private static final int ALGO_VERSION = 11;
+    private static final int ALGO_VERSION = 12;
 
     private static volatile Targets sTargets;
 
@@ -122,11 +122,12 @@ final class QqDiscovery {
         java.util.ArrayList<File> out = new java.util.ArrayList<>();
         try {
             ApplicationInfo ai = pi.applicationInfo;
-            if (ai != null && ai.sourceDir != null) out.add(new File(ai.sourceDir));
+            out.add(ai == null || ai.sourceDir == null ? null : new File(ai.sourceDir));
             if (ai != null && ai.splitSourceDirs != null) {
-                for (String s : ai.splitSourceDirs) if (s != null) out.add(new File(s));
+                for (String s : ai.splitSourceDirs) out.add(s == null ? null : new File(s));
             }
         } catch (Throwable ignored) {
+            out.add(null);
         }
         return out.toArray(new File[0]);
     }
