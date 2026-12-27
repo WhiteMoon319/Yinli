@@ -6,7 +6,7 @@
 
 ## 运行方式
 
-绘光和商籁使用上游的编译器与 PixiJS 运行时，雾笺使用 WebGL。其余网页样式直接加载各自的 React 渲染组件。`build.mjs` 展开群唱图片资源的 Vite 导入，将播放器、设置、音频分析、图标、外部笔画服务等接口接到 `adapter.ts`。没有音频输入，智能踩点关闭，不调用 Folia 的曲库、网络服务、主题编辑器、视频层或插件。共享背景使用纯色，莫奈隐藏缺少图片的肖像框。竖屏全词、翻译和定位使用 Android 原生列表。静止默认走 Android 原生三行视图，网页实现保留供独立预览对照。
+绘光和商籁使用上游的编译器与 PixiJS 运行时，雾笺使用 WebGL。其余网页样式直接加载各自的 React 渲染组件。`build.mjs` 展开群唱图片资源的 Vite 导入，将播放器、设置、音频分析、图标、外部笔画服务等接口接到 `adapter.ts`。没有音频输入，智能踩点关闭，不调用 Folia 的曲库、网络服务、主题编辑器、视频层或插件。共享背景使用纯色，莫奈隐藏缺少图片的肖像框。竖屏全词、翻译和定位使用 Android 原生列表。横屏时，渲染器就绪后独占播放区域，分栏或全屏歌词模式下保留原生列表。静止默认走 Android 原生三行视图，网页实现保留供独立预览对照。
 
 雾笺的 `data/nebbia-strokes.json` 原样保留 Folia Rear 0.6.5 随附的 AnimCJK 笔顺表。2026-12-25，音璃在 `tools/pack.py` 中将其无损转换为带修改说明的 `nebbia-strokes.bin`，数据继续按 Arphic Public License 提供。`tools/strokeIndex.ts` 按码点查找字符，最多缓存 128 个字的笔画。来源版本和 Arphic Public License 在 `data/licenses/nebbia-strokes/`，上游生成工具在 `dev/nebbia/`。调谐使用基于 Fusion Pixel Font 的点阵字形，授权见 `public/licenses/tune/`。群唱内置图片的说明见 `src/components/visualizer/cappella/` 下 avatar 和 emo 的 README。
 
@@ -25,7 +25,7 @@ python3 tests/check-folia.py build/Yinli.apk
 
 前端脚本先核对固定上游文件并生成 `build/folia/runtime`，再把白名单内的网页、字体、笔顺和图像写入 `build/folia/Yinli-Folia-<摘要前缀>.zip`。`FoliaPackSpec.kt` 同步记录文件名、精确大小、条目数和 SHA-256。Android 日常编译使用已提交的规格文件，无需安装 npm 依赖。重新打包后应在同一次构建中生成 APK，避免压缩工具版本差异导致摘要不匹配。
 
-`build/folia/Yinli-source.zip` 包含构建所需的 Android 工程、固定上游源码、许可、预编译接口和依赖锁文件。仅修改 Android 代码、说明或测试后，可用 `python3 folia/tools/pack.py --source-only` 更新源码压缩包，再运行 `python3 tests/check-folia.py build/Yinli.apk` 核对。网页代码、字体、图片或笔顺数据变化时需执行上面的完整构建。Android 使用 JDK 17 与 Android SDK 37，签名参数见根目录的 `build.sh`。APK 保留 `assets/legal/` 下的许可及归属信息。公开发布时，主仓相同版本下应同时提供对应源码和规格文件指向的资源包。当前开发分支预留 `v2.3`，下载前缀定义在 `StagePack.kt`。本地构建不会发布附件。
+`build/folia/Yinli-source.zip` 包含构建所需的 Android 工程、固定上游源码、许可、预编译接口和依赖锁文件。仅修改 Android 代码、说明或测试后，可用 `python3 folia/tools/pack.py --source-only` 更新源码压缩包，再运行 `python3 tests/check-folia.py build/Yinli.apk` 核对。网页代码、字体、图片或笔顺数据变化时需执行上面的完整构建。Android 使用 JDK 17 与 Android SDK 37，签名参数见根目录的 `build.sh`。APK 保留 `assets/legal/` 下的许可及归属信息。公开发布时，主仓相同版本下应同时提供对应源码和规格文件指向的资源包。2.3 的下载前缀在 `StagePack.kt` 中指定。发布时将源码包命名为 `Yinli-2.3-source.zip`，保留带摘要的舞台包原名。本地构建不会发布附件。
 
 ## 储存与回退
 
@@ -35,7 +35,7 @@ python3 tests/check-folia.py build/Yinli.apk
 
 ## 本机导入
 
-没有发布附件或无法访问 GitHub 时，可使用本次构建的 `build/folia/Yinli-Folia-*.zip`。在需要使用舞台的应用中打开「Folia 资源包 → 本机导入」，以弹窗显示的路径和文件名为准。文件管理器无法访问应用专属目录时，可在已授权 ADB 的开发机上运行对应的一条命令。下面使用当前开发包的文件名。
+没有发布附件或无法访问 GitHub 时，可使用本次构建的 `build/folia/Yinli-Folia-*.zip`。在需要使用舞台的应用中打开「Folia 资源包 → 本机导入」，以弹窗显示的路径和文件名为准。文件管理器无法访问应用专属目录时，可在已授权 ADB 的开发机上运行对应的一条命令。下面使用 2.3 的文件名。
 
 ```sh
 # QQ 音乐播放页
