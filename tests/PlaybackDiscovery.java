@@ -12,7 +12,8 @@ public final class PlaybackDiscovery {
     }
 
     private static void noDefaults(Targets t) {
-        check(t.playEnvClass == null && t.playEnvMethod == null && t.playApiClass == null
+        check(t.ringClass == null && t.ringCornerMethod == null && t.deskNavClass == null && t.bottomPlayClass == null
+                && t.playEnvClass == null && t.playEnvMethod == null && t.playApiClass == null
                 && t.serviceApiClass == null && t.serviceHolderClass == null && t.serviceHolderField == null
                 && t.likeInteractorClass == null && t.likeInteractorMethod == null
                 && t.modeActionClass == null && t.modeActionMethod == null && t.autoCloseClass == null
@@ -56,6 +57,8 @@ public final class PlaybackDiscovery {
     private static void checkPartial() {
         noDefaults(Targets.legacy());
         Targets partial = new Targets();
+        partial.ringClass = "Ring";
+        partial.deskNavClass = "Nav";
         partial.playEnvMethod = "env";
         partial.likeInteractorClass = "Like";
         partial.modeActionClass = "Mode";
@@ -93,6 +96,13 @@ public final class PlaybackDiscovery {
                 && t.serviceSpeedMethod.equals(copy.serviceSpeedMethod)
                 && t.likeInteractorClass.equals(copy.likeInteractorClass) && t.likeInteractorMethod.equals(copy.likeInteractorMethod),
                 "Playback targets changed in the cache");
+        check(copy.completeRing() && t.ringClass.equals(copy.ringClass) && t.ringCornerMethod.equals(copy.ringCornerMethod)
+                && t.ringPaintField.equals(copy.ringPaintField) && t.ringWidthField.equals(copy.ringWidthField)
+                && t.ringRadiusField.equals(copy.ringRadiusField), "Ring cache");
+        copy.ringPaintField = null;
+        copy.save(cache);
+        check(Targets.load(cache) == null, "Truncated ring accepted");
+        copy.ringPaintField = t.ringPaintField;
         copy.queueFocusMethod = null;
         copy.save(cache);
         check(Targets.load(cache) == null, "Truncated queue pair accepted");
@@ -110,7 +120,8 @@ public final class PlaybackDiscovery {
                 File apk = new File(path);
                 StringBuilder log = new StringBuilder();
                 Targets found = TargetDiscovery.scanApks(new File[]{apk},log);
-                check(found.isCoreDiscovered() && found.playEnvClass != null && found.playEnvMethod != null && found.playApiClass != null
+                check(found.completeRing() && found.deskNavClass != null && found.bottomPlayClass != null
+                        && found.isCoreDiscovered() && found.playEnvClass != null && found.playEnvMethod != null && found.playApiClass != null
                         && found.serviceApiClass != null && found.serviceHolderClass != null && found.serviceHolderField != null
                         && found.likeInteractorClass != null && found.likeInteractorMethod != null
                         && found.modeActionClass != null && found.modeActionMethod != null
@@ -134,6 +145,12 @@ public final class PlaybackDiscovery {
                     && log.indexOf("ambiguous play mode action") >= 0, "Ambiguous mode action was accepted\n"+log);
             check(conflict.playSeekMethod == null && conflict.seekSourceClass == null && log.indexOf("ambiguous seek source") >= 0,
                     "Conflicting seek source was accepted");
+            check(conflict.ringClass == null && conflict.ringRadiusField == null && conflict.ringPaintField == null
+                    && log.indexOf("ambiguous progress ring")>=0, "Ambiguous ring accepted");
+            Targets missing = TargetDiscovery.scanApks(new File[]{a,dir.resolve("missing.apk").toFile()},null);
+            check(missing.scanIncomplete && missing.ringClass == null && missing.ringCornerMethod == null,
+                    "Incomplete ring discovery accepted");
+            System.out.println("PASS progress ring field groups, conflicts and missing split");
             conflict.cacheKey = 124L;
             conflict.save(cache);
             Targets reloaded = Targets.load(cache);

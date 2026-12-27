@@ -20,6 +20,7 @@ import org.json.JSONObject;
 final class Yinli {
     public static final Yinli INSTANCE = new Yinli();
     final JSONObject config = new JSONObject();
+    public void requestCurrent() { throw new AssertionError("unexpected discovery"); }
     public JSONObject getConfig() { return config; }
     static Targets discovered;
     public static Targets targets() { return discovered; }
@@ -300,6 +301,11 @@ public final class LyricsSmoke {
         check(title.getCurrentTextColor()==0xff222244 && queue.getLayerType()==View.LAYER_TYPE_NONE
                 && pause.getLayerType()==View.LAYER_TYPE_NONE && play.getColorFilter()==filter
                 && queue.getBackground()==background,"preserve host state");
+        ink.apply(root,0xff101114);
+        title.setTextColor(0xff577799);
+        ink.apply(root,0xff101114);
+        ink.restore();
+        check(title.getCurrentTextColor()==0xff577799,"restore most recent skin");
         queue.setLayerType(View.LAYER_TYPE_SOFTWARE,null);
         ink.apply(root,0xff101114); ink.restore();
         check(queue.getLayerType()==View.LAYER_TYPE_SOFTWARE,"pre-existing layer");
@@ -437,7 +443,7 @@ public final class LyricsSmoke {
                     break;
                 }
             }
-            glass();layout(ctx);
+            glass();layout(ctx);HostUiSmoke.run(ctx);WindowSmoke.run(ctx);
             if (Arrays.asList(args).contains("--minibar-gpu")) {
                 if (android.os.Build.VERSION.SDK_INT < 34) throw new IllegalArgumentException("--minibar-gpu requires API 34+");
                 new MinibarRender(ctx).run(dir);
@@ -446,6 +452,7 @@ public final class LyricsSmoke {
             if (args.length>1 && !args[1].startsWith("--")) stageArchive(dir,new File(args[1]));
             render(ctx,dir);styles(ctx,dir);reducedMotion(ctx);fullList(ctx,dir);
             if (args.length>1 && "--preview".equals(args[1])) preview(ctx,dir);
+            if (args.length>1 && !args[1].startsWith("--")) StageDownloadSmoke.run(dir,new File(args[1]));
             System.exit(0);
         } catch (Throwable error) {error.printStackTrace();System.exit(1);}
     }

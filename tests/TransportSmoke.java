@@ -2,6 +2,8 @@ package io.github.whitemoon319.yinli;
 
 import android.content.Context;
 import android.media.MediaMetadata;
+import android.media.MediaDescription;
+import java.util.List;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -33,6 +35,9 @@ final class TransportSmoke {
     }
     public interface ProcessApi {
         Track now();
+        int order();
+        List<Track> list();
+        int focus();
         long move(long ms, int reason);
     }
     public interface ClockApi {
@@ -49,6 +54,8 @@ final class TransportSmoke {
     private int lengthReads;
     private Track live;
     private boolean failAfterDispatch;
+    private List<Track> rows;
+    private int order = 102;
 
     private Playback player() {
         Targets found = new Targets();
@@ -56,6 +63,9 @@ final class TransportSmoke {
         found.playEnvMethod = "open";
         found.playApiClass = ProcessApi.class.getName();
         found.playSongMethod = "now";
+        found.playModeMethod = "order";
+        found.queueListMethod = "list";
+        found.queueFocusMethod = "focus";
         found.playSeekMethod = "move";
         found.seekSourceClass = Reason.class.getName();
         found.seekSourceField = "PANEL";
@@ -76,6 +86,9 @@ final class TransportSmoke {
         live = song;
         Env.active = new ProcessApi() {
             public Track now() { return live; }
+            public int order() { return order; }
+            public List<Track> list() { return rows; }
+            public int focus() { return 0; }
             public long move(long ms, int reason) {
                 position = ms;
                 commands.add("ipc="+ms+" reason="+reason);
@@ -106,6 +119,58 @@ final class TransportSmoke {
         check(expected.equals(actual), "Expected "+expected+", got "+actual);
     }
 
+    private static MediaSession.QueueItem sessionItem(String title, long id) {
+        return new MediaSession.QueueItem(new MediaDescription.Builder().setTitle(title)
+                .setSubtitle("Test artist").build(),id);
+    }
+
+    private static Track track(String key, String title) {
+        return new Track(key,title,"Test artist","",90000L,"",null,0,
+                Collections.emptyList(),"",title,"Test artist");
+    }
+
+    private void queue(MediaSession session, HostTransport transport, Playback player) throws Exception {
+        // Bind the metadata adapter only to the fake Track class for this test.
+        var title = Songs.class.getDeclaredField("mTitle");
+        var artist = Songs.class.getDeclaredField("mArtist");
+        title.setAccessible(true); artist.setAccessible(true);
+        Object beforeTitle=title.get(null), beforeArtist=artist.get(null);
+        try {
+            title.set(null,Track.class.getMethod("getHostTitle"));
+            artist.set(null,Track.class.getMethod("getHostArtist"));
+            Track next=track("next","Second"), target=track("far","Third");
+            rows=List.of(song,next,target);
+            List<Playback.Item> items=player.queue(song.getKey());
+            check(items.size()==3 && items.get(2).getOffset()==2, "IPC queue fixture");
+            var far=items.get(2);
+            check(player.select(transport,song,far)==UNAVAILABLE,"must not chain next commands");
+            order=104;
+            check(player.select(transport,song,items.get(1))==UNAVAILABLE,"shuffle fallback");
+            order=102;
+            check(player.select(transport,song,items.get(1))==SENT,"linear step");
+            expect("next");
+            session.setQueue(List.of(sessionItem("Test title",610),sessionItem("Second",215),sessionItem("Third",9527)));
+            session.setPlaybackState(new PlaybackState.Builder().setActiveQueueItemId(610).setState(STATE_PAUSED,15000,1)
+                    .setActions(ACTION_SKIP_TO_QUEUE_ITEM | ACTION_SKIP_TO_NEXT).build());
+            check(player.select(transport,song,far)==SENT,"exact queue action");
+            expect("target=9527");
+            rows=List.of(song,target,next);
+            check(player.select(transport,song,far)==STALE,"IPC queue reordered");
+            rows=List.of(song,next,target);
+            session.setQueue(List.of(sessionItem("Test title",610),sessionItem("Third",215),sessionItem("Third",9527)));
+            check(player.select(transport,song,far)==STALE,"duplicate target metadata");
+            session.setQueue(List.of(sessionItem("Test title",610),sessionItem("Second",215),sessionItem("Other",9527)));
+            check(player.select(transport,song,far)==STALE,"session queue reordered");
+            session.setPlaybackState(new PlaybackState.Builder().setActiveQueueItemId(99).setState(STATE_PAUSED,15000,1)
+                    .setActions(ACTION_SKIP_TO_QUEUE_ITEM).build());
+            check(player.select(transport,song,far)==STALE,"missing active queue item");
+            check(commands.poll(180,TimeUnit.MILLISECONDS)==null,"unexpected queue command");
+            System.out.println("PASS inactive queue fixture, non-index session ID, linear step, shuffle, duplicate and reordered targets");
+        } finally {
+            title.set(null,beforeTitle); artist.set(null,beforeArtist);
+        }
+    }
+
     static void run(Context context) throws Exception {
         // app_process can start without the media service registration performed by zygote.
         try {
@@ -126,6 +191,7 @@ final class TransportSmoke {
                 @Override public void onSeekTo(long value) { commands.add("seek="+value); }
                 @Override public void onPause() { commands.add("pause"); }
                 @Override public void onPlay() { commands.add("play"); }
+                @Override public void onSkipToQueueItem(long id) { commands.add("target="+id); }
                 @Override public void onSkipToNext() { commands.add("next"); }
             }, new Handler(events.getLooper()));
             session.setMetadata(metadata("Test artist",90000L));
@@ -195,6 +261,7 @@ final class TransportSmoke {
             expect("play");
             check(transport.send("下一首",song,null,null)==SENT, "next");
             expect("next");
+            queue(session,transport,paused);
             transport.stop();
             check(transport.sample(song)==null && transport.send("下一首",song,null,null)==UNAVAILABLE, "detached");
             check(commands.poll(200,TimeUnit.MILLISECONDS)==null, "unexpected extra command");
