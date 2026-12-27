@@ -24,6 +24,15 @@ final class HomeSmoke {
     }
     static final class BlockRoomRecyclerView extends LinearLayout { BlockRoomRecyclerView(Context c){super(c);} }
     static final class BlockGridRecyclerView extends FrameLayout { BlockGridRecyclerView(Context c){super(c);} }
+    static final class RecommendForYouV21DailyVisualView extends FrameLayout {
+        RecommendForYouV21DailyVisualView(Context c){super(c);}
+    }
+    static final class RecommendForYouV21DailyTextCarouselView extends View {
+        RecommendForYouV21DailyTextCarouselView(Context c){super(c);}
+    }
+    static final class RecommendForYouV21PlayButtonView extends View {
+        RecommendForYouV21PlayButtonView(Context c){super(c);}
+    }
     static final class EntranceScrollView extends FrameLayout { EntranceScrollView(Context c){super(c);} }
     static final class RefreshHeaderLayout extends FrameLayout { RefreshHeaderLayout(Context c){super(c);} }
     static final class MusicHallPersonalMultiPlatBar extends View { MusicHallPersonalMultiPlatBar(Context c){super(c);} }
@@ -132,8 +141,12 @@ final class HomeSmoke {
         var frame=new FrameLayout(c);host.addView(frame,-1,dp(host,120));
         var clip=new ClipBottomConstraintLayout(c);frame.addView(clip);var nav=new LinearLayout(c);clip.addView(nav);
         var desktop=new MainDeskViewPager(c);page.addView(desktop);
-        var child=new MainDesckChildViewPager(c);desktop.addView(child);
-        var tab=new FrameLayout(c);child.addView(tab);var feed=new MusicHallCellRecyclerView(c);tab.addView(feed);
+        // The 21.0.7.8 desktop wraps both pagers and places the recommendation frame below the search bar.
+        var homeTab=new FrameLayout(c);desktop.addView(homeTab);var inner=new FrameLayout(c);homeTab.addView(inner);
+        var child=new MainDesckChildViewPager(c);inner.addView(child);
+        var category=new FrameLayout(c);child.addView(category);
+        var content=new LinearLayout(c);place(category,content,0,84,-1,-1);
+        var tab=new FrameLayout(c);content.addView(tab,-1,-1);var feed=new MusicHallCellRecyclerView(c);tab.addView(feed);
         var refresh=new RefreshHeaderLayout(c);feed.addView(refresh,-1,0);
         var first=header(c);feed.addView(first,-1,-2);
         var daily=daily(c,v->{});feed.addView(daily,-1,dp(feed,165));
@@ -143,7 +156,7 @@ final class HomeSmoke {
         check(slots.page(nav)==page && slots.find(page,null).getHeader()==first && first.getHeight()==0,"zero-height host header");
         nav.setTranslationX(host.getWidth()*2);check(slots.page(nav)==page,"translated native nav");
         child.scrollTo(host.getWidth(),0);check(slots.find(page,null)==null,"hidden category");child.scrollTo(0,0);
-        tab.setTranslationX(dp(tab,90));check(slots.find(page,null)==null,"pager in transition");tab.setTranslationX(0);
+        category.setTranslationX(dp(category,90));check(slots.find(page,null)==null,"pager in transition");category.setTranslationX(0);
         desktop.scrollTo(host.getWidth(),0);check(slots.find(page,null)==null,"hidden home pager");desktop.scrollTo(0,0);
         var duplicate=new MusicHallCellRecyclerView(c);tab.addView(duplicate);layout(host,390,820);
         check(slots.find(page,null)==null,"ambiguous feed");tab.removeView(duplicate);
@@ -164,6 +177,17 @@ final class HomeSmoke {
         ((TextView)((FrameLayout)daily.getChildAt(0)).getChildAt(1)).setText("You");
         ((TextView)((FrameLayout)daily.getChildAt(0)).getChildAt(2)).setText("每日推荐");
         check(source.read(slot,config).getQuick().isEmpty(),"daily matched song");
+        var logo=new RecommendForYouV21DailyVisualView(c);logo.setClickable(true);
+        var play=new RecommendForYouV21PlayButtonView(c);play.setClickable(true);
+        place(logo,new ImageView(c),10,8,149,25);place(logo,play,128,182,31,31);
+        var card=new FrameLayout(c);card.setClickable(true);card.addView(logo);
+        place(card,new RecommendForYouV21DailyTextCarouselView(c),13,34,143,19);
+        var video=new FrameLayout(c);video.setClickable(true);video.addView(new RecommendForYouV21DailyVisualView(c));
+        daily.addView(video,dp(video,169),dp(video,223));
+        daily.addView(card,dp(card,169),dp(card,223));layout(host,400,870);
+        var modern=source.read(slot,config);
+        check(modern.getQuick().size()==1 && modern.getQuick().get(0).getTarget()==logo,"v21 daily artwork, not play button");
+        daily.removeView(card);daily.removeView(video);layout(host,390,820);
         var mine=profile(c,v->{});desktop.addView(mine);mine.setTranslationX(host.getWidth());layout(host,390,820);
         data=source.read(slot,config);
         check(data.getQuick().size()==3 && data.getQuick().get(0).getTitle().equals("收藏"),"like alias or missing shortcuts");
@@ -189,5 +213,56 @@ final class HomeSmoke {
         check(action(panel,"本地音乐")==null && action(panel,"海岸线以北")==null,"hidden content");panel.clear();
         check(((ViewGroup)panel.getChildAt(0)).getChildCount()==0,"panel retains children");
         System.out.println("PASS home stable binding, controls, host cleanup, recycled cover and teardown");
+
+        var heading=label(c,"当日精选节目");var programs=new BlockGridRecyclerView(c);
+        var row=new FrameLayout(c);row.setClickable(true);
+        var poster=image(c,2);place(row,poster,0,0,70,70);
+        place(row,label(c,"夜游指南"),80,6,218,20);place(row,label(c,"频道"),80,29,218,16);
+        var meta=new LinearLayout(c);meta.addView(label(c,"06:15"));place(row,meta,80,51,218,16);
+        programs.addView(row,dp(programs,338),dp(programs,70));
+        feed.removeViewAt(feed.getChildCount()-1);feed.removeViewAt(feed.getChildCount()-1);
+        desktop.removeView(mine);feed.addView(heading,-1,dp(heading,46));feed.addView(programs,-1,dp(programs,74));
+        layout(host,400,870);
+        var cold=source.read(slot,new JSONObject());
+        check(cold.getShelfTitle().equals("精选节目") && cold.getShelf().size()==1 &&
+                cold.getShelf().get(0).getTarget()==row && cold.getSongs().size()==6,"program mixed with songs");
+        var longer=new JSONObject().put("homeSongCount",12);
+        heading.setText("想听点有内容的，这些别错过");
+        var actual=source.read(slot,longer);
+        check(actual.getShelf().equals(cold.getShelf()) && actual.getSongs().size()==6,"v21 program heading");
+        heading.setText("其它精选");
+        var unknown=source.read(slot,longer);
+        check(unknown.getSongs().size()==6 && unknown.getShelf().isEmpty(),"unidentified program fell through to songs");
+        heading.setText("节目广告");var ad=source.read(slot,longer);
+        check(ad.getShelf().isEmpty() && ad.getSongs().size()==6,"advertisement fallback");
+        var photo=art(2);photo.eraseColor(0xff207ca2);
+        var layer=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
+            new android.graphics.drawable.BitmapDrawable(c.getResources(),photo)});
+        poster.setImageDrawable(layer);var callback=layer.getCallback();var bounds=new Rect(layer.getBounds());
+        panel.bind(cold,false,host.getWidth());layout(panel,400,720);
+        var preview=Bitmap.createBitmap(panel.getWidth(),panel.getHeight(),Bitmap.Config.ARGB_8888);
+        panel.draw(new Canvas(preview));
+        var cardRect=new Rect();var tile=action(panel,"夜游指南");tile.getDrawingRect(cardRect);
+        panel.offsetDescendantRectToMyCoords(tile,cardRect);
+        check(preview.getPixel(cardRect.centerX(),cardRect.top+cardRect.width()/2)==0xff207ca2,
+            "wrapped cover did not reach panel");
+        check(layer.getCallback()==callback && bounds.equals(layer.getBounds()) && !photo.isRecycled(),"mutated host drawable");
+        System.out.println("PASS v21 programs, ad rejection and wrapped cover with intact host callback and bounds");
+        var wrapper=new android.graphics.drawable.Drawable(){
+            int draws;
+            @Override public void draw(Canvas canvas){draws++;canvas.drawColor(0xff264e93);}
+            @Override public void setAlpha(int alpha){}
+            @Override public void setColorFilter(ColorFilter filter){}
+            @Override public int getOpacity(){return PixelFormat.OPAQUE;}
+        };
+        poster.setImageDrawable(wrapper);wrapper.setBounds(4,7,155,141);
+        var original=wrapper.getCallback();var area=new Rect(wrapper.getBounds());
+        panel.refreshArt();panel.draw(new Canvas(preview));
+        check(wrapper.draws==1 && preview.getPixel(cardRect.centerX(),cardRect.top+cardRect.width()/2)==0xff264e93,
+            "direct cover with bounds and no intrinsic size");
+        check(preview.getPixel(cardRect.left,cardRect.top)!=0xff264e93 && wrapper.getCallback()==original &&
+            area.equals(wrapper.getBounds()),"crop or host wrapper changed");
+        preview.recycle();panel.clear();
+        System.out.println("PASS direct static drawable, centered crop, single draw and host ownership");
     }
 }

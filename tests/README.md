@@ -32,13 +32,23 @@ chmod 444 recycler-home.jar lyrics-smoke.jar
 CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 75 app_process /system/bin io.github.whitemoon319.yinli.RecyclerHome "$PWD"
 ```
 
-`RecyclerHome.java` 使用 AndroidX RecyclerView、LinearLayoutManager 和 60 项测试数据。默认运行输出 54 步和 10 行 `PASS`，生成 `home-light.png`、`home-dark.png`、`home-compact.png`。先让原列表完成测量、布局、绘制，确认计数器有效，再统计新首页显示时原列表的 `onMeasure`、`onLayout` 和 `dispatchDraw`。用例覆盖主动请求布局、手势拖动、换肤、窄屏、点击、刷新、切页、恢复滚动位置、移除和重新挂载。另调用 `PageSampler` 与 `Frost`，检查排队、旧位图清除和原页恢复后的背景取样。
+`RecyclerHome.java` 使用 AndroidX RecyclerView、LinearLayoutManager 和 60 项测试数据。默认运行输出 78 步和 16 行 `PASS`，启用 `--home-gpu` 时增加一行 `PASS`。每次运行生成 `home-light.png`、`home-dark.png`、`home-compact.png`。先让原列表完成测量、布局、绘制，确认计数器有效，再统计新首页显示时原列表的 `onMeasure`、`onLayout` 和 `dispatchDraw`。用例覆盖主动请求布局、手势拖动、换肤、窄屏、点击、刷新、切页、恢复滚动位置、移除和重新挂载。另调用 `PageSampler` 与 `Frost`，检查排队、旧位图清除和原页恢复后的背景取样。
 
 新增场景在列表设为 `GONE` 后调用 `startAnimation`，逐帧检查列表和音璃面板各自的绘制计数。切换全尺寸兄弟视图的 `VISIBLE`、`INVISIBLE`，验证覆盖期间点击不会穿透、列表不绘制、恢复时无需额外布局信号。还检查首次布局时的横纵位置、两个控制器、反复暂停和外部移除面板。
+
+21.0.7.8 的回归场景覆盖两个按钮同时选中、底栏回调早于选中状态变化、分页只改变平移属性、原列表自己变为可见、再点首页退出完整推荐，以及首次打开个人入口和中途取消。还会核对容器暂时无选择时的处理、玻璃面板高于原生容器时的裁切边界、封面包裹层和静态图片绘制、节目标题无“节目”二字时的分类，以及新版 Daily 卡片的点击目标。最后六步用测试根视图报告已挂载，验证初次加载先等待、首张封面到达后显示对应像素、图片一直缺失时正常结束等待。此处模拟了图片送达时间。
+
+实机复核时先记录当前推荐列表和迷你播放器的视图标识，再往返「我的」与「首页」。回到顶部后检查只有一个音璃面板、原列表为 `GONE`、迷你播放器沿用原控件，图标及文字没有横穿的亮带。
 
 在 Android 14 及以上，把 `--home-gpu` 追加到测试目录参数之后可额外检查硬件绘制。`RenderNode` 记录浅色和深色两帧，交由 `HardwareBufferRenderer` 绘制。检查桌面、面板与原列表的绘制次数，以及背景色、问候文字和歌单封面像素，输出 `home-light-gpu.png` 与 `home-dark-gpu.png`。
 
 测试进程使用模拟 QQ 控件、窗口坐标、`ViewParent` 和 Compose 状态容器。布局回调由测试派发，需要允许测试进程调用 `View.assignParent`。测试不创建真实窗口，不能覆盖 QQ 的真实触摸拦截、控件监听器、数据加载、返回栈或真实 QQ 窗口的系统合成行为。
+
+### 签名包底板对照
+
+[两份签名包的离屏结果](../docs/home.md)来自额外的本机测试。`app_process` 只加载一份签名模块和单独的窗口替身。用测试窗口提供 1200 × 2608 px、480 dpi、底部预留 60 px 的布局。底栏容器高 416 px，原生迷你播放器占位控件位于容器的 54,0–1176,204。不给占位控件添加文字、按钮或封面。测试进程按构建映射调用模块的底栏回调，用 `HardwareBufferRenderer` 读回签名包的 Compose 输出。此测试依赖本机系统接口和构建映射，未包含在 `build-smoke.sh` 内。
+
+浅色底板检查使用纯色页面，在 x=520、y=2167–2298 逐行读取像素，将 RGB 平均值取整后计算相邻行的最大绝对差。再加入横穿播放器的深蓝色测试条，检查开启取样后可见、返回首页后消失，换深色时重复。另在同一窗口加入模拟的推荐区、两个分页容器、两个底栏按钮以及延后确认的选择对象，核对往返时的显示状态。以上操作均在测试进程完成。
 
 ## 播放接口的运行时发现
 

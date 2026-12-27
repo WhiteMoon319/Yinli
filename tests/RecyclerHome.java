@@ -42,7 +42,8 @@ public final class RecyclerHome {
     private TextView search,title,mini,queue;
     private HomeSmoke.MinibarRootLayout minibar;
     private HomeFeed feed;
-    private boolean desktop=true,dirty=true;
+    private boolean desktop=true,dirty=true,reportAttached;
+    private ImageView lateCover;
     private int step,width=390,height=846,layouts,binds,recycled,previous,baseline,drawn;
     private int searches,daily,profile,albums,songs,opened,full;
     private View prior;
@@ -67,7 +68,11 @@ public final class RecyclerHome {
             @Override public ClassLoader getClassLoader() {return RecyclerHome.class.getClassLoader();}
             @Override public Object getSystemService(String name) {return "autofill".equals(name)?null:super.getSystemService(name);}
         };
-        host=new FrameLayout(c) { @Override public int getWindowVisibility() {return VISIBLE;} };
+        host=new FrameLayout(c) {
+            @Override public int getWindowVisibility() {return VISIBLE;}
+            @Override public boolean hasWindowFocus() {return true;}
+            @Override public boolean isAttachedToWindow() {return reportAttached;}
+        };
         var root=Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{ViewParent.class},(p,m,a)->{
             if(m.getName().equals("requestLayout"))dirty=true;
             if(m.getName().equals("getChildVisibleRect"))return ((Rect)a[1]).intersect(0,0,host.getWidth(),host.getHeight());
@@ -198,7 +203,7 @@ public final class RecyclerHome {
     }
     private HomePanel home(){
         var p=panel();check(p!=null && p.isShown() && p.getHeight()>0 && list.getVisibility()==View.GONE,"no exclusive panel");
-        check(p.getTop()==dp(46) && p.getBottom()+main.getTop()==bottom.getTop(),"category or player overlap");
+        check(p.getTop()==dp(46) && p.getBottom()+main.getTop()-p.getPaddingBottom()==bottom.getTop(),"category or player overlap");
         check(holder(2)!=null && ((ViewGroup)holder(2)).getChildCount()==1,"header mutation");return p;
     }
     private void nativePage(){check(panel()==null && list.getVisibility()==View.VISIBLE && frame.getChildCount()==1,"not fully restored");}
@@ -262,6 +267,18 @@ public final class RecyclerHome {
             try {System.out.println("step "+step);runStep(step++);}
             catch(Throwable failure){fail(failure);}
         },320);
+    }
+    private void startWithoutCovers(){
+        nativePage();
+        var grid=(ViewGroup)holder(5);
+        for(int i=0;i<grid.getChildCount();i++) {
+            var cover=(ImageView)((ViewGroup)grid.getChildAt(i)).getChildAt(0);
+            cover.setImageDrawable(null);
+            if(i==0) lateCover=cover;
+        }
+        reportAttached=true;
+        feed=new HomeFeed(host,()->desktop && HostNavigation.INSTANCE.homeSelected(nav)?nav:null);
+        feed.start();
     }
     private void runStep(int n) throws Exception {
         var config=Yinli.INSTANCE.config;
@@ -351,7 +368,7 @@ public final class RecyclerHome {
             case 30 -> {nativePage();check(holder(2)!=null,"no native refresh");tab(1);}
             case 31 -> {nativePage();tab(0);}
             case 32 -> {home();check(home().getScrollY()==0,"native mode retained old position");list.setVisibility(View.VISIBLE);draw();}
-            case 33 -> {nativePage();feed.pause();feed.start();System.out.println("PASS scroll restoration, full recommendations, recycling, tab return, host reveals original");}
+            case 33 -> {home();feed.pause();feed.start();System.out.println("PASS scroll restoration, full recommendations, recycling, tab return, host reveals original");}
             case 34 -> {home();frame.setMeasureAllChildren(true);host.requestLayout();}
             case 35 -> {nativePage();frame.setMeasureAllChildren(false);host.requestLayout();}
             case 36 -> {home();list.setVisibility(View.INVISIBLE);draw();}
@@ -418,13 +435,127 @@ public final class RecyclerHome {
             case 52 -> {
                 home();frame.removeView(replacement);replacement=null;
                 System.out.println("PASS covered initial frame, INVISIBLE recovery and small sibling");
-                feed.close();feed.start();
+                tab(1);
             }
             case 53 -> {
-                nativePage();sample(true);draw();check(opened==1 && full==1 && songs==1 && daily==1 && profile==3 && searches==1 && albums==1,"side effects");
+                nativePage();
+                // QQ reports the tap before the selected tab and the pager settle. No new layout.
+                feed.navigationChanged();
+                handler.postDelayed(()->{
+                    nav.getChildAt(1).setSelected(false);nav.getChildAt(0).setSelected(true);
+                },110);
+            }
+            case 54 -> {
+                check(panel()!=null && panel().isShown(),"lost home when selection settled after the callback");
+                home();main.scrollTo(dp(390),0);feed.navigationChanged();draw();tab(1);
+            }
+            case 55 -> {
+                nativePage();tab(0);main.scrollTo(0,0);
+                pager.getChildAt(0).setTranslationX(dp(47));
+                handler.postDelayed(()->pager.getChildAt(0).setTranslationX(0),130);
+            }
+            case 56 -> {
+                check(panel()!=null && panel().isShown(),"lost home when pager translation settled without layout");
+                home();list.setVisibility(View.VISIBLE);draw();
+            }
+            case 57 -> {
+                check(panel()!=null && panel().isShown(),"host reveal entered permanent native mode");home();
+                System.out.println("PASS delayed selection, translation-only settle, host visibility reset and automatic return");
+                feed.setGlassTop(()->bottom.getTop()-main.getTop()-dp(19));feed.navigationChanged();
+            }
+            case 58 -> {
+                var p=panel();check(p!=null && p.isShown() && p.getBottom()==frame.getHeight() &&
+                    p.getBottom()-p.getPaddingBottom()+main.getTop()==bottom.getTop()-dp(19),"glass plate overlaps list");
+                p.scrollTo(0,dp(550));list.resetCounters();draw();
+                check(scratch.getPixel(dp(10),bottom.getTop()-dp(9))==0xfff6f8fa && list.draws==0,"content leaked under minibar");
+                feed.setGlassTop(null);feed.navigationChanged();
+            }
+            case 59 -> {
+                home();check(!feed.returnToHome(),"ordinary tab click intercepted");tap("完整推荐");
+                System.out.println("PASS glass plate inset, solid background at the edge, no content below player, native inset restore");
+            }
+            case 60 -> {
+                nativePage();list.scrollBy(0,dp(1750));
+            }
+            case 61 -> {
+                nativePage();check(list.canScrollVertically(-1) && feed.returnToHome(),"explicit return not handled");
+            }
+            case 62 -> {
+                home();check(!list.canScrollVertically(-1) && !feed.returnToHome(),"return did not restore home");
+                System.out.println("PASS reselect Home after scrolling full recommendations");
+                // The hidden native list must not be measured. Arrange the new QQ cells while it owns the frame.
+                feed.pause();
+                var mine=HomeSmoke.profile(c,v->{profile++;desktop(false);});mine.setTranslationX(dp(480));main.addView(mine);
+                var dailyRow=(ViewGroup)holder(3);dailyRow.removeAllViews();
+                var outer=new FrameLayout(c);var visual=new HomeSmoke.RecommendForYouV21DailyVisualView(c);
+                visual.setOnClickListener(v->{daily++;desktop(false);});
+                var play=new HomeSmoke.RecommendForYouV21PlayButtonView(c);
+                play.setOnClickListener(v->{throw new AssertionError("played instead of opening daily");});
+                HomeSmoke.place(visual,play,130,116,31,31);outer.setClickable(true);outer.addView(visual);
+                HomeSmoke.place(outer,new HomeSmoke.RecommendForYouV21DailyTextCarouselView(c),13,34,143,19);
+                dailyRow.addView(outer,dp(169),dp(165));feed.start();
+            }
+            case 63 -> {
+                button("收藏");button("最近播放");button("本地音乐");button("海岸线以北");tap("每日推荐");
+            }
+            case 64 -> {
+                nativePage();check(daily==2,"v21 daily click missed");desktop(true);
+            }
+            case 65 -> {
+                home();button("每日推荐");button("海岸线以北");
+                System.out.println("PASS v21 visual Daily card, four shortcuts and album shelf after library load");
+                main.removeViewAt(1);feed.navigationChanged();
+            }
+            case 66 -> {
+                button("收藏");button("每日推荐");button("本地音乐");tap("最近播放");
+                check(nav.getChildAt(1).isSelected() && profile==3,"cold shortcut changed song or missed tab");
+                feed.cancelShortcut();
+                main.addView(HomeSmoke.profile(c,v->{profile++;desktop(false);}));
+            }
+            case 67 -> {
+                nativePage();check(profile==3,"late target after intervening touch");main.removeViewAt(1);tab(0);
+            }
+            case 68 -> {
+                home();tap("收藏");
+                handler.postDelayed(()->main.addView(HomeSmoke.profile(c,v->{profile++;desktop(false);})),65);
+            }
+            case 69 -> {
+                nativePage();check(profile==4 && songs==1,"cold shortcut did not open real library target once");
+                desktop(true);tab(0);
+            }
+            case 70 -> {
+                home();check(profile==4,"delayed duplicate");
+                System.out.println("PASS cold library shortcut, interruption, late profile inflation and single dispatch");
+                feed.close();feed.start();
+            }
+            case 71 -> {
+                nativePage();sample(true);draw();check(opened==1 && full==1 && songs==1 && daily==2 && profile==4 && searches==1 && albums==1,"side effects");
                 check(holder(2).getHeight()==0 && holder(3).getTop()==dp(46),"native header altered");
                 System.out.println("PASS bottom sampler and frost, blocked in home, no retained bitmap, other windows and restoration");
                 System.out.println("PASS unsafe frame, host invisibility, removal, reattach and terminal close");
+                // Report attachment only for the warm-up branch. There is no system window here.
+                startWithoutCovers();
+            }
+            case 72 -> {
+                nativePage();check(!HomeRendering.INSTANCE.active(host),"hidden before first cover");
+                var delivered=HomeSmoke.art(0);delivered.eraseColor(0xff268371);lateCover.setImageBitmap(delivered);
+            }
+            case 73 -> {
+                var p=home();draw();
+                var body=(ViewGroup)p.getChildAt(0);var first=(ViewGroup)body.getChildAt(body.getChildCount()-6);
+                var art=first.getChildAt(0);var box=new Rect();art.getDrawingRect(box);host.offsetDescendantRectToMyCoords(art,box);
+                check(scratch.getPixel(box.centerX(),box.centerY())==0xff268371,"late native cover missing");
+                feed.close();startWithoutCovers();
+            }
+            case 74 -> { nativePage();draw(); }
+            case 75 -> { nativePage(); }
+            case 76 -> {
+                home();check(lateCover.getDrawable()==null,"created host artwork");
+                feed.close();reportAttached=false;
+                System.out.println("PASS initial cover grace period, delivered pixels and timeout without a second list");
+            }
+            case 77 -> {
+                nativePage();check(!HomeRendering.INSTANCE.active(host),"leaked home window");
                 System.exit(0);return;
             }
             default -> throw new AssertionError("unexpected step");

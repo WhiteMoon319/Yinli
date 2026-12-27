@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
@@ -56,7 +58,7 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
         setOnClickListener { if (this.isInside(this@HomePanel)) action() }
     }
     init {
-        isVerticalScrollBarEnabled=false;isSaveEnabled=false
+        isVerticalScrollBarEnabled=false;isSaveEnabled=false;clipToPadding=true
         addView(body,FrameLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
     }
     fun bind(model:HomeSource.Model,dark:Boolean,width:Int) {
@@ -93,7 +95,7 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
             }
         }
     }
-    fun refreshArt() { for (cover in covers) cover.refresh() }
+    @JvmOverloads fun refreshArt(redraw:Boolean=false) { for (cover in covers) cover.refresh(redraw) }
     fun clear() {
         body.removeAllViews();covers.clear();shelf=null;last=null;pending=null
         scrollTo(0,0)
@@ -161,7 +163,31 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
         body.addView(line,box().apply { leftMargin=dp(12);rightMargin=dp(12) })
     }
 
-    /** Borrow only bitmaps. Never call draw() on the host view, steal a drawable callback or own its pixels. */
+    companion object {
+        private fun image(drawable:Drawable?,depth:Int=0):Drawable? {
+            if (drawable==null || depth>4) return null
+            if (drawable is LayerDrawable) {
+                for (i in drawable.numberOfLayers-1 downTo 0) image(drawable.getDrawable(i),depth+1)?.let { return it }
+                return null
+            }
+            val current=drawable.current
+            if (current!==drawable) return image(current,depth+1)
+            if (drawable is android.graphics.drawable.Animatable) return null
+            if (drawable is BitmapDrawable && drawable.bitmap?.isRecycled!=false) return null
+            if (drawable.intrinsicWidth>=32 && drawable.intrinsicHeight>=32) return drawable
+            // QQ can supply an image wrapper with bounds but no intrinsic size. Do not
+            // mistake a flat placeholder or a layer mask for a loaded picture.
+            if (drawable is android.graphics.drawable.ColorDrawable || drawable is GradientDrawable ||
+                drawable is BitmapDrawable || drawable is android.graphics.drawable.ShapeDrawable) return null
+            return drawable.takeIf { it.bounds.width()>=32 && it.bounds.height()>=32 }
+        }
+        fun hasArt(source:ImageView?):Boolean {
+            val d=image(source?.drawable) ?: return false
+            return d is BitmapDrawable || !d.bounds.isEmpty
+        }
+    }
+
+    /** Draw the existing image once, without replaying a host view or changing a drawable's callback or bounds. */
     private class Cover(ctx:Context,entry:HomeSource.Entry,corner:Int):View(ctx) {
         private val source=entry.image
         private val ink=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -170,12 +196,15 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
         private val transform=Matrix()
         private var bitmap:Bitmap?=null
         private val hue=(entry.title.hashCode() and 0xffff)%360
-        private fun Any.bitmapOrNull()=runCatching { javaClass.getMethod("getBitmap").invoke(this) as? Bitmap }.getOrNull()
-        fun refresh() {
-            val drawable=source?.drawable
-            val next=((drawable as? BitmapDrawable)?.bitmap ?: source?.bitmapOrNull() ?: drawable?.bitmapOrNull())
-                ?.takeIf { !it.isRecycled && minOf(it.width,it.height)>=32 }
-            if (bitmap!==next) { bitmap=next;resize();invalidate() }
+        private val crop=Path()
+        private var artwork:Drawable?=null
+        fun refresh(redraw:Boolean=false) {
+            val drawable=image(source?.drawable)
+            val next=(drawable as? BitmapDrawable)?.bitmap?.takeUnless { it.isRecycled }
+            val picture=drawable?.takeUnless { it is BitmapDrawable || it.bounds.isEmpty }
+            if (bitmap!==next || artwork!==picture) {
+                artwork=picture;bitmap=next;resize();invalidate()
+            } else if (redraw && picture!=null) invalidate()
         }
         private fun resize() {
             val b=bitmap
@@ -187,6 +216,7 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
         }
         override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
             resize()
+            crop.rewind();crop.addRoundRect(0f,0f,w.toFloat(),h.toFloat(),radius,radius,Path.Direction.CW)
             ink.shader=LinearGradient(0f,0f,w.toFloat(),h.toFloat(),Color.HSVToColor(floatArrayOf(hue.toFloat(),.44f,.88f)),
                 Color.HSVToColor(floatArrayOf((hue+48)%360f,.62f,.55f)),Shader.TileMode.CLAMP)
         }
@@ -194,6 +224,17 @@ internal class HomePanel(ctx:Context, private val select:(HomeSource.Entry)->Uni
             val b=bitmap
             if (b!=null && !b.isRecycled && photo.shader!=null && (canvas.isHardwareAccelerated || b.config!=Bitmap.Config.HARDWARE)) {
                 canvas.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),radius,radius,photo);return
+            }
+            val d=artwork
+            if (d!=null && !d.bounds.isEmpty) {
+                val save=canvas.save()
+                try {
+                    val bounds=d.bounds
+                    val scale=maxOf(width.toFloat()/bounds.width(),height.toFloat()/bounds.height())
+                    canvas.clipPath(crop);canvas.translate(width*.5f,height*.5f);canvas.scale(scale,scale)
+                    canvas.translate(-bounds.exactCenterX(),-bounds.exactCenterY())
+                    d.draw(canvas);return
+                } catch (_:RuntimeException) { artwork=null } finally { canvas.restoreToCount(save) }
             }
             canvas.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),radius,radius,ink)
             val shader=ink.shader;ink.shader=null;ink.color=0x30ffffff;ink.style=Paint.Style.STROKE

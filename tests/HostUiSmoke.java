@@ -17,6 +17,15 @@ final class HostUiSmoke {
         if (!value) throw new AssertionError(message);
     }
 
+    public static final class ModelNav extends LinearLayout {
+        private final Object home=new Object(),library=new Object();
+        int selection=1;
+        boolean duplicate;
+        ModelNav(Context c){super(c);}
+        public Object getItem(int key){return key==1 || duplicate ? home : library;}
+        public Object getSelectedItem(){return selection==-2?null:selection<0?new Object():getItem(selection);}
+    }
+
     private static TextView addTab(LinearLayout row, int key, String caption) {
         Context ctx = row.getContext();
         FrameLayout button = new FrameLayout(ctx);
@@ -103,6 +112,20 @@ final class HostUiSmoke {
         row.getChildAt(1).setSelected(true);
         check(nav.selected(row)==null && !nav.homeSelected(row), "competing selections");
         row.getChildAt(1).setSelected(false);
+        var qq=new ModelNav(ctx);var h=addTab(qq,1,"首页");var m=addTab(qq,0,"我的");
+        qq.getChildAt(0).setSelected(true);qq.getChildAt(1).setSelected(true);
+        h.setTextColor(0xff05c47f);m.setTextColor(Color.BLACK);
+        for(int i=0;i<4;i++){
+            qq.selection=0;check(nav.selected(qq)==0 && !nav.homeSelected(qq),"dual-selected mine");
+            qq.selection=1;check(nav.selected(qq)==1 && nav.homeSelected(qq),"dual-selected home");
+        }
+        check(Boolean.FALSE.equals(nav.dark(nav.read(qq),null)),"unselected label excluded on return");
+        qq.getChildAt(0).setSelected(false);check(nav.homeSelected(qq),"stale selected flag overrode native model");
+        qq.selection=-2;qq.getChildAt(0).setSelected(true);qq.getChildAt(1).setSelected(false);
+        check(nav.selected(qq)==null && !nav.homeSelected(qq),"used stale home flag during null model transition");
+        qq.selection=-1;check(nav.selected(qq)==null,"unknown model guessed");
+        qq.selection=1;qq.duplicate=true;check(nav.selected(qq)==null,"ambiguous model guessed");
+        System.out.println("PASS QQ 21 container model, sticky selected flags, four round trips, skin and ambiguity");
         System.out.println("PASS native QQ tab fixtures, original targets, round trip, selection and ambiguous labels");
 
         check(Boolean.TRUE.equals(nav.dark(entries,null)), "light labels over dark skin");

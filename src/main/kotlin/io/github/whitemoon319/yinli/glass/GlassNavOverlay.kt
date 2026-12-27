@@ -150,8 +150,14 @@ object GlassNavOverlay {
         if (retired || activity.isFinishing || activity.isDestroyed || !nav.isAttachedToWindow ||
             !nav.isShown || nav.width<=0 || nav.height<=0 || nav.rootView!==activity.window.decorView ||
             activityOf(nav.context)!==activity || onDesktop(activity,controller(activity))!=true) return null
-        return nav.takeIf { HostNavigation.homeSelected(it) }
+        // A QQ selection can settle after the callback. Keep the glass indicator in sync
+        // on the same bounded checks that re-evaluate ownership of the page.
+        val key=selected(nav) ?: return null
+        current?.takeIf { it.bottom.nav===nav && it.selectedKey!=key }?.selectedKey=key
+        return nav.takeIf { HostNavigation.homeSelected(it,key) }
     }
+
+    internal fun glassTop(activity:Activity):Int?=current?.takeIf { it.act===activity }?.topInWindow()
 
     private fun controller(act:Activity)=runCatching { act.javaClass.getMethod("getBottomPlayController").invoke(act) }.getOrNull()
     private fun onDesktop(act:Activity, controller:Any?):Boolean? {
@@ -245,11 +251,23 @@ object GlassNavOverlay {
         }
 
         var redirect: Int? = null
+        private val screen=IntArray(2)
+        fun topInWindow():Int? {
+            if (closed || !gate.isShown || gate.height<=0) return null
+            val height=when {
+                bars.player && Yinli.enabled("playerGlass") -> BarSize.playerBottom(bars.nav)+BarSize.playerHeight
+                bars.nav && Yinli.enabled("glass") -> BarSize.bottom+BarSize.navHeight
+                else -> return null
+            }
+            gate.getLocationInWindow(screen)
+            return screen[1]+gate.height-(height.value*gate.resources.displayMetrics.density+0.5f).toInt()-bars.expandedPx
+        }
         private var lastTap = 0L
         private var lastKey: Int? = null
         private fun select(key: Int) {
             if (closed || !gate.acceptNav || !onDesktop) return
             val now = SystemClock.uptimeMillis()
+            if (key==selected(bottom.nav) && HostUi.returnToHome(act)) { lastTap=0L;return }
             if (Yinli.enabled("doubleTop") && key == selectedKey && key == lastKey && now - lastTap <= 350L) {
                 lastTap = 0L
                 HostUi.scrollUp(bottom.page)
@@ -264,6 +282,7 @@ object GlassNavOverlay {
                 val ok = target.performClick()
                 // A page can reject or redirect a click. The host is the source of truth.
                 selected(nav)?.let { selectedKey = it }
+                HostUi.navigationChanged()
                 GlassLog.i("click key=$key handled=$ok confirmed=$selectedKey")
             } catch (t: Throwable) {
                 GlassLog.e("native tab click failed", t)
@@ -324,7 +343,9 @@ object GlassNavOverlay {
                         gate.layoutParams = lp
                     }
                     val report = next.nav != bars.nav || next.player != bars.player || (next.expandedPx > 0) != (bars.expandedPx > 0)
+                    val resized=next.expandedPx!=bars.expandedPx
                     bars = next
+                    if (report || resized) HostUi.navigationChanged()
                     val visible = (next.nav && Yinli.enabled("glass")) || (next.player && Yinli.enabled("playerGlass"))
                     gate.visibility = if (visible) View.VISIBLE else View.INVISIBLE
                     owner.running(visible)

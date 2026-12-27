@@ -6,6 +6,7 @@ import io.github.whitemoon319.yinli.enabled
 
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import android.graphics.Bitmap
 import android.graphics.Paint
@@ -80,7 +81,10 @@ internal fun GlassBarScreen(
     onSelect: (Int) -> Unit, onBarBounds: (Rect) -> Unit,
 ) {
     val controller = remember { ThemeController() }
-    val effects = remember { isRuntimeShaderSupported() }
+    // No sample is available on Home. A translucent lens over an empty texture exposes
+    // the page edges through the native controls. Switch only when sample availability changes.
+    val available = remember(capture) { derivedStateOf { capture.value != null } }
+    val effects = remember { isRuntimeShaderSupported() } && available.value
     MiuixTheme(controller = controller) {
         if (!bars.nav && !bars.player) return@MiuixTheme
         val backdrop = rememberLayerBackdrop()
@@ -94,7 +98,7 @@ internal fun GlassBarScreen(
         val dst = remember { android.graphics.Rect() }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             // Only this layer reads the changing bitmap. The original controls are siblings above us.
-            Box(Modifier.matchParentSize().alpha(0f).layerBackdrop(backdrop).drawBehind {
+            if (effects) Box(Modifier.matchParentSize().alpha(0f).layerBackdrop(backdrop).drawBehind {
                 val bmp = capture.value ?: return@drawBehind
                 dst.set(0, 0, size.width.toInt(), size.height.toInt())
                 drawIntoCanvas { it.nativeCanvas.drawBitmap(bmp, null, dst, paint) }

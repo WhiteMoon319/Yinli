@@ -29,26 +29,31 @@ internal object HostNavigation {
         return result
     }
 
+    // On 21.0.7.8 the home and library buttons can BOTH stay selected after a round trip.
+    // Use the container's actual model, matched by identity to one visible, tagged button.
     fun selected(nav:ViewGroup):Int? {
+        val selection=runCatching { nav.javaClass.getMethod("getSelectedItem") }.getOrNull()
+        val lookup=if (selection==null) null else runCatching { nav.javaClass.getMethod("getItem",Integer.TYPE) }.getOrNull()
+        // A model-aware container can temporarily have no selection. Stale view flags must
+        // never turn that transition into a confirmed tab or a shortcut click.
+        val current=if (lookup==null) null else runCatching { selection?.invoke(nav) }.getOrNull() ?: return null
         var result:Int?=null
         for (i in 0 until nav.childCount) {
             val button=nav.getChildAt(i)
-            if (button.visibility!=View.VISIBLE || !button.isSelected || !button.isClickable) continue
+            if (button.visibility!=View.VISIBLE || !button.isClickable) continue
+            val key=button.tag as? Int ?: return null
+            val match=if (lookup!=null) runCatching { lookup.invoke(nav,key)===current }.getOrDefault(false)
+                else button.isSelected
+            if (!match) continue
             if (result!=null) return null
-            result=button.tag as? Int ?: return null
+            result=key
         }
-        if (result!=null) return result
-        // A few skins expose the selected item before setting View.isSelected.
-        return runCatching {
-            val current=nav.javaClass.getMethod("getSelectedItem").invoke(nav) ?: return@runCatching null
-            val getItem=nav.javaClass.getMethod("getItem",Integer.TYPE)
-            read(nav).singleOrNull { getItem.invoke(nav,it.key)===current }?.key
-        }.getOrNull()
+        return result
     }
 
     /** QQ can keep its recommendation pager attached while a different tab is selected. */
-    fun homeSelected(nav:ViewGroup):Boolean {
-        val key=selected(nav) ?: return false
+    @JvmOverloads fun homeSelected(nav:ViewGroup,key:Int?=selected(nav)):Boolean {
+        if (key==null) return false
         val entry=read(nav).singleOrNull { it.key==key } ?: return false
         return entry.button.isEnabled && entry.title=="首页"
     }
@@ -67,8 +72,10 @@ internal object HostNavigation {
         }
         var dark=false
         var light=false
+        val active=(entries.firstOrNull()?.button?.parent as? ViewGroup)?.let(::selected)
         for (entry in entries) {
-            if (!entry.button.isEnabled || entry.button.isSelected || entry.button.alpha<.5f ||
+            val selected=if (active!=null) active==entry.key else entry.button.isSelected
+            if (!entry.button.isEnabled || selected || entry.button.alpha<.5f ||
                 entry.label.alpha<.5f || entry.label.visibility!=View.VISIBLE) continue
             val c=entry.label.currentTextColor
             val r=Color.red(c); val g=Color.green(c); val b=Color.blue(c)

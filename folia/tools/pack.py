@@ -35,6 +35,7 @@ def pack_source():
     sources.extend(repo/f for f in ('README.md','tests/README.md','LICENSE','AndroidManifest.xml','build.gradle.kts','settings.gradle.kts','build.sh','gradlew','gradlew.bat','proguard-rules.pro','gradle/wrapper/gradle-wrapper.jar','gradle/wrapper/gradle-wrapper.properties','provided/libxposed-api-102.jar','libs/SuperLyricApi-4.0.jar'))
     sources.extend(repo/f for f in ('docs/home.md','docs/images/yinli-home-light.png','docs/images/yinli-home-dark.png','docs/images/yinli-home-compact.png'))
     sources.extend(repo/f for f in ('docs/images/yinli-home-light-gpu.png','docs/images/yinli-home-dark-gpu.png'))
+    sources.extend(repo/f for f in ('docs/images/yinli-home-plate-before.png','docs/images/yinli-home-plate-after.png'))
     sources.extend(repo/f for f in ('docs/home-card.md','docs/technical-notes.md','docs/images/yinli-home-card.png','docs/images/yinli-home-queue.png'))
     for pattern in ('java/**/*.java','src/main/kotlin/**/*.kt','res/**/*.xml','meta/META-INF/xposed/*','tests/*.java','tests/*.sh','tests/check-folia.py','tests/folia-browser.py','tests/folia-browser.js','tests/folia-performance.mjs','tests/folia-memory.mjs','docs/licenses/*'):
         sources.extend(repo.glob(pattern))

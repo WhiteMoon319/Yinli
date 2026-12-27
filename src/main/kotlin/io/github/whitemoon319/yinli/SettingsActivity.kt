@@ -568,7 +568,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                     "导航与精简" -> {
                         group("首页") {
-                            toggle("homePanel", "音璃首页（实验）", "重排首页推荐，保留搜索、分类和底部播放器。只显示 QQ 音乐已加载的内容。点「完整推荐」可回到原列表。")
+                            toggle("homePanel", "音璃首页（实验）", "保留 QQ 搜索、分类和迷你播放器。点「完整推荐」可看原列表，再点玻璃底栏的「首页」可返回。首次使用个人入口时会打开「我的」。")
                             if (settings.enabled("homePanel")) {
                                 val sections=HomeSource.sections
                                 val shortcuts=HomeSource.shortcuts
