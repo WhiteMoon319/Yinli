@@ -207,8 +207,8 @@ internal class DesktopHeader(private val header: View, private val glass: Boolea
         val source=frame?.takeIf { it.parent===parent && it.isShown } ?: (0 until parent.childCount)
             .map { parent.getChildAt(it) }.firstOrNull { it!==wrapper && it.height>header.height && it.isShown && it is ViewGroup }
         frame=source
-        val list=lastList?.takeIf { it.isAttachedToWindow && it.getGlobalVisibleRect(rect) } ?: (source?.nodes(12)
-            ?.firstOrNull { it.kind=="MusicHallCellRecyclerView" && it.getGlobalVisibleRect(rect) } as? ViewGroup)
+        val list=lastList?.takeIf { it.isAttachedToWindow && it.isShown && it.getGlobalVisibleRect(rect) } ?: (source?.nodes(12)
+            ?.firstOrNull { (it is HomePanel || it.kind=="MusicHallCellRecyclerView") && it.getGlobalVisibleRect(rect) } as? ViewGroup)
         lastList=list
         val scrolled=list?.canScrollVertically(-1)==true
         background.update(source,scrolled)

@@ -6,85 +6,85 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import kotlin.math.abs
 
-/** Both pagers retain their offscreen children. Never use a tab index or a resource id. */
+/** Identify one recommendation page. Both pagers keep offscreen pages alive. */
 internal object ListeningSlot {
-    private fun ViewGroup.only(name:String):ViewGroup? {
-        var found:ViewGroup?=null
-        for (i in 0 until childCount) {
-            val child=getChildAt(i) as? ViewGroup ?: continue
-            if (child.kind!=name || child.visibility!=View.VISIBLE) continue
-            if (found!=null) return null
-            found=child
-        }
-        return found
+    class Slot(val desktop:ViewGroup,private val category:ViewGroup,val feed:ViewGroup,val frame:FrameLayout,val header:LinearLayout) {
+        private val tab=desktop.scrollX
+        private val page=category.scrollX
+        fun moved()=desktop.scrollX!=tab || category.scrollX!=page
+        // QQ owns its RecyclerView implementation and class loader. Never bundle a copy in the module.
+        fun pending()=runCatching { feed.javaClass.getMethod("hasPendingAdapterUpdates").invoke(feed)==true }.getOrDefault(false)
     }
+
     fun page(nav:ViewGroup):ViewGroup? {
         val clip=nav.parent as? ViewGroup ?: return null
         if (clip.kind!="ClipBottomConstraintLayout") return null
         val frame=clip.parent as? FrameLayout ?: return null
-        return (frame.parent as? FrameLayout)?.only("StackLayout")
+        val root=frame.parent as? FrameLayout ?: return null
+        var result:ViewGroup?=null
+        for (i in 0 until root.childCount) {
+            val child=root.getChildAt(i) as? ViewGroup ?: continue
+            if (child.kind!="StackLayout" || child.visibility!=View.VISIBLE) continue
+            if (result!=null) return null
+            result=child
+        }
+        return result
     }
-    fun minibar(nav:ViewGroup):ViewGroup? {
-        val clip=nav.parent as? ViewGroup ?: return null
-        if (clip.kind!="ClipBottomConstraintLayout") return null
-        var match:ViewGroup?=null
-        for (i in 0 until clip.childCount) {
-            val box=clip.getChildAt(i) as? FrameLayout ?: continue
-            if (box.visibility!=View.VISIBLE || box.alpha<.5f) continue
-            val bar=box.only("MinibarRootLayout") ?: continue
-            if (bar.width<clip.width*.5f || bar.height !in 1..bar.dp(76) || bar.alpha<.5f) continue
-            if (match!=null) return null
-            match=bar
+
+    private fun header(feed:ViewGroup):LinearLayout? {
+        var match:LinearLayout?=null
+        for (i in 1 until feed.childCount) {
+            val row=feed.getChildAt(i) as? LinearLayout ?: continue
+            if (feed.getChildAt(i-1).kind!="RefreshHeaderLayout" || row.visibility!=View.VISIBLE ||
+                row.orientation!=LinearLayout.VERTICAL || row.layoutParams?.height!=ViewGroup.LayoutParams.WRAP_CONTENT ||
+                row.width<feed.width*.7f) continue
+            var count=0
+            for (n in 0 until row.childCount) {
+                val box=row.getChildAt(n) as? LinearLayout ?: continue
+                for (j in 0 until box.childCount) if (box.getChildAt(j).kind=="MusicHallPersonalMultiPlatBar") count++
+            }
+            if (count==0) continue
+            if (count!=1 || match!=null || row.height>0 || feed.getChildAt(i-1).height>0 ||
+                row.top<0 || row.top>feed.height*.45f) return null
+            match=row
         }
         return match
     }
-    private fun header(list:ViewGroup,attached:LinearLayout?):LinearLayout? {
-        var found:LinearLayout?=null
-        for (i in 0 until list.childCount) {
-            val row=list.getChildAt(i) as? LinearLayout ?: continue
-            if (row.visibility!=View.VISIBLE || row.orientation!=LinearLayout.VERTICAL ||
-                row.layoutParams?.height!=ViewGroup.LayoutParams.WRAP_CONTENT || row.width<list.width*.7f) continue
-            // The refresh item can be recycled before the rest of this header scrolls offscreen.
-            if ((i==0 || list.getChildAt(i-1).kind!="RefreshHeaderLayout") && !(i==0 && row===attached)) continue
-            var markers=0
-            for (n in 0 until row.childCount) {
-                val inner=row.getChildAt(n) as? LinearLayout ?: continue
-                if (inner is ListeningCard) continue
-                // The native multi-device bar is normally GONE, with a zero-height wrapper.
-                for (j in 0 until inner.childCount) if (inner.getChildAt(j).kind=="MusicHallPersonalMultiPlatBar") markers++
-            }
-            if (markers==0) continue
-            if (found!=null || markers!=1) return null
-            found=row
-        }
-        return found
-    }
-    fun find(page:ViewGroup, attached:LinearLayout?):LinearLayout? {
+
+    /** Only our own feed can be GONE. Never claim a list hidden by QQ, even at startup. */
+    fun find(page:ViewGroup,owned:ViewGroup?):Slot? {
         if (page.width<=0 || page.height<=0) return null
-        var found:LinearLayout?=null
         var budget=160
         var feeds=0
-        fun visit(v:ViewGroup,depth:Int,level:Int) {
-            if (depth>14 || budget<=0 || v.visibility!=View.VISIBLE || v.alpha<.5f ||
-                v.width<page.width*.7f || v.height<page.height*.28f) return
+        var result:Slot?=null
+        fun visit(v:ViewGroup,depth:Int,desktop:ViewGroup?,category:ViewGroup?) {
+            if (depth>14 || budget<=0 || v is HomePanel || (v!==owned && v.visibility!=View.VISIBLE) ||
+                v.alpha<.5f || v.width<page.width*.7f || v.height<page.height*.28f) return
             budget--
             val name=v.kind
-            if (name=="MusicHallCellRecyclerView" && level==2) {
-                feeds++;found=header(v,attached);return
+            if (name=="MusicHallCellRecyclerView" && category!=null && desktop!=null) {
+                feeds++
+                val frame=v.parent as? FrameLayout ?: return
+                // A FrameLayout with measureAllChildren would keep measuring a hidden feed.
+                if (frame.javaClass!=FrameLayout::class.java || frame.measureAllChildren || frame.layoutTransition!=null || v.animation!=null ||
+                    v.layoutParams !is FrameLayout.LayoutParams || v.left!=0 || v.top!=0 ||
+                    v!==owned && (v.width!=frame.width || v.height!=frame.height ||
+                    v.canScrollVertically(-1))) return
+                val row=header(v) ?: return
+                result=Slot(desktop,category,v,frame,row)
+                return
             }
             if (name.endsWith("RecyclerView") || name.endsWith("ListView")) return
-            val pager=when (name) {
-                "MainDeskViewPager" -> if (level==0) 1 else return
-                "MainDesckChildViewPager", "MainDeskChildViewPager" -> if (level==1) 2 else return
-                else -> 0
-            }
+            val main=name=="MainDeskViewPager"
+            val childPager=name=="MainDesckChildViewPager" || name=="MainDeskChildViewPager"
+            if (main && desktop!=null || childPager && (desktop==null || category!=null)) return
             for (i in 0 until v.childCount) {
                 val child=v.getChildAt(i) as? ViewGroup ?: continue
-                if (pager!=0 && abs(child.x-v.scrollX)>v.dp(2)) continue
-                visit(child,depth+1,if (pager==0) level else pager)
+                if ((main || childPager) && abs(child.x-v.scrollX)>v.dp(2)) continue
+                visit(child,depth+1,if (main) v else desktop,if (childPager) v else category)
             }
         }
-        visit(page,0,0)
-        return found?.takeIf { feeds==1 && budget>0 }
+        visit(page,0,null,null)
+        return result?.takeIf { feeds==1 && budget>0 }
     }
 }

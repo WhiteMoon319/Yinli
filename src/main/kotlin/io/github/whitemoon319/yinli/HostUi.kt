@@ -26,6 +26,7 @@ internal val View.density get() = resources.displayMetrics.density
 internal fun View.dp(n: Int) = (density * n).roundToInt()
 internal fun View.visibleNodes(): Sequence<View> = sequence {
     yield(this@visibleNodes)
+    if (this@visibleNodes is HomePanel) return@sequence
     if (this@visibleNodes is ViewGroup) for (i in 0 until childCount) {
         val c = getChildAt(i) ?: continue
         if (c.visibility == View.VISIBLE) yieldAll(c.visibleNodes())
@@ -33,8 +34,8 @@ internal fun View.visibleNodes(): Sequence<View> = sequence {
 }
 internal fun View.nodes(depth: Int = 32): Sequence<View> = sequence {
     // Host cleanup must not treat a song called “直播” or “会员中心” as a native promotion.
-    if (this@nodes is ListeningCard) return@sequence
     yield(this@nodes)
+    if (this@nodes is HomePanel) return@sequence
     if (this@nodes is ViewGroup && depth > 0) for (i in 0 until childCount) {
         val child = getChildAt(i) ?: continue
         if (child.visibility == View.VISIBLE) yieldAll(child.nodes(depth - 1))
@@ -213,12 +214,10 @@ private class Page(private val act: Activity) {
     }
     fun homeChanged() { home?.navigationChanged() }
     private fun startHome() {
-        if (!desktop || !active || shell!=null || !Yinli.enabled("homeCard") || Yinli.stopped) return
-        if (home==null) home=HomeFeed(root, {
+        if (!desktop || !active || shell!=null || !Yinli.enabled("homePanel") || Yinli.stopped) return
+        if (home==null) home=HomeFeed(root) {
             if (!active || shell!=null || Yinli.stopped) null else GlassNavOverlay.homeNav(act)
-        }, { target ->
-            if (!openInline(target) && target.isEnabled && target.isShown) target.performClick()
-        })
+        }
         home?.start()
     }
     private fun openQueue() {
@@ -234,7 +233,7 @@ private class Page(private val act: Activity) {
         return false
     }
     private val coverRead = Runnable {
-        if (active && !Yinli.stopped && (Yinli.enabled("dynamic") || Yinli.enabled("player") || home!=null)) runCatching {
+        if (active && !Yinli.stopped && (Yinli.enabled("dynamic") || Yinli.enabled("player"))) runCatching {
             // Structurally locate the native artwork; never overwrite a cover we
             // already resolved ourselves (only fills a missing one).
             if (shell!=null || Yinli.track.cover!=null) return@runCatching
@@ -246,7 +245,7 @@ private class Page(private val act: Activity) {
         if (!active) return
         root.removeCallbacks(coverRead)
         root.postDelayed(coverRead, 320); root.postDelayed(coverRead, 1450)
-        player?.refresh();home?.songChanged()
+        player?.refresh()
     }
     fun resume() {
         if (active) return

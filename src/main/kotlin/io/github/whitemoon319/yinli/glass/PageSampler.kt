@@ -1,7 +1,7 @@
 package io.github.whitemoon319.yinli.glass
 
 import io.github.whitemoon319.yinli.Yinli
-import io.github.whitemoon319.yinli.enabled
+import io.github.whitemoon319.yinli.HomeRendering
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -30,12 +30,15 @@ internal class PageSampler(private val main: Handler, private val page: View, pr
     private var failed = false
 
     fun request(now: Long) {
+        if (HomeRendering.active(page)) { stop(release=true);return }
         if (queued) return
         queued = main.postAtTime(this, maxOf(now, nextAt))
     }
 
     override fun run() {
         queued = false
+        // A pending sample may predate the page swap.
+        if (HomeRendering.active(page)) { stop(release=true);return }
         if (!gate.isAttachedToWindow || !gate.isShown || gate.windowVisibility != View.VISIBLE ||
             !page.isShown || gate.width <= 0 || gate.height <= 0) return
         val started = SystemClock.uptimeMillis()

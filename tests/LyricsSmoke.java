@@ -16,25 +16,6 @@ import java.util.zip.*;
 import kotlin.Unit;
 import org.json.JSONObject;
 
-// Stand-ins for the configuration and track identity in the isolated test process.
-final class Yinli {
-    public static final Yinli INSTANCE = new Yinli();
-    final JSONObject config = new JSONObject();
-    public void requestCurrent() { throw new AssertionError("unexpected discovery"); }
-    public JSONObject getConfig() { return config; }
-    public static boolean enabled(String k) { return RecordsKt.enabled(INSTANCE.config,k); }
-    static Targets discovered;
-    public static Targets targets() { return discovered; }
-    public String identify(Object item) { return ((Track)item).getKey(); }
-    Track current = new Track();
-    public Track getTrack() { return current; }
-    public void nativeCover(Bitmap bitmap) { throw new AssertionError("No artwork in the test session"); }
-}
-
-final class GlassLog {
-    public static void e(String message,Throwable cause) { throw new AssertionError(message,cause); }
-}
-
 public final class LyricsSmoke {
     private static void check(boolean ok, String what) {
         if (!ok) throw new AssertionError(what);

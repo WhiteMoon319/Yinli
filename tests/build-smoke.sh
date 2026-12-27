@@ -22,22 +22,39 @@ J=build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
 OUT=$(mktemp -d build/lyrics-test-XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/$PKG"
-cp "$K/$PKG/"{ListeningSlot,ListeningCard,RecordCover,HomeRequests,HomeFeed,MinibarPlayback,HostShell,ArtworkRing,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,WordTimeline}*.class "$OUT/$PKG/"
+cp "$K/$PKG/"{ListeningSlot,HomeSource,HomePanel,HomeFeed,HomeRendering,Frost,HostShell,ArtworkRing,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,WordTimeline}*.class "$OUT/$PKG/"
 mkdir -p "$OUT/$PKG/glass"
 cp "$K/$PKG/glass/"{MinibarInk,HostNavigation}*.class "$OUT/$PKG/glass/"
 cp "$J/$PKG/"{FakeQrc,NeteaseClient,SuperLyricBridge,Targets,Songs}*.class "$OUT/$PKG/"
-javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/HomeSmoke.java tests/WindowSmoke.java tests/StageDownloadSmoke.java
-java -Xmx384m -XX:ActiveProcessorCount=2 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 --lib "$ANDROID_JAR" --output "$OUT/smoke.jar" "$OUT/$PKG/"*.class "$OUT/$PKG/glass/"*.class "$KOTLIN_JAR" libs/SuperLyricApi-4.0.jar
+javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/Yinli.java tests/GlassLog.java tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/HomeSmoke.java tests/WindowSmoke.java tests/StageDownloadSmoke.java
+java -Xmx384m -XX:ActiveProcessorCount=1 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 --lib "$ANDROID_JAR" --output "$OUT/smoke.jar" "$OUT/$PKG/"*.class "$OUT/$PKG/glass/"*.class "$KOTLIN_JAR" libs/SuperLyricApi-4.0.jar
 mv "$OUT/smoke.jar" build/lyrics-smoke.jar
 
 # Optional isolated RecyclerView fixture. Keep AndroidX and generated test resource IDs out of the APK.
 if [[ ${1:-} == --recycler ]]; then
     RV=$OUT/recycler
-    mkdir -p "$RV/classes" "$RV/libs"
+    mkdir -p "$RV/classes/$PKG/glass" "$RV/libs"
+    cp "$K/$PKG/glass/"PageSampler*.class "$RV/classes/$PKG/glass/"
     python3 - "$CACHE" "$RV" <<'PY'
 from pathlib import Path
 import shutil, sys, zipfile
 cache, dest = map(Path,sys.argv[1:])
+# Only the state holder is a stand-in. Exercise PageSampler and its draw call without a Compose window.
+for name,body in {
+    'State':'interface State<T> { T getValue(); }',
+    'MutableState':'interface MutableState<T> extends State<T> { void setValue(T t); }',
+    'SnapshotMutationPolicy':'interface SnapshotMutationPolicy<T> {}',
+    'SnapshotStateKt':'''final class SnapshotStateKt {
+        public static <T> MutableState<T> mutableStateOf$default(T value, SnapshotMutationPolicy<T> policy, int mask, Object marker){
+            return new MutableState<T>() {
+                private T current=value;
+                public T getValue(){return current;}
+                public void setValue(T v){current=v;}
+            };
+        }
+    }'''
+}.items():
+    (dest/(name+'.java')).write_text('package androidx.compose.runtime; public '+body+'\n')
 for idx, (module, version) in enumerate([('recyclerview','1.1.0'), ('core','1.16.0'), ('customview','1.1.0'),
                         ('annotation-jvm','1.9.1'), ('collection-jvm','1.5.0')]):
     package = 'androidx.' + module.removesuffix('-jvm')
@@ -63,10 +80,10 @@ for idx, (module, version) in enumerate([('recyclerview','1.1.0'), ('core','1.16
         body=''.join('public static final class '+k+' {\n'+'\n'.join(v)+'\n}\n' for k,v in fields.items())
         out.write_text('package '+package+'; public final class R {\n'+body+'}\n')
 PY
-    javac --release 17 -proc:none -cp "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar:$RV/libs/*" -d "$RV/classes" \
-        "$RV"/androidx.*/R.java tests/RecyclerHome.java
+    javac --release 17 -proc:none -cp "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar:$RV/classes:$RV/libs/*" -d "$RV/classes" \
+        "$RV"/*.java "$RV"/androidx.*/R.java tests/RecyclerHome.java
     jar cf "$RV/fixture.jar" -C "$RV/classes" .
-    java -Xmx320m -XX:ActiveProcessorCount=2 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 \
+    java -Xmx320m -XX:ActiveProcessorCount=1 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 \
         --lib "$ANDROID_JAR" --classpath "$KOTLIN_JAR" --classpath libs/SuperLyricApi-4.0.jar --classpath "$OUT" --output "$RV/recycler-home.jar" \
         "$RV/fixture.jar" "$RV"/libs/*.jar
     mv "$RV/recycler-home.jar" build/recycler-home.jar

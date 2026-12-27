@@ -2,11 +2,7 @@ package io.github.whitemoon319.yinli;
 
 import android.content.Context;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Rect;
-import android.graphics.Typeface;
+import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -15,439 +11,319 @@ import android.widget.*;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import io.github.whitemoon319.yinli.glass.HostNavigation;
+import io.github.whitemoon319.yinli.glass.PageSampler;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Proxy;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import kotlin.Unit;
+import static io.github.whitemoon319.yinli.HomeSmoke.check;
 
-/** Real AndroidX layout and recycling. The window, QQ controls, queue and pager callbacks are fixtures. */
+/** AndroidX layout, recycling, scrolling and invalidation. QQ views and the desktop are isolated fixtures. */
 public final class RecyclerHome {
     static final class MusicHallCellRecyclerView extends RecyclerView {
+        int measures,layouts,draws;
         MusicHallCellRecyclerView(Context c) { super(c); }
+        @Override protected void onMeasure(int w,int h) { measures++;super.onMeasure(w,h); }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b) { layouts++;super.onLayout(changed,l,t,r,b); }
+        @Override protected void dispatchDraw(Canvas c) { draws++;super.dispatchDraw(c); }
+        void resetCounters() { measures=layouts=draws=0; }
     }
-    static final class Holder extends RecyclerView.ViewHolder {
-        Holder(View view) { super(view); }
-    }
-    static final class HostQueue {
-        static volatile int reads;
-        static volatile CountDownLatch hold;
-        public static HostQueue open() { return new HostQueue(); }
-        public int index() { return 1; }
-        public List<Track> rows() throws InterruptedException {
-            var lock=hold;
-            reads++;
-            if (lock!=null && !lock.await(4,TimeUnit.SECONDS)) throw new AssertionError("worker timed out");
-            List<Track> rows=new ArrayList<>();
-            for (var row:HomeSmoke.rows()) rows.add(new Track(row.getKey(),row.getTitle(),row.getArtist(),
-                    "",0L,"",null,0,List.of(),"",row.getTitle(),row.getArtist()));
-            return rows;
-        }
-    }
+    static final class Holder extends RecyclerView.ViewHolder { Holder(View item){super(item);} }
     private Context c;
     private File dir;
     private Handler handler;
-    private FrameLayout host;
+    private FrameLayout host,frame,bottom;
+    private HomeSmoke.StackLayout page;
+    private PageSampler sampler;
     private HomeSmoke.MainDesckChildViewPager pager;
+    private HomeSmoke.MainDeskViewPager main;
     private MusicHallCellRecyclerView list;
     private LinearLayout nav;
-    private TextView search,queue;
+    private TextView search,title,mini,queue;
     private HomeSmoke.MinibarRootLayout minibar;
-    private ImageView miniPause,miniPlay;
-    private int plays,pauses,expandedBottom;
-    private View oldRow,oldRefresh;
-    private int windowWidth=390,layouts,layoutsBeforeExternal;
     private HomeFeed feed;
-    private boolean desktop=true, dirty=true;
-    private int opened,full,dailyClicks,searchClicks,recycled,binds;
-    private Bitmap art;
-    private static void check(boolean ok,String m) { if (!ok) throw new AssertionError(m); }
-    private int dp(int n) { return Math.round(n*c.getResources().getDisplayMetrics().density); }
-    private GradientDrawable white(int radius) {
-        var drawable=new GradientDrawable();
-        drawable.setColor(Color.WHITE);drawable.setCornerRadius(dp(radius));return drawable;
-    }
-    private TextView text(String value,int size,int fg) {
-        var t=new TextView(c);t.setText(value);t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setTextColor(fg);t.setTextSize(size);t.setSingleLine();return t;
-    }
-    private void capture(String name) throws Exception {
-        Bitmap b=Bitmap.createBitmap(host.getWidth(),host.getHeight(),Bitmap.Config.ARGB_8888);
-        HomeSmoke.predraw(host);host.draw(new Canvas(b));
-        Rect visible=new Rect();check(card().getGlobalVisibleRect(visible),"not visible");
-        HomeSmoke.checkInk(b,card(),visible.left,visible.top);
-        try(var out=new FileOutputStream(new File(dir,name+".png"))) {
-            check(b.compress(Bitmap.CompressFormat.PNG,100,out),"PNG");
-        }
-        b.recycle();
+    private boolean desktop=true,dirty=true;
+    private int step,width=390,height=846,layouts,binds,recycled,previous,baseline,drawn;
+    private int searches,daily,profile,albums,songs,opened,full;
+    private View prior;
+    private Bitmap scratch;
+    private int dp(int n) {return Math.round(n*c.getResources().getDisplayMetrics().density);}
+    private TextView text(String label,int size,int color) {
+        var t=HomeSmoke.label(c,label);t.setTextSize(size);t.setTextColor(color);t.setGravity(Gravity.CENTER_VERTICAL);return t;
     }
     private void createRoot(Context system) throws Exception {
-        var config=new Configuration();config.densityDpi=320;
+        var config=new Configuration();config.densityDpi=320;config.fontScale=1f;
         c=new ContextThemeWrapper(system.createConfigurationContext(config),android.R.style.Theme_Material_Light_NoActionBar) {
-            @Override public ClassLoader getClassLoader() { return RecyclerHome.class.getClassLoader(); }
-            @Override public Object getSystemService(String name) {
-                return "autofill".equals(name)?null:super.getSystemService(name);
-            }
+            @Override public ClassLoader getClassLoader() {return RecyclerHome.class.getClassLoader();}
+            @Override public Object getSystemService(String name) {return "autofill".equals(name)?null:super.getSystemService(name);}
         };
-        // An offscreen root provides clipping and requestLayout only. No WindowManager or input injection.
-        host=new FrameLayout(c) { @Override public int getWindowVisibility() { return VISIBLE; } };
+        host=new FrameLayout(c) { @Override public int getWindowVisibility() {return VISIBLE;} };
         var root=Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{ViewParent.class},(p,m,a)->{
-            if (m.getName().equals("requestLayout")) dirty=true;
-            if (m.getName().equals("getChildVisibleRect"))
-                return ((Rect)a[1]).intersect(0,0,host.getWidth(),host.getHeight());
-            if (m.getReturnType()==boolean.class) return false;
-            if (m.getReturnType()==int.class) return 0;
+            if(m.getName().equals("requestLayout"))dirty=true;
+            if(m.getName().equals("getChildVisibleRect"))return ((Rect)a[1]).intersect(0,0,host.getWidth(),host.getHeight());
+            if(m.getReturnType()==boolean.class)return false;
+            if(m.getReturnType()==int.class)return 0;
             return null;
         });
         var assign=View.class.getDeclaredMethod("assignParent",ViewParent.class);
-        assign.setAccessible(true);assign.invoke(host,root);host.setBackgroundColor(0xfff5f7fa);
+        assign.setAccessible(true);assign.invoke(host,root);
     }
     private final class Adapter extends RecyclerView.Adapter<Holder> {
-        @Override public int getItemCount() { return 60; }
-        @Override public int getItemViewType(int pos) { return Math.min(pos,4); }
-        @Override public Holder onCreateViewHolder(ViewGroup parent,int type) {
-            View v;
-            int height=0;
-            if (type==0) { v=new View(c);height=dp(3); }
-            else if (type==1) v=new HomeSmoke.RefreshHeaderLayout(c);
-            else if (type==2) { v=HomeSmoke.header(c);height=-2; }
-            else {
-                var t=text("",17,0xff192531);t.setPadding(dp(19),0,dp(16),0);
-                t.setBackground(white(16));v=t;height=dp(type==3?86:63);
-            }
-            var lp=new RecyclerView.LayoutParams(-1,height);
-            if (type>=3) lp.setMargins(dp(16),dp(4),dp(16),dp(4));
-            v.setLayoutParams(lp);return new Holder(v);
+        @Override public int getItemCount(){return 60;}
+        @Override public int getItemViewType(int index){return Math.min(index,8);}
+        @Override public Holder onCreateViewHolder(ViewGroup parent,int type){
+            View v=switch(type){
+                case 0 -> new View(c);
+                case 1 -> new HomeSmoke.RefreshHeaderLayout(c);
+                case 2 -> HomeSmoke.header(c);
+                case 3 -> HomeSmoke.daily(c,x->{daily++;desktop(false);});
+                case 4 -> HomeSmoke.label(c,"今日精选");
+                case 5 -> HomeSmoke.songs(c,x->songs++);
+                case 6 -> HomeSmoke.label(c,"推荐歌单");
+                case 7 -> HomeSmoke.albums(c,x->{albums++;desktop(false);},false);
+                default -> HomeSmoke.label(c,"推荐内容");
+            };
+            int[] sizes={46,0,-2,165,48,175,48,154,70};
+            v.setLayoutParams(new RecyclerView.LayoutParams(-1,type==2?-2:dp(sizes[type])));return new Holder(v);
         }
-        @Override public void onBindViewHolder(Holder holder,int pos) {
-            if (pos==2) binds++;
-            if (pos<3) return;
-            TextView t=(TextView)holder.itemView;
-            t.setText(switch(pos) {
-                case 3 -> "每日推荐      ›";
-                case 4 -> "推荐歌单";
-                case 5 -> "新歌速递";
-                default -> "示例推荐  "+(pos-2);
-            });
-            if (pos==3) t.setOnClickListener(v->{dailyClicks++;desktop(false);});
-        }
-        @Override public void onViewRecycled(Holder h) { if (h.getItemViewType()==2) recycled++; }
+        @Override public void onBindViewHolder(Holder holder,int index){if(index==2)binds++;}
+        @Override public void onViewRecycled(Holder holder){if(holder.getItemViewType()==2)recycled++;}
     }
-    private void createPage() {
-        var page=new HomeSmoke.StackLayout(c);host.addView(page,-1,-1);
-        var mainPager=new HomeSmoke.MainDeskViewPager(c);
-        var lp=new FrameLayout.LayoutParams(-1,-1);lp.bottomMargin=dp(104);lp.topMargin=dp(115);
-        page.addView(mainPager,lp);
-        pager=new HomeSmoke.MainDesckChildViewPager(c);mainPager.addView(pager);
-        var homeTab=new FrameLayout(c);pager.addView(homeTab);
-        list=new MusicHallCellRecyclerView(c);homeTab.addView(list);
+    private void createPage(){
+        page=new HomeSmoke.StackLayout(c);host.addView(page,-1,-1);
+        main=new HomeSmoke.MainDeskViewPager(c);
+        var lp=new FrameLayout.LayoutParams(-1,-1);lp.topMargin=dp(72);page.addView(main,lp);
+        pager=new HomeSmoke.MainDesckChildViewPager(c);main.addView(pager);
+        frame=new FrameLayout(c);pager.addView(frame);
+        list=new MusicHallCellRecyclerView(c);frame.addView(list,-1,-1);
         list.setLayoutManager(new LinearLayoutManager(c));list.setItemAnimator(null);list.setItemViewCacheSize(0);
         list.setAdapter(new Adapter());
-        var title=text("推荐     乐馆     听书",20,0xff152130);
-        title.setTypeface(Typeface.DEFAULT_BOLD);title.setPadding(dp(20),0,0,0);page.addView(title,-1,dp(56));
-        search=text("搜索歌曲、歌手、专辑",14,0xff677381);
-        search.setBackground(white(22));search.setPadding(dp(19),0,0,0);
-        search.setOnClickListener(v->{searchClicks++;desktop(false);});
-        var sp=new FrameLayout.LayoutParams(-1,dp(43));sp.setMargins(dp(16),dp(58),dp(16),0);page.addView(search,sp);
+        var mine=HomeSmoke.profile(c,v->{profile++;desktop(false);});mine.setTranslationX(dp(480));main.addView(mine);
+        title=text("推荐      乐馆      听书      更多",16,0xff152130);title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setPadding(dp(20),0,0,0);var tp=new FrameLayout.LayoutParams(-1,dp(46));tp.topMargin=dp(72);page.addView(title,tp);
+        search=text("搜索音乐",14,0xff677381);search.setPadding(dp(19),0,0,0);
+        search.setOnClickListener(v->{searches++;desktop(false);});
+        var sp=new FrameLayout.LayoutParams(-1,dp(42));sp.setMargins(dp(16),dp(19),dp(16),0);page.addView(search,sp);
     }
-    private ImageView miniIcon(FrameLayout box,String name,int resource) {
-        var icon=new ImageView(c);icon.setImageResource(resource);icon.setColorFilter(0xff243445);
-        icon.setContentDescription(name);box.addView(icon,-1,-1);return icon;
-    }
-    private void showPlaying(boolean playing) {
-        miniPause.setVisibility(playing?View.VISIBLE:View.INVISIBLE);
-        miniPlay.setVisibility(playing?View.INVISIBLE:View.VISIBLE);
-    }
-    private void createBottom() {
-        var bottom=new FrameLayout(c);bottom.setBackgroundColor(Color.WHITE);
-        host.addView(bottom,new FrameLayout.LayoutParams(-1,dp(104),Gravity.BOTTOM));
+    private void createBottom(){
+        // Detached views lack AttachInfo and report a zero window location. Use the feed origin
+        // for both coordinates while keeping the actual overlap and layout params under test.
+        bottom=new FrameLayout(c){
+            @Override public boolean isAttachedToWindow(){return true;}
+            @Override public int getWindowVisibility(){return VISIBLE;}
+            @Override public void getLocationInWindow(int[] xy){xy[0]=0;xy[1]=getTop()-main.getTop();}
+        };
+        host.addView(bottom,new FrameLayout.LayoutParams(-1,dp(110),Gravity.BOTTOM));
         var clip=new HomeSmoke.ClipBottomConstraintLayout(c);bottom.addView(clip);
-        var box=new FrameLayout(c);clip.addView(box,-1,dp(53));
-        minibar=new HomeSmoke.MinibarRootLayout(c);box.addView(minibar);
-        var cell=text("晴日来信  ·  南岸",15,0xff192531);
-        cell.setPadding(dp(21),0,0,0);cell.setOnClickListener(v->opened++);
-        var cellParams=new FrameLayout.LayoutParams(-1,-1);cellParams.rightMargin=dp(105);minibar.addView(cell,cellParams);
-        var controls=new FrameLayout(c);
-        var iconParams=new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.END|Gravity.CENTER_VERTICAL);
-        iconParams.rightMargin=dp(69);minibar.addView(controls,iconParams);
-        miniPause=miniIcon(controls,"暂停",android.R.drawable.ic_media_pause);
-        miniPlay=miniIcon(controls,"播放",android.R.drawable.ic_media_play);
-        miniPause.setOnClickListener(v->pauses++);
-        miniPlay.setOnClickListener(v->{plays++;showPlaying(true);});showPlaying(true);
-        queue=text("队列",14,0xff243445);queue.setContentDescription("歌曲队列");
-        queue.setOnClickListener(v->full++);minibar.addView(queue,new FrameLayout.LayoutParams(dp(52),-1,Gravity.END));
-        nav=new LinearLayout(c);clip.addView(nav,new FrameLayout.LayoutParams(-1,dp(50),Gravity.BOTTOM));
-        for (var label:List.of(text("首页",16,0xff00875d),text("我的",16,0xff666b73))) {
+        minibar=new HomeSmoke.MinibarRootLayout(c);clip.addView(minibar,-1,dp(56));
+        var art=HomeSmoke.image(c,2);art.setOutlineProvider(HostUiKt.rounded(art,dp(10)));art.setClipToOutline(true);
+        HomeSmoke.place(minibar,art,18,8,40,40);
+        mini=text("晴日来信  ·  南岸",15,0xff192531);mini.setPadding(dp(72),0,dp(68),0);mini.setOnClickListener(v->opened++);
+        minibar.addView(mini);
+        queue=text("队列",14,0xff243445);queue.setContentDescription("歌曲队列");queue.setOnClickListener(v->full++);
+        minibar.addView(queue,new FrameLayout.LayoutParams(dp(52),-1,Gravity.END));
+        nav=new LinearLayout(c);clip.addView(nav,new FrameLayout.LayoutParams(-1,dp(54),Gravity.BOTTOM));
+        for(String name:List.of("首页","我的")) {
             var tab=new FrameLayout(c);tab.setTag(19+nav.getChildCount()*12);
             tab.setOnClickListener(v->{
-                for (int i=0;i<nav.getChildCount();i++) nav.getChildAt(i).setSelected(nav.getChildAt(i)==v);
+                for(int i=0;i<nav.getChildCount();i++)nav.getChildAt(i).setSelected(nav.getChildAt(i)==v);
                 feed.navigationChanged();
             });
-            label.setGravity(Gravity.CENTER);tab.addView(label);nav.addView(tab,new LinearLayout.LayoutParams(0,-1,1f));
+            var label=text(name,16,name.equals("首页")?0xff00875d:0xff666b73);label.setGravity(Gravity.CENTER);
+            label.setHorizontallyScrolling(false);
+            tab.addView(label,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+            nav.addView(tab,new LinearLayout.LayoutParams(0,-1,1f));
         }
-        nav.getChildAt(0).setSelected(true);
+        nav.getChildAt(0).setSelected(true);skin(false);
+    }
+    private void skin(boolean night){
+        int bg=night?0xff101316:0xfff6f8fa,plate=night?0xff20252a:Color.WHITE;
+        host.setBackgroundColor(bg);title.setBackgroundColor(bg);bottom.setBackgroundColor(plate);nav.setBackgroundColor(plate);
+        var field=new GradientDrawable();field.setColor(plate);field.setCornerRadius(dp(22));search.setBackground(field);
+        for(var t:List.of(title,search,mini,queue,(TextView)((FrameLayout)nav.getChildAt(1)).getChildAt(0)))
+            t.setTextColor(t==title||t==mini?(night?0xfff4f6f9:0xff15222b):(night?0xffbac4cf:0xff566271));
+        ((TextView)((FrameLayout)nav.getChildAt(0)).getChildAt(0)).setTextColor(night?0xff63e5b5:0xff007c5a);
+        host.requestLayout();
+    }
+    private void frame(){
+        if(dirty || host.isLayoutRequested()) {
+            dirty=false;layouts++;HomeSmoke.layout(host,width,height);host.getViewTreeObserver().dispatchOnGlobalLayout();
+        }
+        host.getViewTreeObserver().dispatchOnPreDraw();handler.postDelayed(this::frame,18);
     }
     private void start(Context system,File base) throws Exception {
-        dir=base;handler=new Handler(Looper.getMainLooper());
-        createRoot(system);createPage();createBottom();
-        var targets=new Targets();targets.playEnvClass=targets.playApiClass=HostQueue.class.getName();
-        targets.playEnvMethod="open";targets.queueFocusMethod="index";targets.queueListMethod="rows";
-        Yinli.discovered=targets;
-        for (String n:List.of("Title","Artist")) {
-            var f=Songs.class.getDeclaredField("m"+n);f.setAccessible(true);
-            f.set(null,Track.class.getMethod("getHost"+n));
-        }
-        art=HomeSmoke.artwork();Yinli.INSTANCE.current=HomeSmoke.song(art);
-        feed=new HomeFeed(host,()->desktop && HostNavigation.INSTANCE.homeSelected(nav)?nav:null,
-                v->{ v.performClick();return Unit.INSTANCE; });
+        dir=base;handler=new Handler(Looper.getMainLooper());createRoot(system);createPage();createBottom();
+        feed=new HomeFeed(host,()->desktop && HostNavigation.INSTANCE.homeSelected(nav)?nav:null);
         pager.setOnScrollChangeListener((view,x,y,px,py)->feed.onScrollChanged());
-        list.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override public void onScrolled(RecyclerView rv,int x,int y) { feed.onScrollChanged(); }
-        });
-        frame();
-        check(holder(2)!=null && holder(2).getHeight()==0,"missing empty header");
-        initialTop=holder(3).getTop();
-        feed.start();next();
+        list.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrolled(RecyclerView rv,int x,int y){feed.onScrollChanged();}});
+        frame();check(holder(2)!=null && holder(2).getHeight()==0 && holder(5)!=null,"initial rows");
+        draw();check(list.measures>0 && list.layouts>0 && list.draws>0,"counters not live");
+        sampler=new PageSampler(handler,page,bottom);
+        sample(true);feed.start();feed.start();next();
     }
-    private void frame() {
-        if (dirty || host.isLayoutRequested()) {
-            dirty=false;layouts++;
-            host.measure(View.MeasureSpec.makeMeasureSpec(dp(windowWidth),View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(dp(810),View.MeasureSpec.EXACTLY));
-            host.layout(0,0,dp(windowWidth),dp(810));host.getViewTreeObserver().dispatchOnGlobalLayout();
+    private void sample(boolean expected) {
+        int start=page.draws;
+        sampler.run();
+        check((sampler.getFrame().getValue()!=null)==expected,"stale bottom bitmap");
+        check(page.draws-start==(expected?1:0),"unexpected bottom sampling");
+        new Frost(title,0f,true).update(page,true);
+        check(page.draws-start==(expected?2:0),"unexpected header sampling");
+        new Frost(queue,0f,false).update(page,true);
+        check(page.draws-start==(expected?3:0),"unexpected queue sampling");
+        check(HomeRendering.INSTANCE.active(main)!=expected && !HomeRendering.INSTANCE.active(new FrameLayout(c)),"window scope");
+        sampler.request(android.os.SystemClock.uptimeMillis());
+        check(handler.hasCallbacks(sampler)==expected,"queue sampler gate");
+        sampler.stop(false);
+    }
+    private View holder(int index){var h=list.findViewHolderForAdapterPosition(index);return h==null?null:h.itemView;}
+    private HomePanel panel(){
+        HomePanel found=null;
+        for(int i=0;i<frame.getChildCount();i++)if(frame.getChildAt(i) instanceof HomePanel p){check(found==null,"duplicate home");found=p;}
+        return found;
+    }
+    private HomePanel home(){
+        var p=panel();check(p!=null && p.isShown() && p.getHeight()>0 && list.getVisibility()==View.GONE,"no exclusive panel");
+        check(p.getTop()==dp(46) && p.getBottom()+main.getTop()==bottom.getTop(),"category or player overlap");
+        check(holder(2)!=null && ((ViewGroup)holder(2)).getChildCount()==1,"header mutation");return p;
+    }
+    private void nativePage(){check(panel()==null && list.getVisibility()==View.VISIBLE && frame.getChildCount()==1,"not fully restored");}
+    private void desktop(boolean value){desktop=value;feed.navigationChanged();}
+    private void tab(int i){nav.getChildAt(i).callOnClick();}
+    private View button(String title){var b=HomeSmoke.action(home(),title);check(b!=null,"missing "+title);return b;}
+    private void tap(String title){button(title).callOnClick();}
+    private void draw(){
+        if(scratch==null || scratch.getWidth()!=host.getWidth() || scratch.getHeight()!=host.getHeight()){
+            if(scratch!=null)scratch.recycle();scratch=Bitmap.createBitmap(host.getWidth(),host.getHeight(),Bitmap.Config.ARGB_8888);
         }
-        // QQ can swap VISIBLE and INVISIBLE without requesting another layout.
         host.getViewTreeObserver().dispatchOnPreDraw();
-        handler.postDelayed(this::frame,20);
+        int before=list.draws;host.draw(new Canvas(scratch));
+        if(panel()!=null && panel().isShown()) {check(before==list.draws,"dual draw");drawn++;}
     }
-    private View holder(int pos) {
-        var h=list.findViewHolderForAdapterPosition(pos);return h==null?null:h.itemView;
+    private void capture(String name) throws Exception {
+        draw();var p=home();int text=0;int y=main.getTop()+p.getTop();int bg=scratch.getPixel(0,y+2);
+        for(int i=dp(52);i<dp(148);i++)for(int j=y+dp(12);j<y+dp(45);j++)if(scratch.getPixel(i,j)!=bg)text++;
+        check(text>200,"missing greeting pixels");
+        try(var out=new FileOutputStream(new File(dir,name+".png"))){check(scratch.compress(Bitmap.CompressFormat.PNG,100,out),"PNG");}
     }
-    private ListeningCard card() {
-        var row=(LinearLayout)holder(2);
-        if (row==null || row.getChildCount()<2) return null;
-        check(row.getChildCount()==2,"duplicate");return (ListeningCard)row.getChildAt(1);
-    }
-    private void checkCard() {
-        check(card()!=null && card().isShown() && card().getHeight()>0,"no visible card");
-        check(holder(3).getTop()>=holder(2).getBottom(),"overlap");
-    }
-    private void desktop(boolean value) { desktop=value;feed.navigationChanged(); }
-    private void tab(int pos) { nav.getChildAt(pos).callOnClick(); }
-    private ViewGroup details() { return (ViewGroup)card().getChildAt(1); }
-    private ViewGroup controls() { return (ViewGroup)card().getChildAt(0); }
-    private View playButton() { return controls().getChildAt(1); }
-    private View queueButton() { return controls().getChildAt(3); }
-    private ImageView cover() { return (ImageView)((ViewGroup)controls().getChildAt(0)).getChildAt(0); }
-    private void tapSong() { controls().getChildAt(0).callOnClick(); }
-    private void toggle() { queueButton().callOnClick(); }
-    private void checkPlayback(String action) {
-        checkCard();var b=playButton();
-        check(action==null?b.getVisibility()==View.GONE:b.isShown() && action.contentEquals(b.getContentDescription()),"expected playback action "+action);
-    }
-    private ViewGroup tips() { return (ViewGroup)((ViewGroup)holder(2)).getChildAt(0); }
-    // Dispatch to this View tree only. Cancel before release to avoid flinging a detached test list.
-    private void dragFromQueue() {
-        var button=queueButton();
-        Rect area=new Rect();check(button.getGlobalVisibleRect(area),"button bounds");
-        int before=holder(3).getTop();
+    private void drag(View target) {
+        Rect area=new Rect();check(target.getGlobalVisibleRect(area),"drag start");int before=home().getScrollY();
         long start=android.os.SystemClock.uptimeMillis();
         int[] actions={MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_CANCEL};
-        for (int i=0;i<actions.length;i++) {
-            var e=MotionEvent.obtain(start,start+16L*i,actions[i],area.centerX(),area.centerY()-dp(Math.min(i,2)*24),0);
-            try { host.dispatchTouchEvent(e); } finally { e.recycle(); }
+        for(int i=0;i<actions.length;i++) {
+            var e=MotionEvent.obtain(start,start+16L*i,actions[i],area.centerX(),area.centerY()-dp(Math.min(i,2)*36),0);
+            try {host.dispatchTouchEvent(e);} finally {e.recycle();}
         }
-        check(holder(3).getTop()<=before-dp(8),"queue target blocked list drag");
+        check(home().getScrollY()>before+dp(12),"drag blocked");
     }
-    private int step,initialTop,bindings;
-    private View marker;
-    private void next() {
+    private void next(){
         handler.postDelayed(()->{
-            try {
-                System.out.println("step "+step+"  first="+((LinearLayoutManager)list.getLayoutManager()).findFirstVisibleItemPosition()
-                        +"  card="+(card()==null?"--":card().getHeight()));
-                runStep(step++);
-            } catch (Throwable failure) { fail(failure); }
-        },300);
+            try {System.out.println("step "+step);runStep(step++);}
+            catch(Throwable failure){fail(failure);}
+        },320);
     }
     private void runStep(int n) throws Exception {
+        var config=Yinli.INSTANCE.config;
         switch(n) {
             case 0 -> {
-                checkPlayback("暂停");check(HostQueue.reads==0,"eager queue");capture("native");
-                tapSong();check(opened==1,"player");toggle();
+                sample(false);capture("home-light");check(Yinli.INSTANCE.current.getKey().isEmpty(),"requires a song");
+                check(HostViewsKt.findMinibarQueue(minibar)==queue,"missing native queue");
+                queue.callOnClick();mini.callOnClick();check(full==1 && opened==1,"native player");
+                list.resetCounters();drawn=0;baseline=layouts;prior=button("沿海慢车，南岸");
+                for(int i=0;i<20;i++)feed.navigationChanged();
             }
             case 1 -> {
-                checkCard();check(card().getExpanded() && HostQueue.reads==1 && details().getChildCount()==5,"preview");
-                capture("expanded");((ViewGroup)details().getChildAt(4)).getChildAt(1).callOnClick();
-                check(full==1,"full queue");
+                check(layouts==baseline && prior==button("沿海慢车，南岸"),"layout loop or duplicate binding");
+                for(int i=0;i<8;i++){
+                    host.forceLayout();frame.forceLayout();main.forceLayout();pager.forceLayout();list.forceLayout();
+                    ((View)main.getParent()).forceLayout();HomeSmoke.layout(host,width,height);draw();
+                }
+                drag(prior);home().scrollTo(0,0);skin(true);
             }
-            case 2 -> { checkCard();check(!card().getExpanded(),"close preview");tab(1); }
-            case 3 -> { check(card()==null,"card in profile");tab(0); }
-            case 4 -> { checkCard();search.callOnClick(); }
-            case 5 -> { check(searchClicks==1 && card()==null,"search");desktop(true); }
-            case 6 -> { checkCard();holder(3).callOnClick(); }
-            case 7 -> { check(dailyClicks==1 && card()==null,"daily");desktop(true); }
-            case 8 -> {
-                checkCard();System.out.println("PASS offscreen RecyclerView mount, player and queue targets, profile, search and daily");
-                pager.scrollTo(pager.getWidth(),0);
+            case 2 -> {
+                sample(false);capture("home-dark");check(songs==0,"drag dispatched a song");
+                check(list.measures==0 && list.layouts==0 && list.draws==0 && drawn==9,"native feed work behind panel");
+                System.out.println("PASS home single render, 9 panel frames, native measure=0 layout=0 draw=0, drag and skin");
+                skin(false);width=310;host.requestLayout();
             }
-            case 9 -> { check(card()==null,"offscreen category");pager.scrollTo(0,0); }
-            case 10 -> { checkCard();list.scrollBy(0,dp(25)); }
-            case 11 -> { checkCard();check(holder(1)==null,"refresh still present");list.scrollBy(0,dp(1300)); }
-            case 12 -> { check(holder(2)==null && recycled>0,"header not recycled");list.scrollToPosition(0); }
-            case 13 -> { checkCard();bindings=binds;list.getAdapter().notifyDataSetChanged(); }
-            case 14 -> {
-                checkCard();check(binds>bindings,"no rebind");
-                System.out.println("PASS offscreen RecyclerView category, partial scroll, header recycle, return and data rebind");
-                HostQueue.hold=new CountDownLatch(1);toggle();
+            case 3 -> {capture("home-compact");width=390;host.requestLayout();}
+            case 4 -> {home();tab(1);}
+            case 5 -> {nativePage();tab(0);}
+            case 6 -> {home();search.callOnClick();}
+            case 7 -> {nativePage();check(searches==1,"search not dispatched");desktop(true);}
+            case 8 -> {tap("每日推荐");}
+            case 9 -> {nativePage();check(daily==1,"daily");desktop(true);}
+            case 10 -> {tap("最近播放");}
+            case 11 -> {nativePage();check(profile==1,"history");desktop(true);}
+            case 12 -> {tap("本地音乐");}
+            case 13 -> {nativePage();check(profile==2,"local");desktop(true);}
+            case 14 -> {tap("收藏");}
+            case 15 -> {
+                nativePage();check(profile==3 && songs==0,"collection dispatched elsewhere");
+                main.removeViewAt(1);desktop(true);
             }
-            case 15 -> { check(HostQueue.reads==2,"delayed load");tab(1);HostQueue.hold.countDown(); }
-            case 16 -> { check(card()==null,"stale completion");tab(0); }
+            case 16 -> {tap("海岸线以北");}
             case 17 -> {
-                checkCard();check(!card().getExpanded(),"queue reopened");
-                Yinli.INSTANCE.current=new Track();feed.songChanged();
+                nativePage();check(albums==1,"album");desktop(true);
+                System.out.println("PASS host entry dispatch, search, tabs, daily, history, local, collection and fallback album");
             }
-            case 18 -> { check(card()==null,"empty metadata");Yinli.INSTANCE.current=HomeSmoke.song(art);feed.songChanged(); }
-            case 19 -> { checkCard();feed.pause();check(card()==null,"paused");feed.start();feed.start(); }
-            case 20 -> {
-                checkCard();System.out.println("PASS offscreen RecyclerView delayed read, empty song, pause, resume and unique owner");
-                HostQueue.hold=new CountDownLatch(1);toggle();
+            case 18 -> {tap("沿海慢车，南岸");tap("沿海慢车，南岸");check(songs==1,"duplicate play");}
+            case 19 -> {
+                prior=button("沿海慢车，南岸");pager.scrollTo(dp(60),0);prior.callOnClick();
+                check(songs==1,"dispatch during swipe");
             }
+            case 20 -> {nativePage();pager.scrollTo(0,0);}
             case 21 -> {
-                check(HostQueue.reads==3,"category load");pager.scrollTo(dp(12),0);
-                pager.scrollTo(0,0);HostQueue.hold.countDown();
+                home();prior.callOnClick();check(songs==1,"stale listener");
+                previous=binds;list.getAdapter().notifyDataSetChanged();host.requestLayout();
             }
             case 22 -> {
-                checkCard();check(!card().getExpanded(),"late result after cancelled swipe");
-                marker=tips().getChildAt(0);marker.getLayoutParams().height=dp(36);marker.setVisibility(View.VISIBLE);
+                home();check(binds>previous,"QQ did not rebind");
+                var old=button("沿海慢车，南岸");var item=(ViewGroup)((ViewGroup)holder(5)).getChildAt(0);
+                ((TextView)item.getChildAt(1)).setText("新的曲目");old.callOnClick();check(songs==1,"stale title");
             }
             case 23 -> {
-                checkCard();check(card().getTop()>=dp(36),"native tips overlap");
-                tips().removeView(marker);
+                button("新的曲目，南岸");var item=(ViewGroup)((ViewGroup)holder(5)).getChildAt(0);
+                item.setEnabled(false);tap("新的曲目，南岸");check(songs==1,"disabled row");item.setEnabled(true);
+                config.put("homeSections","推荐歌曲,快捷入口").put("homeSongCount",2);feed.navigationChanged();
             }
             case 24 -> {
-                check(card()==null && tips().getChildCount()==0,"missing marker");
-                marker.setVisibility(View.GONE);tips().addView(marker);
+                button("新的曲目，南岸");button("每日推荐");check(HomeSmoke.action(home(),"海岸线以北")==null &&
+                        HomeSmoke.action(home(),"夜晚的船，远岛")==null,"config not applied");
+                var body=(ViewGroup)home().getChildAt(0);check(((TextView)body.getChildAt(1)).getText().toString().equals("推荐歌曲"),"wrong section order");
+                config.remove("homeSections");config.remove("homeSongCount");feed.navigationChanged();
+                System.out.println("PASS category swipe, rebind, stale or disabled actions, one dispatch and settings");
             }
-            case 25 -> { checkCard();holder(2).getLayoutParams().height=dp(41);holder(2).requestLayout(); }
-            case 26 -> {
-                check(card()==null && holder(2).getHeight()==dp(41),"host fixed height changed");
-                holder(2).getLayoutParams().height=-2;holder(2).requestLayout();
-            }
-            case 27 -> { checkCard();dragFromQueue(); }
-            case 28 -> {
-                checkCard();check(!card().getExpanded() && HostQueue.reads==3 && opened==1,"drag triggered click");
-                list.scrollToPosition(0);
-            }
-            case 29 -> {
-                checkPlayback("暂停");showPlaying(false);
-                check(HostViewsKt.findMinibarPlayback(minibar).getButton()==miniPlay,"missing native play button");
-                playButton().callOnClick();
-                check(plays==0 && pauses==0,"stale action reversed playback");
-            }
-            case 30 -> {
-                checkPlayback("播放");playButton().callOnClick();check(plays==1,"play not sent");
-            }
-            case 31 -> {
-                checkPlayback("暂停");miniPlay.setVisibility(View.VISIBLE);
-                check(HostViewsKt.findMinibarPlayback(minibar)==null,"ambiguous playback");
-                playButton().callOnClick();check(plays==1 && pauses==0,"ambiguous action dispatched");
-            }
-            case 32 -> {
-                checkPlayback(null);miniPlay.setEnabled(false);
-                check(HostViewsKt.findMinibarPlayback(minibar)==null,"disabled duplicate ignored");
-                miniPlay.setEnabled(true);showPlaying(true);miniPause.setContentDescription("暂停播放");
-            }
-            case 33 -> {
-                checkPlayback("暂停");playButton().callOnClick();playButton().callOnClick();
-                check(pauses==1 && plays==1,"duplicate pause");
-            }
-            case 34 -> {
-                checkPlayback("暂停");showPlaying(false); // The host confirms the command later.
-                var parent=(View)miniPlay.getParent();parent.setAlpha(.4f);
-                check(HostViewsKt.findMinibarPlayback(minibar)==null,"faded slot");parent.setAlpha(1f);
-                miniPlay.setEnabled(false);check(HostViewsKt.findMinibarPlayback(minibar)==null,"disabled action");miniPlay.setEnabled(true);
-                miniPlay.setTranslationX(-dp(150));check(HostViewsKt.findMinibarPlayback(minibar)==null,"left icon");miniPlay.setTranslationX(0);
-            }
-            case 35 -> {
-                checkPlayback("播放");windowWidth=310;host.requestLayout();
-            }
-            case 36 -> {
-                checkPlayback(null);check(queueButton().isShown(),"narrow queue hidden");windowWidth=390;host.requestLayout();
-                System.out.println("PASS offscreen RecyclerView guarded playback, duplicate tap, delayed host state, skin transition and narrow window");
-            }
-            case 37 -> {
-                checkPlayback("播放");check(HostViewsKt.findMinibarQueue(minibar)==queue,"queue description");
-                queue.setAlpha(.3f);check(HostViewsKt.findMinibarQueue(minibar)==null,"faded queue");queue.setAlpha(1f);
-                queue.setContentDescription("播放列表");check(HostViewsKt.findMinibarQueue(minibar)==queue,"old queue alias");
-                miniPlay.setContentDescription("歌曲队列");check(HostViewsKt.findMinibarQueue(minibar)==null,"duplicate queue");
-                miniPlay.setContentDescription("播放");queue.setContentDescription("歌曲队列");toggle();
-            }
-            case 38 -> {
-                checkCard();check(HostQueue.reads==4 && details().getChildCount()==5,"open for refresh");
-                expandedBottom=holder(3).getTop();oldRow=details().getChildAt(1);
-                oldRefresh=((ViewGroup)details().getChildAt(4)).getChildAt(0);
-                HostQueue.hold=new CountDownLatch(1);oldRefresh.callOnClick();oldRefresh.callOnClick();
-            }
-            case 39 -> {
-                checkCard();check(HostQueue.reads==5 && holder(3).getTop()==expandedBottom,"refresh jump or duplicate read");
-                check(details().getChildAt(1)==oldRow && !oldRow.isEnabled() && !oldRefresh.isEnabled(),"old queue active");
-                HostQueue.hold.countDown();
-            }
-            case 40 -> {
-                checkCard();check(holder(3).getTop()==expandedBottom && oldRow.getParent()==null && details().getChildAt(1).isEnabled(),"refresh did not replace rows");
-                oldRefresh.callOnClick();HostQueue.hold=new CountDownLatch(1);
-                ((ViewGroup)details().getChildAt(4)).getChildAt(0).callOnClick();
-            }
-            case 41 -> {
-                check(HostQueue.reads==6,"second refresh");
-                Yinli.INSTANCE.current=new Track("d","风经过街角","山谷计划","",0L,"",null,0,List.of(),"","风经过街角","山谷计划");
-                playButton().callOnClick();check(plays==1,"playback after track change");
-                feed.songChanged();HostQueue.hold.countDown();
-            }
+            case 25 -> {home().scrollTo(0,dp(85));check(home().getScrollY()>0,"no scroll");previous=home().getScrollY();feed.pause();}
+            case 26 -> {nativePage();feed.start();feed.start();}
+            case 27 -> {check(home().getScrollY()==previous,"scroll not restored");tap("完整推荐");}
+            case 28 -> {nativePage();sample(true);draw();check(list.draws>0,"no native rendering");list.scrollBy(0,dp(1800));}
+            case 29 -> {nativePage();check(recycled>0 && holder(2)==null,"header not recycled");list.scrollToPosition(0);}
+            case 30 -> {nativePage();check(holder(2)!=null,"no native refresh");tab(1);}
+            case 31 -> {nativePage();tab(0);}
+            case 32 -> {home();check(home().getScrollY()==0,"native mode retained old position");list.setVisibility(View.VISIBLE);draw();}
+            case 33 -> {nativePage();feed.pause();feed.start();System.out.println("PASS scroll restoration, full recommendations, recycling, tab return, host reveals original");}
+            case 34 -> {home();frame.setMeasureAllChildren(true);host.requestLayout();}
+            case 35 -> {nativePage();frame.setMeasureAllChildren(false);host.requestLayout();}
+            case 36 -> {home();list.setVisibility(View.INVISIBLE);draw();}
+            case 37 -> {check(panel()==null && list.getVisibility()==View.INVISIBLE,"changed host visibility");list.setVisibility(View.VISIBLE);tab(1);}
+            case 38 -> {nativePage();tab(0);}
+            case 39 -> {home();frame.removeView(list);}
+            case 40 -> {check(panel()==null && list.getVisibility()==View.VISIBLE,"orphan or hidden recycler");frame.addView(list,-1,-1);}
+            case 41 -> {home();feed.close();feed.start();}
             case 42 -> {
-                checkCard();check(!card().getExpanded() && cover().getDrawable()==null && !art.isRecycled(),"stale rows or cover");
-                check(controls().getChildAt(0).getContentDescription().toString().contains("风经过街角"),"old track title");
-                Yinli.INSTANCE.current=HomeSmoke.song(art);feed.songChanged();
-            }
-            case 43 -> {
-                checkCard();check(((android.graphics.drawable.BitmapDrawable)cover().getDrawable()).getBitmap()==art,"art not rebound");
-                System.out.println("PASS offscreen RecyclerView queue aliases, disabled rows, stable refresh, song switch and artwork rebind");
-                layoutsBeforeExternal=layouts;showPlaying(true);
-                check(!host.isLayoutRequested() && !dirty,"fixture forced a layout when changing visibility");
-            }
-            case 44 -> {
-                checkPlayback("暂停");check(plays==1 && pauses==1,"external state triggered a command");
-                check(layouts-layoutsBeforeExternal<=2,"layout loop");
-                ((View)miniPause.getParent()).setEnabled(false);
-            }
-            case 45 -> {
-                checkPlayback(null);check(HostViewsKt.findMinibarPlayback(minibar)==null,"disabled host slot");
-                ((View)miniPause.getParent()).setEnabled(true);
-            }
-            case 46 -> {
-                checkPlayback("暂停");check(HostQueue.reads==6,"playback state polled queue");
-                System.out.println("PASS offscreen RecyclerView external state without layout, disabled container and recovery");
-                feed.close();showPlaying(false);
-            }
-            case 47 -> {
-                check(card()==null && holder(2).getHeight()==0 && holder(3).getTop()==initialTop,"header not restored");
-                check(tips().getChildAt(0)==marker && HostQueue.reads==6 && plays==1 && pauses==1 && full==1,"host state changed");
-                System.out.println("PASS offscreen RecyclerView cancelled swipe, native tips, replacement, fixed height, touch drag and teardown");
+                nativePage();sample(true);draw();check(opened==1 && full==1 && songs==1 && daily==1 && profile==3 && searches==1 && albums==1,"side effects");
+                check(holder(2).getHeight()==0 && holder(3).getTop()==dp(46),"native header altered");
+                System.out.println("PASS bottom sampler and frost, blocked in home, no retained bitmap, other windows and restoration");
+                System.out.println("PASS unsafe frame, host invisibility, removal, reattach and terminal close");
                 System.exit(0);return;
             }
             default -> throw new AssertionError("unexpected step");
         }
         next();
     }
-    private static void fail(Throwable e) { e.printStackTrace(System.out);System.exit(1); }
-    public static void main(String[] args) {
-        try {
-            new RecyclerHome().start(LyricsSmoke.testContext(),new File(args[0]));
-            Looper.loop();
-        } catch (Throwable e) { fail(e); }
+    private static void fail(Throwable e){e.printStackTrace(System.out);System.exit(1);}
+    public static void main(String[] args){
+        try {new RecyclerHome().start(LyricsSmoke.testContext(),new File(args[0]));Looper.loop();}
+        catch(Throwable e){fail(e);}
     }
 }

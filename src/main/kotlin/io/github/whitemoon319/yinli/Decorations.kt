@@ -28,21 +28,23 @@ internal class Frost(val target: View, private val radius: Float, private val he
     private var lastDraw=0L
     private val blur = Yinli.config.optInt("blur",4).coerceIn(0,20)
     fun update(source: View?, scrolled: Boolean) {
+        val sampleSource=source?.takeUnless { HomeRendering.active(it) }
+        if (sampleSource==null && image!=null) { image=null;invalidateSelf() }
         val now = SystemClock.uptimeMillis()
         if (active == scrolled && (now < next || headerMode && !scrolled)) return
         active = scrolled
         next = now + if (Yinli.enabled("eco")) 330 else 120
         val bg = if (dark) 0xff19191c.toInt() else 0xfffafafa.toInt()
         if (!headerMode) tint = custom ?: if (Yinli.enabled("dynamic")) mix(bg, Yinli.track.accent, if (dark) .125f else .07f) else bg
-        if (source != null && scrolled && target.width > 0 && target.height > 0 && source !== target) runCatching {
+        if (sampleSource != null && scrolled && target.width > 0 && target.height > 0 && sampleSource !== target) runCatching {
             val scale = (6 + blur * 2).coerceIn(if (headerMode) 24 else 6,38)
             val w = (target.width/scale).coerceAtLeast(2); val h = (target.height/scale).coerceAtLeast(2)
             val sample = image?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w,h, Bitmap.Config.ARGB_8888)
-            target.getLocationOnScreen(a); source.getLocationOnScreen(b)
+            target.getLocationOnScreen(a); sampleSource.getLocationOnScreen(b)
             val c = Canvas(sample); sample.eraseColor(tint)
             c.scale(w.toFloat()/target.width, h.toFloat()/target.height)
             c.translate((b[0]-a[0]).toFloat(),(b[1]-a[1]).toFloat())
-            source.draw(c); image = sample
+            sampleSource.draw(c); image = sample
         }.onFailure { image = null }
         invalidateSelf()
     }
