@@ -35,6 +35,11 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private var commandPending=false
     @Volatile private var uiSession=0
     private var wide=false
+    private var fullLyrics=false
+    private var allowStage=true
+    private val fullButton=Glyph(act,"全屏").apply { visibility=GONE;contentDescription="全屏歌词" }
+    private val floating=FloatingTransport(act,::invoke,::leaveFull)
+    private val showingWords get()=wide || lyrics
     private var priorOrientation:Int?=null
     private var lastOrientation:Int?=null
     private val backdrop = ImageView(act).apply { scaleType=ImageView.ScaleType.CENTER_CROP; setRenderEffect(RenderEffect.createBlurEffect(dp(48).toFloat(),dp(48).toFloat(),Shader.TileMode.CLAMP)) }
@@ -58,7 +63,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private var held=false
     private var holdStart=0L
     private val holdSeek=Runnable {
-        if (canPage && !paging && !lyrics && options.enabled("seek") && duration>0) {
+        if (canPage && !paging && (wide || !lyrics) && options.enabled("seek") && duration>0) {
             held=true;holdStart=current;artwork.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);tip.text=clock(current)
         }
     }
@@ -124,33 +129,84 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             lastOrientation=target
         }.onFailure { GlassLog.w("orientation ${it.javaClass.simpleName}") }
     }
+    private fun scene() {
+        val stageOnly=wide && lyricPane.stageOnly
+        val full=wide && (stageOnly || fullLyrics)
+        body.display(wide,lyrics,fullLyrics,stageOnly)
+        floating.visibility=if (full) VISIBLE else GONE
+        // Both Folia renderers paint an opaque scene. Stop the full-size blur behind it.
+        backdrop.visibility=if (stageOnly) GONE else VISIBLE
+        wash.visibility=backdrop.visibility
+        if (!stageOnly && showingWords && active) words.update(song.lines,current,playing)
+    }
     private fun updateLayout() {
         val pad=rootWindowInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val left=dp(19)+(pad?.left ?: 0)
         val right=dp(19)+(pad?.right ?: 0)
+        val wasWide=wide
         wide=width>height && width-left-right>=dp(300)
-        body.setPadding(left,(pad?.top ?: dp(40))+dp(2),right,(pad?.bottom ?: dp(15))+dp(if (wide) 5 else 23))
-        val compact=lyrics || wide
-        // Keep the title in the right pane in landscape, including the lyrics view.
-        details.visibility=if (lyrics && !wide) GONE else VISIBLE
+        if (wasWide!=wide) {
+            allowStage=true;fullLyrics=false
+            stage.animate().cancel();stage.alpha=1f;stage.translationX=0f
+            lyricPane.animate().cancel();lyricPane.alpha=1f;lyricPane.translationX=0f
+            removeCallbacks(holdSeek);canPage=false;paging=false;held=false
+            words.stop()
+            if (wide) Yinli.requestCurrent()
+        }
+        val top=(pad?.top ?: dp(40))+dp(2)
+        val bottom=(pad?.bottom ?: dp(15))+dp(if (wide) 5 else 23)
+        body.setPadding(left,top,right,bottom)
+        val lp=floating.layoutParams as LayoutParams
+        lp.setMargins(left,top+dp(6),right,bottom+dp(8));floating.layoutParams=lp
+        val compact=showingWords
         mini.visibility=if (lyrics && !wide) VISIBLE else GONE
         mode.visibility=if (mini.visibility==VISIBLE) GONE else VISIBLE
+        fullButton.visibility=if (wide) VISIBLE else GONE
         card.background=if (lyrics && !wide) null else glass(32,0x2effffff,0x46ffffff)
-        val x=dp(if (compact) 5 else 13); val y=dp(if (compact) 1 else 10)
+        val x=dp(if (compact) 5 else 13);val y=dp(if (compact) 1 else 10)
         card.setPadding(x,y,x,y)
         row.layoutParams=row.layoutParams.apply { height=dp(if (wide) 54 else if (lyrics) 62 else 78) }
         title.textSize=if (wide) 20f else 24f
-        hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(350))) GONE else VISIBLE
+        hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(450))) GONE else VISIBLE
+        artwork.contentDescription=if (wide) "封面，轻点全屏歌词" else "封面，轻点查看歌词"
         for (i in 0 until row.childCount) {
             val button=row.getChildAt(i) as? Glyph ?: continue
             button.compact=compact;button.invalidate()
+        }
+        lyricPane.presentation(wide,showingWords && (!wide || allowStage))
+        scene()
+    }
+    override fun onLayout(changed:Boolean,left:Int,top:Int,right:Int,bottom:Int) {
+        super.onLayout(changed,left,top,right,bottom)
+        if (floating.visibility==VISIBLE) {
+            val lp=floating.layoutParams as LayoutParams
+            floating.fit(width-lp.leftMargin-lp.rightMargin,height-lp.topMargin-lp.bottomMargin)
         }
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
         super.onSizeChanged(w,h,oldw,oldh)
         post { if (isAttachedToWindow) updateLayout() }
     }
-    fun back() { if (lyrics) displayLyrics(false) else collapse() }
+    private fun focusLyrics() {
+        if (!wide) return
+        fullLyrics=true;allowStage=false
+        lyricPane.presentation(true,false);scene()
+    }
+    private fun leaveFull() {
+        fullLyrics=false;allowStage=false
+        lyricPane.presentation(true,false);scene()
+    }
+    private fun tryStage() {
+        words.stop();fullLyrics=false;allowStage=true
+        lyricPane.reset();lyricPane.presentation(wide,true);scene()
+    }
+    fun back() {
+        when {
+            wide && (fullLyrics || lyricPane.stageOnly) -> leaveFull()
+            !wide && lyrics -> displayLyrics(false)
+            else -> collapse()
+        }
+    }
     private fun label(s:String, size:Int, a:Int, heavy:Boolean=false) = TextView(act).apply {
         text = s; textSize = size.toFloat(); setTextColor(alpha(Color.WHITE,a)); setSingleLine(true); ellipsize=TextUtils.TruncateAt.END
         typeface = Typeface.create(Typeface.DEFAULT, if (heavy) 650 else 450,false); includeFontPadding=false
@@ -164,7 +220,9 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     init {
         isClickable=true; setBackgroundColor(0xff0f141a.toInt())
         addView(backdrop,-1,-1); addView(wash,-1,-1); addView(body,-1,-1)
-        body.header=header;body.stage=stage;body.details=details;body.controls=card
+        addView(floating,LayoutParams(-2,-2,Gravity.LEFT or Gravity.TOP))
+        body.header=header;body.stage=stage;body.lyrics=lyricPane;body.details=details;body.controls=card
+        lyricPane.onStageChanged=::scene
         body.item(header,-1,dp(62))
         header.item(Glyph(act,"收起").apply { setOnClickListener { back() } },dp(43),dp(46))
         header.item(mode,0,-1,1f)
@@ -175,11 +233,17 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         miniCover.setOnClickListener { displayLyrics(false) }
         caption.setOnLongClickListener { action { editSong() };true }
         if ("收藏" in selectedActions) { mini.item(miniLike,dp(41),dp(46)); miniLike.setOnClickListener { invoke("收藏") } }
+        fullButton.setOnClickListener { focusLyrics() }
+        header.item(fullButton,dp(43),dp(46))
         header.item(Glyph(act,"更多").apply {
             contentDescription="播放选项"
             setOnClickListener {
                 val names=buildList {
-                    if (lyrics) {
+                    if (showingWords) {
+                        if (wide) {
+                            add("全屏歌词")
+                            if (words.style.renderer!=null) add("全屏舞台")
+                        }
                         add("歌词样式 · ${words.style.title}")
                         if (song.lines.isNotEmpty()) add(if (words.reading) "回到当前歌词" else "浏览全部歌词")
                     }
@@ -192,6 +256,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 menu(song.title.ifBlank { "播放选项" },names) { i ->
                     when(names[i]) {
                         "浏览全部歌词", "回到当前歌词" -> words.toggleReading()
+                        "全屏歌词" -> focusLyrics()
+                        "全屏舞台" -> tryStage()
                         "切换横屏" -> orient(2)
                         "切换竖屏" -> orient(3)
                         "编辑歌曲信息" -> editSong()
@@ -200,7 +266,10 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                         "切回原生播放页" -> nativePage()
                         else -> menu("本次播放页的歌词样式",LyricStyle.entries.map {
                             (if (it==words.style) "✓  " else "")+it.title+"   ·   "+it.detail
-                        }) { words.switchStyle(LyricStyle.entries[it]) }
+                        }) {
+                            words.switchStyle(LyricStyle.entries[it])
+                            if (wide) { words.stop();allowStage=true;lyricPane.presentation(true,true) }
+                        }
                     }
                 }
             }
@@ -208,9 +277,9 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         body.item(stage,-1,0,1f)
         stage.addView(label("♫",72,120,true).apply { gravity=Gravity.CENTER },-1,-1)
         stage.addView(artwork,LayoutParams(0,0,Gravity.CENTER))
-        stage.addView(lyricPane,-1,-1)
+        body.item(lyricPane,-1,0,1f)
         stage.addOnLayoutChangeListener { v,_,_,_,_,_,_,_,_ ->
-            val side = (minOf(v.width-dp(26),v.height-dp(34))).coerceAtLeast(0)
+            val side = (minOf(v.width-dp(26),v.height-dp(if (wide) 8 else 34))).coerceAtLeast(0)
             if (side != artwork.layoutParams.width) artwork.layoutParams = LayoutParams(side,side,Gravity.CENTER)
         }
         body.item(details,-1,dp(103)); details.item(info,0,-1,1f)
@@ -242,11 +311,11 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             override fun onProgressChanged(v:SeekBar,value:Int,fromUser:Boolean) { if (fromUser) { preview = value * duration / v.max; tip.text=clock(preview ?: 0) } }
             override fun onStopTrackingTouch(v:SeekBar) { thumbDown=false; preview?.let(::jump); clearPreview() }
         })
-        artwork.setOnClickListener { displayLyrics(true) }
+        artwork.setOnClickListener { if (wide) focusLyrics() else displayLyrics(true) }
         val gestures = GestureDetector(act,object:GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e:MotionEvent)=true
             override fun onSingleTapUp(e:MotionEvent):Boolean { if (!options.enabled("doubleLike") && !held) artwork.performClick(); return true }
-            override fun onSingleTapConfirmed(e:MotionEvent):Boolean { if (options.enabled("doubleLike") && !held && !lyrics) artwork.performClick(); return true }
+            override fun onSingleTapConfirmed(e:MotionEvent):Boolean { if (options.enabled("doubleLike") && !held && (!lyrics || wide)) artwork.performClick(); return true }
             override fun onDoubleTap(e:MotionEvent):Boolean {
                 if (options.enabled("doubleLike")) {
                     val key=song.key
@@ -271,8 +340,10 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         if (action==MotionEvent.ACTION_DOWN) {
             startX=e.x;startY=e.y;held=false;moving=false;paging=false
             val y=e.y-body.top-stage.top
-            canPage=y>=0 && y<stage.height && e.x-body.left in stage.left.toFloat()..stage.right.toFloat()
-            if (canPage && !lyrics && y>=artwork.top && y<artwork.bottom && options.enabled("seek")) postDelayed(holdSeek,380)
+            val area=if (!wide && lyrics) lyricPane else stage
+            canPage=area.visibility==VISIBLE && e.y-body.top in area.top.toFloat()..area.bottom.toFloat() &&
+                e.x-body.left in area.left.toFloat()..area.right.toFloat()
+            if (canPage && (wide || !lyrics) && y>=artwork.top && y<artwork.bottom && e.x-stage.left in artwork.left.toFloat()..artwork.right.toFloat() && options.enabled("seek")) postDelayed(holdSeek,380)
         }
         if (canPage) {
             val dx=e.x-startX; val dy=e.y-startY
@@ -280,7 +351,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 if (!held && (abs(dx)>dp(9)||abs(dy)>dp(9))) removeCallbacks(holdSeek)
                 if (!held && !paging && abs(dy)>dp(14) && abs(dy)>abs(dx)) canPage=false
                 val enter=if (lyrics) dx else -dx
-                if (!paging && (held || (enter>dp(15) && abs(dx)>abs(dy)*1.35f))) {
+                if (!paging && (held || (!wide && enter>dp(15) && abs(dx)>abs(dy)*1.35f))) {
                     val cancel=MotionEvent.obtain(e);cancel.action=MotionEvent.ACTION_CANCEL
                     try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
                     paging=true
@@ -291,7 +362,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                         val value=(holdStart + dx * minOf(duration,120000L)/width.coerceAtLeast(1)).toLong().coerceIn(0,duration)
                         preview=value;tip.text=clock(value);seek.progress=(value*seek.max/duration.coerceAtLeast(1L)).toInt()
                     } else {
-                        stage.translationX=dx*.32f; stage.alpha=(1f-abs(dx)/width*.8f).coerceAtLeast(.46f)
+                        val area=if (lyrics) lyricPane else stage
+                        area.translationX=dx*.32f;area.alpha=(1f-abs(dx)/width*.8f).coerceAtLeast(.46f)
                     }
                     return true
                 }
@@ -307,7 +379,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                             try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
                         }
                     } else if (action==MotionEvent.ACTION_UP && (if (lyrics) dx else -dx)>dp(46)) displayLyrics(!lyrics)
-                    else stage.animate().translationX(0f).alpha(1f).setDuration(160).start()
+                    else (if (lyrics) lyricPane else stage).animate().translationX(0f).alpha(1f).setDuration(160).start()
                     paging=false;return true
                 }
             }
@@ -663,16 +735,19 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         }.start()
     }
     private fun displayLyrics(show:Boolean) {
-        if (lyrics==show) return
+        if (wide || lyrics==show) return
         lyrics=show
         stage.animate().cancel()
-        artwork.visibility=if (show) INVISIBLE else VISIBLE;stage.getChildAt(0).visibility=artwork.visibility
-        lyricPane.visibility=if (show) VISIBLE else GONE
-        updateLayout()
-        if (show) { Yinli.requestCurrent(); words.stop();words.post { words.update(song.lines,current,playing);words.invalidate() } }
-        else { words.stop();lyricPane.reset() }
-        stage.alpha=.12f;stage.translationX=dp(if(show) 36 else -36).toFloat()
-        stage.animate().translationX(0f).alpha(1f).setDuration(255).setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+        lyricPane.animate().cancel();lyricPane.alpha=1f;lyricPane.translationX=0f
+        stage.alpha=1f;stage.translationX=0f
+        words.stop();updateLayout()
+        if (show) {
+            Yinli.requestCurrent()
+            words.post { if (showingWords && active) { words.update(song.lines,current,playing);words.invalidate() } }
+        }
+        val arriving=if (show) lyricPane else stage
+        arriving.alpha=.12f;arriving.translationX=dp(if(show) 36 else -36).toFloat()
+        arriving.animate().translationX(0f).alpha(1f).setDuration(255).setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
     }
     private fun jump(time:Long) {
         if (duration<=0 || nativeSeek?.isEnabled==false) { toast("此歌曲暂不支持定位");return }
@@ -721,9 +796,9 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         artist.text=song.artist
         miniTitle.text=title.text;miniArtist.text=artist.text
         mode.text=song.album.ifBlank { "正在播放" }
-        hint.text=song.audio;hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(350))) GONE else VISIBLE
+        hint.text=song.audio;hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(450))) GONE else VISIBLE
         words.status=song.lyricsStatus
-        if (lyrics) words.update(song.lines,current,playing)
+        if (showingWords && !lyricPane.stageOnly) words.update(song.lines,current,playing)
     }
     private fun sync(now:Long) {
         if (inFlight || now < readAt || now < waitSeek) return
@@ -751,7 +826,9 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 val wasPlaying=playing
                 playing=session?.playing ?: (lastPos>=0 && value!=lastPos)
                 if (session?.liked!=null && session.liked!=likedNow) updateLike(session.liked)
-                if (playing!=wasPlaying || lastPos<0) playingButton.setStatus(playing)
+                if (playing!=wasPlaying || lastPos<0) {
+                    playingButton.setStatus(playing);floating.play.setStatus(playing)
+                }
                 if (lastPos<0 || !playing || !wasPlaying || abs(value-current)>530L) {
                     current=value;correction=0f;lastClock=stamp
                 } else {
@@ -777,8 +854,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 lastClock=now
                 if (preview==null && !thumbDown && duration>0) seek.progress=(current*seek.max/duration).toInt()
                 if (current/1000!=previousSecond) { previousSecond=current/1000; leading.text=clock(current);trailing.text=clock(duration) }
-                if (lyrics) {
-                    words.update(song.lines,current,playing && lastPos>=0)
+                if (showingWords) {
+                    if (!lyricPane.stageOnly) words.update(song.lines,current,playing && lastPos>=0)
                     lyricPane.sync(song,current,if (playing && lastPos>=0 && now-lastTick<1700) rate else 0f)
                 } else if (options.enabled("breathing") && !options.enabled("eco")) {
                     val scale=if (playing) 1f+.014f*sin(now/1450f) else 1f
@@ -787,7 +864,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 when {
                     !playing -> postDelayed(this,160L)
                     options.enabled("eco") -> postDelayed(this,95L)
-                    !lyrics -> postDelayed(this,48L)
+                    lyricPane.stageOnly -> postDelayed(this,80L)
+                    !showingWords -> postDelayed(this,48L)
                     words.reading -> postDelayed(this,100L)
                     words.style.renderer!=null -> postDelayed(this,32L)
                     else -> postOnAnimation(this)
@@ -806,7 +884,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     }
     fun pausePanel() { uiSession++;commandPending=false;active=false; transport.stop(); removeCallbacks(holdSeek); removeCallbacks(tick);words.stop();lyricPane.reset() }
     override fun onDetachedFromWindow() {
-        pausePanel();lyricPane.dispose();sheet?.dismiss();sheet=null;worker.shutdownNow()
+        lyricPane.onStageChanged=null;pausePanel();lyricPane.dispose();sheet?.dismiss();sheet=null;worker.shutdownNow()
         priorOrientation?.let { old -> runCatching {
             if (!act.isDestroyed && !act.isFinishing && act.requestedOrientation==lastOrientation) act.requestedOrientation=old
         } }

@@ -8,7 +8,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 
 /** Own just the recognized content child. QQ keeps the window, dialogs and lifecycle.
- * INVISIBLE preserves layout for compatibility actions but the renderer skips the subtree. */
+ * GONE skips layout and drawing. Already discovered QQ controls stay attached for fallback. */
 internal class HostShell(private val activity: Activity, private val original: View, private val panel: View,
                          private val detach: () -> Unit, private val back: () -> Unit) : ViewTreeObserver.OnPreDrawListener {
     private val parent=activity.findViewById<ViewGroup>(android.R.id.content)
@@ -22,7 +22,7 @@ internal class HostShell(private val activity: Activity, private val original: V
             parent.addView(panel,ViewGroup.LayoutParams(-1,-1))
             attached=true
             original.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            original.visibility=View.INVISIBLE
+            original.visibility=View.GONE
             parent.viewTreeObserver.addOnPreDrawListener(this)
             runCatching {
                 activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY,callback)
@@ -32,7 +32,7 @@ internal class HostShell(private val activity: Activity, private val original: V
     override fun onPreDraw():Boolean {
         if (attached) {
             if (original.parent!==parent || panel.parent!==parent) parent.post { if (attached) detach() }
-            else if (original.visibility==View.VISIBLE) original.visibility=View.INVISIBLE
+            else if (original.visibility!=View.GONE) original.visibility=View.GONE
         }
         return true
     }
@@ -41,7 +41,7 @@ internal class HostShell(private val activity: Activity, private val original: V
         attached=false
         runCatching { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
         if (parent.viewTreeObserver.isAlive) parent.viewTreeObserver.removeOnPreDrawListener(this)
-        if (original.visibility==View.INVISIBLE) original.visibility=visibility
+        if (original.visibility==View.GONE) original.visibility=visibility
         if (original.importantForAccessibility==View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
             original.importantForAccessibility=access
         if (panel.parent===parent) parent.removeView(panel)

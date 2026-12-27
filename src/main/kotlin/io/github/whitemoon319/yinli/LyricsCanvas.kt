@@ -41,6 +41,17 @@ internal class Glyph(ctx:Context,private val idName:String) : View(ctx) {
         c.save(); c.translate((width-box)/2,(height-box)/2); c.scale(box/24,box/24)
         paint.color=Color.WHITE; paint.style=Paint.Style.STROKE; path.rewind()
         when(idName) {
+            "移动" -> {
+                paint.style=Paint.Style.FILL
+                for (x in listOf(9f,15f)) for (y in 6..18 step 6) c.drawCircle(x,y.toFloat(),1.5f,paint)
+            }
+            "分栏" -> { c.drawRoundRect(2.5f,4f,21.5f,20f,3f,3f,paint);c.drawLine(10f,5f,10f,19f,paint) }
+            "全屏" -> {
+                path.moveTo(4f,9f);path.lineTo(4f,4f);path.lineTo(9f,4f)
+                path.moveTo(15f,4f);path.lineTo(20f,4f);path.lineTo(20f,9f)
+                path.moveTo(4f,15f);path.lineTo(4f,20f);path.lineTo(9f,20f)
+                path.moveTo(15f,20f);path.lineTo(20f,20f);path.lineTo(20f,15f)
+            }
             "收起" -> { path.moveTo(4f,9f);path.lineTo(12f,16f);path.lineTo(20f,9f) }
             "播放" -> {
                 paint.style=Paint.Style.FILL;c.drawCircle(12f,12f,11.75f,paint);paint.color=0xff20232a.toInt()
@@ -313,7 +324,8 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         return true
     }
     fun stop() { removeCallbacks(release); dragging=false; browsing=false; reading=false; scrubbing=false; dragUntil=0L; cueBounds.setEmpty() }
-    override fun onDetachedFromWindow() { stop(); nodes.evictAll();super.onDetachedFromWindow() }
+    fun suspendDrawing() { stop();nodes.evictAll() }
+    override fun onDetachedFromWindow() { suspendDrawing();super.onDetachedFromWindow() }
     private fun subText(line:Line):String {
         val parts=ArrayList<String>(2)
         val main=line.text.orEmpty().trim()

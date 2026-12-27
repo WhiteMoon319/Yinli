@@ -99,7 +99,7 @@ private class StageClient(private val ready:()->Unit, private val lost:()->Unit)
     override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean { lost();return true }
 }
 
-/** The native list never goes away. It expands immediately on browsing or a renderer failure. */
+/** Portrait can show a list below the stage. Landscape hands the entire pane to one renderer. */
 internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val options:JSONObject, private val webStill:Boolean=false): FrameLayout(ctx) {
     private var web:WebView?=null
     private var still:FoliaStill?=null
@@ -210,18 +210,36 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
         }
         split(false)
     }
+    var stageOnly=false
+        private set
+    var onStageChanged:(()->Unit)?=null
+    private var landscape=false
+    private var allowStage=true
+    fun presentation(wide:Boolean,allow:Boolean) {
+        if (wide==landscape && allowStage==allow) return
+        landscape=wide;allowStage=allow
+        if (!allow) reset() else split(ready && !words.reading)
+    }
     private fun split(show:Boolean) {
-        val compact=height<dp(350)
-        val stageHeight=min((height*(if (compact) .46f else .56f)).toInt(),height-dp(if(compact) 120 else 185)).coerceAtLeast(0)
         val pane:View?=still ?: web
+        val exclusive=landscape && show && pane!=null
+        val compact=height<dp(350)
+        val stageHeight=if (landscape) LayoutParams.MATCH_PARENT else
+            min((height*(if (compact) .46f else .56f)).toInt(),height-dp(if(compact) 120 else 185)).coerceAtLeast(0)
         if (pane!=null) {
             val params=pane.layoutParams as LayoutParams
-            if (params.height!=stageHeight && stageHeight>0) { params.height=stageHeight;pane.layoutParams=params }
+            if (params.height!=stageHeight && stageHeight!=0) { params.height=stageHeight;pane.layoutParams=params }
             pane.alpha=if (show) 1f else 0f
         }
-        val top=if(show) stageHeight+dp(4) else 0
+        val top=if (show && !landscape) stageHeight+dp(4) else 0
         val p=words.layoutParams as LayoutParams
         if (p.topMargin!=top) { p.topMargin=top;words.layoutParams=p }
+        if (stageOnly!=exclusive) {
+            stageOnly=exclusive
+            if (exclusive) words.suspendDrawing()
+            words.visibility=if (exclusive) GONE else VISIBLE
+            onStageChanged?.invoke()
+        }
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
         super.onSizeChanged(w,h,oldw,oldh)
@@ -324,7 +342,7 @@ internal class FoliaPane(ctx:Context, val words:LyricsCanvas, private val option
     }
     fun sync(track:Track,ms:Long,playRate:Float) {
         val mode=words.style.renderer
-        if (mode==null || track.lines.isEmpty() || height<dp(245) || (!preview && options.enabled("eco"))) {
+        if (!allowStage || mode==null || track.lines.isEmpty() || height<dp(if (landscape) 150 else 245) || (!preview && options.enabled("eco"))) {
             if (web!=null || still!=null || lines!=null || lastPack!=null) reset()
             return
         }
