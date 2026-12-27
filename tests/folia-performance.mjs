@@ -8,7 +8,7 @@ const events=new Map();
 globalThis.addEventListener=(name,handler)=>events.set(name,handler);
 globalThis.requestAnimationFrame=cb=>{frames.set(++key,cb);return key};
 globalThis.cancelAnimationFrame=id=>frames.delete(id);
-await import('../src/main/assets/folia/stage.js');
+await import('../build/folia/runtime/stage.js');
 const stage=window.YinliStage;
 assert.equal(stage.state,'idle');
 assert.throws(()=>stage.select('lumiere'),/No timeline/);
@@ -35,7 +35,7 @@ simulate(60);
 // can run in Node. On-device tests cover real WebGL and the native list.
 const {registerHooks}=await import('node:module');
 const {readFileSync}=await import('node:fs');
-const entry=new URL('../src/main/assets/folia/stage.js',import.meta.url);
+const entry=new URL('../build/folia/runtime/stage.js',import.meta.url);
 const matches=[...readFileSync(entry,'utf8').matchAll(/import\("(\.\/chunk-[A-Z0-9]+\.js)"\)/g)];
 const style=matches.map(m=>new URL(m[1],entry)).find(url=>readFileSync(url,'utf8').includes(' as mount'));
 assert.ok(style);

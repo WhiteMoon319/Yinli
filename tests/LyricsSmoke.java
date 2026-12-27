@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import android.view.View;
 import com.hchen.superlyricapi.model.Line;
 import com.hchen.superlyricapi.model.Word;
 import java.io.*;
@@ -15,11 +16,17 @@ import java.util.zip.*;
 import kotlin.Unit;
 import org.json.JSONObject;
 
-// The isolated process has no QQ Music or LSPosed. Supply just the canvas configuration.
+// Stand-ins for the configuration and track identity in the isolated test process.
 final class Yinli {
     public static final Yinli INSTANCE = new Yinli();
     final JSONObject config = new JSONObject();
     public JSONObject getConfig() { return config; }
+    static Targets discovered;
+    public static Targets targets() { return discovered; }
+    public String identify(Object item) { return ((Track)item).getKey(); }
+    Track current = new Track();
+    public Track getTrack() { return current; }
+    public void nativeCover(Bitmap bitmap) { throw new AssertionError("No artwork in the test session"); }
 }
 
 public final class LyricsSmoke {
@@ -191,32 +198,130 @@ public final class LyricsSmoke {
         reject(()->FoliaInput.INSTANCE.encode("sonnet",Collections.nCopies(1201,plain),4000L,"x","",""));
         System.out.println("PASS Folia input, styles, relative timing, fallback and escaping");
     }
-    // Optional on-device regression. Run with --stage-apk after installing the candidate.
-    private static void stageApk(Context ctx) throws Exception {
-        Context host=new android.content.ContextWrapper(ctx) {
-            @Override public String getPackageName() { return "com.tencent.qqmusic"; }
-            @Override public android.content.ContentResolver getContentResolver() {
-                throw new AssertionError("stage attempted to start SettingsProvider");
-            }
-        };
-        StageAssets files=new StageAssets(host);
-        for (String bad:Arrays.asList("../index.html","stage.js?x","source.zip","/index.html","chunk-ABCD1234.js/.."))
-            check(files.open(bad)==null,"unsafe path: "+bad);
-        int count=0;
-        String path=ctx.getPackageManager().getApplicationInfo("io.github.whitemoon319.yinli",0).publicSourceDir;
-        try(ZipFile apk=new ZipFile(path)) {
-            for(ZipEntry entry:Collections.list(apk.entries())) {
-                String prefix="assets/folia/";
-                if(!entry.getName().startsWith(prefix) || entry.getName().equals(prefix+"source.zip")) continue;
-                String name=entry.getName().substring(prefix.length());
-                try(InputStream actual=files.open(name);InputStream expected=apk.getInputStream(entry)) {
-                    check(actual!=null && Arrays.equals(actual.readAllBytes(),expected.readAllBytes()),"APK asset: "+name);
+    private static void stageArchive(File dir, File pack) throws Exception {
+        File root=new File(dir,"stage");
+        byte[] data=Files.readAllBytes(pack.toPath());
+        try (StageArchive archive=new StageArchive(root)) {
+            check(!archive.prepare(),"missing pack");
+            archive.install(new ByteArrayInputStream(data));
+            for (String bad:Arrays.asList("../index.html","stage.js?x","source.zip","/index.html","chunk-ABCD1234.js/.."))
+                check(archive.open(bad)==null,"unsafe path: "+bad);
+            int count=0;
+            try (ZipFile entries=new ZipFile(pack)) {
+                for(ZipEntry entry:Collections.list(entries.entries())) {
+                    String name=entry.getName();
+                    try(InputStream actual=archive.open(name); InputStream expected=entries.getInputStream(entry)) {
+                        check(actual!=null && Arrays.equals(actual.readAllBytes(),expected.readAllBytes()),"pack asset: "+name);
+                    }
+                    count++;
                 }
-                count++;
             }
+            check(count==FoliaPackSpec.COUNT,"entry count");
+            data[100]^=1;
+            for (int delta:new int[]{-1,0,1}) {
+                try { archive.install(new ByteArrayInputStream(Arrays.copyOf(data,data.length+delta)));throw new AssertionError("untrusted pack"); }
+                catch (IllegalArgumentException expected) { }
+                archive.close();check(archive.prepare(),"last verified pack lost");
+            }
+            archive.delete();check(!archive.prepare(),"delete pack");
+            System.out.println("PASS "+count+" isolated assets, reject corruption and wrong sizes, rollback and removal");
         }
-        check(count>0,"empty stage APK");
-        System.out.println("PASS "+count+" stage assets byte for byte with provider forbidden");
+    }
+    private static void glass() throws Exception {
+        check("#AB10EE".equals(RecordsKt.normalizeGlassColor(" ab10Ee ")),"RGB normalization");
+        for (String bad:Arrays.asList("#000","#FFFFFFFF","#zzzzzz","#-fffff","aabbgg","", "##112233"))
+            check(RecordsKt.normalizeGlassColor(bad)==null,"invalid RGB");
+        check(RecordsKt.glassColor(new JSONObject())==null,"theme fallback");
+        check(RecordsKt.glassColor(new JSONObject().put("glassColor","#101114"))==0xff101114,"dark preset");
+        System.out.println("PASS glass RGB validation and theme fallback");
+    }
+    private static void coverLayers(Context ctx) {
+        android.widget.FrameLayout parent = new android.widget.FrameLayout(ctx);
+        View ring = new View(ctx);
+        android.widget.ImageView vinyl = new android.widget.ImageView(ctx);
+        android.widget.ImageView artwork = new android.widget.ImageView(ctx);
+        android.widget.ImageView touch = new android.widget.ImageView(ctx);
+        for (android.widget.ImageView v : List.of(vinyl, artwork, touch)) {
+            parent.addView(v);
+            v.setImageDrawable(new android.graphics.drawable.ColorDrawable(0xff123456));
+        }
+        parent.addView(ring);
+        ring.layout(0,298,108,406);
+        vinyl.layout(-5,312,115,432);
+        artwork.layout(4,302,104,402);
+        touch.layout(4,302,104,402);
+        touch.setClickable(true);
+        check(HostViewsKt.minibarArtLayer(ring)==artwork,"vinyl or touch overlay treated as cover");
+        artwork.setVisibility(View.GONE);
+        check(HostViewsKt.minibarArtLayer(ring)==null,"missing cover must allow metadata fallback");
+        artwork.setVisibility(View.VISIBLE);
+        touch.setClickable(false);
+        check(HostViewsKt.minibarArtLayer(ring)==null,"ambiguous cover layers");
+        System.out.println("PASS minibar artwork, vinyl, touch overlay and ambiguity");
+    }
+    private static void minibarInk(Context ctx) {
+        android.widget.FrameLayout root = new android.widget.FrameLayout(ctx);
+        android.widget.FrameLayout nested = new android.widget.FrameLayout(ctx);
+        android.widget.TextView title = new android.widget.TextView(ctx);
+        title.setTextColor(0xff222244);
+        android.widget.ImageView cover = new android.widget.ImageView(ctx);
+        android.widget.ImageView heart = new android.widget.ImageView(ctx);
+        android.widget.ImageView play = new android.widget.ImageView(ctx);
+        android.widget.ImageView queue = new android.widget.ImageView(ctx);
+        android.widget.ImageView pause = new android.widget.ImageView(ctx);
+        for (android.widget.ImageView v : List.of(cover,heart,play,queue,pause)) v.setClickable(true);
+        // The compact scene clips the top of a taller control group.
+        android.widget.FrameLayout row = new android.widget.FrameLayout(ctx);
+        root.addView(row);
+        row.addView(title); row.addView(cover); row.addView(heart); row.addView(nested); row.addView(queue);
+        nested.addView(play); nested.addView(pause);
+        root.layout(0,0,748,136); row.layout(0,-298,748,136);
+        title.layout(120,308,450,378); cover.layout(4,302,104,402);
+        heart.layout(512,330,572,390); nested.layout(588,330,648,390); queue.layout(664,330,724,390);
+        play.layout(0,0,60,60); pause.layout(0,0,60,60); pause.setVisibility(View.GONE);
+        play.setImageDrawable(new android.graphics.drawable.ColorDrawable(0xff000000));
+        play.setColorFilter(0xff113355); queue.setBackgroundColor(0xff000000);
+        android.graphics.ColorFilter filter=play.getColorFilter();
+        android.graphics.drawable.Drawable background=queue.getBackground();
+        io.github.whitemoon319.yinli.glass.MinibarInk ink=new io.github.whitemoon319.yinli.glass.MinibarInk();
+        ink.apply(root,0xff101114);
+        check(title.getCurrentTextColor()==0xffffffff && play.getLayerType()==View.LAYER_TYPE_HARDWARE
+                && queue.getLayerType()==View.LAYER_TYPE_HARDWARE,"night foreground and background");
+        check(heart.getLayerType()==View.LAYER_TYPE_NONE && cover.getLayerType()==View.LAYER_TYPE_NONE
+                && pause.getLayerType()==View.LAYER_TYPE_NONE,"skip artwork, heart and invisible controls");
+        pause.setVisibility(View.VISIBLE);
+        ink.apply(root,0xff101114);
+        check(play.getLayerType()==View.LAYER_TYPE_NONE && queue.getLayerType()==View.LAYER_TYPE_NONE,"skin transition");
+        play.setVisibility(View.GONE); ink.apply(root,0xff101114);
+        check(pause.getLayerType()==View.LAYER_TYPE_HARDWARE,"pause replaces play");
+        ink.apply(root,0xfffaf6ed);
+        check(title.getCurrentTextColor()==0xff101317,"warm white");
+        ink.restore();
+        check(title.getCurrentTextColor()==0xff222244 && queue.getLayerType()==View.LAYER_TYPE_NONE
+                && pause.getLayerType()==View.LAYER_TYPE_NONE && play.getColorFilter()==filter
+                && queue.getBackground()==background,"preserve host state");
+        queue.setLayerType(View.LAYER_TYPE_SOFTWARE,null);
+        ink.apply(root,0xff101114); ink.restore();
+        check(queue.getLayerType()==View.LAYER_TYPE_SOFTWARE,"pre-existing layer");
+        System.out.println("PASS minibar dark/light labels, nested icon layers, skin transitions and restore");
+    }
+    private static void layout(Context ctx) {
+        coverLayers(ctx);
+        minibarInk(ctx);
+        PlayerLayout p=new PlayerLayout(ctx);
+        View header=new View(ctx),stage=new View(ctx),details=new View(ctx),controls=new android.widget.LinearLayout(ctx);
+        p.setHeader(header);p.setStage(stage);p.setDetails(details);p.setControls(controls);
+        p.addView(header,-1,HostUiKt.dp(p,62));p.addView(stage,new android.widget.LinearLayout.LayoutParams(-1,0,1));
+        p.addView(details,-1,HostUiKt.dp(p,103));controls.setMinimumHeight(HostUiKt.dp(p,112));p.addView(controls,-1,-2);
+        for (int[] size:new int[][]{{390,820},{820,390},{700,300},{400,328},{390,820}}) {
+            int w=HostUiKt.dp(p,size[0]), h=HostUiKt.dp(p,size[1]);
+            p.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+            p.layout(0,0,w,h);
+            check(controls.getHeight()>0 && controls.getBottom()<=h && stage.getHeight()>0,"bounds "+w+"x"+h+" controls="+controls.getHeight()+" y="+controls.getBottom()+" stage="+stage.getHeight());
+            if (w>h) check(stage.getRight()<controls.getLeft() && header.getBottom()<=details.getTop() && details.getBottom()<=controls.getTop(),"two columns");
+            else check(stage.getBottom()<=details.getTop() && details.getBottom()<=controls.getTop(),"portrait");
+        }
+        System.out.println("PASS portrait, landscape, compact landscape, portrait round trip");
     }
     private static void fullList(Context ctx, File dir) throws Exception {
         JSONObject config=Yinli.INSTANCE.config;
@@ -332,7 +437,13 @@ public final class LyricsSmoke {
                     break;
                 }
             }
-            if (args.length>1 && "--stage-apk".equals(args[1])) stageApk(ctx);
+            glass();layout(ctx);
+            if (Arrays.asList(args).contains("--minibar-gpu")) {
+                if (android.os.Build.VERSION.SDK_INT < 34) throw new IllegalArgumentException("--minibar-gpu requires API 34+");
+                new MinibarRender(ctx).run(dir);
+            }
+            if (Arrays.asList(args).contains("--transport")) TransportSmoke.run(ctx);
+            if (args.length>1 && !args[1].startsWith("--")) stageArchive(dir,new File(args[1]));
             render(ctx,dir);styles(ctx,dir);reducedMotion(ctx);fullList(ctx,dir);
             if (args.length>1 && "--preview".equals(args[1])) preview(ctx,dir);
             System.exit(0);

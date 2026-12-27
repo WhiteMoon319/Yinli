@@ -1,0 +1,214 @@
+package io.github.whitemoon319.yinli;
+
+import android.content.Context;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import java.lang.reflect.Method;
+import java.util.Collections;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import kotlin.Unit;
+
+import static android.media.session.PlaybackState.*;
+import static io.github.whitemoon319.yinli.HostTransport.Result.*;
+
+/** Isolated app_process test. No notification query, audio focus, real player or active session. */
+final class TransportSmoke {
+    private final LinkedBlockingQueue<String> commands = new LinkedBlockingQueue<>();
+    private static final long SEEK = ACTION_SEEK_TO | ACTION_PAUSE;
+    private final Track song = new Track("fixture", "Display title", "Display artist", "", 90000L,
+            "", null, 0, Collections.emptyList(), "", "Test title", "Test artist");
+
+    // Deliberately different names and a non-ordinal reason exercise the discovered
+    // members. No IPC, host class loader or service is used by the fixture.
+    public enum Reason {
+        PANEL(137);
+        public final int code;
+        Reason(int value) { code = value; }
+    }
+    public interface ProcessApi {
+        Track now();
+        long move(long ms, int reason);
+    }
+    public interface ClockApi {
+        long elapsed();
+        long length();
+        float rate();
+    }
+    public static class Env {
+        static ClockApi clock;
+        static ProcessApi active;
+        public static ProcessApi open() { return active; }
+    }
+    private long position;
+    private int lengthReads;
+    private Track live;
+    private boolean failAfterDispatch;
+
+    private Playback player() {
+        Targets found = new Targets();
+        found.playEnvClass = Env.class.getName();
+        found.playEnvMethod = "open";
+        found.playApiClass = ProcessApi.class.getName();
+        found.playSongMethod = "now";
+        found.playSeekMethod = "move";
+        found.seekSourceClass = Reason.class.getName();
+        found.seekSourceField = "PANEL";
+        found.seekValueField = "code";
+        found.serviceHolderClass = Env.class.getName();
+        found.serviceHolderField = "clock";
+        found.serviceApiClass = ClockApi.class.getName();
+        found.serviceTimeMethod = "elapsed";
+        found.serviceDurationMethod = "length";
+        found.serviceSpeedMethod = "rate";
+        position = 15000L;
+        Env.clock = new ClockApi() {
+            public long elapsed() { return position; }
+            public long length() { lengthReads++; return 90000L; }
+            public float rate() { return 1.25f; }
+        };
+        Yinli.discovered = found;
+        live = song;
+        Env.active = new ProcessApi() {
+            public Track now() { return live; }
+            public long move(long ms, int reason) {
+                position = ms;
+                commands.add("ipc="+ms+" reason="+reason);
+                if (failAfterDispatch) throw new IllegalStateException("simulated failure after submission");
+                return ms;
+            }
+        };
+        return new Playback(TransportSmoke.class.getClassLoader());
+    }
+
+    private static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    private static PlaybackState state(int state, long actions) {
+        return new PlaybackState.Builder().setActions(actions)
+                .setState(state, 15000L, 1f, SystemClock.elapsedRealtime()).build();
+    }
+
+    private static MediaMetadata metadata(String artist, long duration) {
+        return new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "Test title")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, duration).build();
+    }
+
+    private void expect(String expected) throws InterruptedException {
+        String actual = commands.poll(2000, TimeUnit.MILLISECONDS);
+        check(expected.equals(actual), "Expected "+expected+", got "+actual);
+    }
+
+    static void run(Context context) throws Exception {
+        // app_process can start without the media service registration performed by zygote.
+        try {
+            Class<?> manager = Class.forName("android.media.MediaServiceManager");
+            Class.forName("android.media.MediaFrameworkPlatformInitializer")
+                    .getMethod("setMediaServiceManager", manager).invoke(null, manager.getConstructor().newInstance());
+        } catch (ReflectiveOperationException ignored) { }
+        new TransportSmoke().test(context);
+    }
+
+    private void test(Context context) throws Exception {
+        MediaSession session = new MediaSession(context, "YinliIsolatedTransportTest");
+        HandlerThread events = new HandlerThread("YinliTransportTestCallbacks");
+        events.start();
+        HostTransport transport = new HostTransport(context, changed -> Unit.INSTANCE);
+        try {
+            session.setCallback(new MediaSession.Callback() {
+                @Override public void onSeekTo(long value) { commands.add("seek="+value); }
+                @Override public void onPause() { commands.add("pause"); }
+                @Override public void onPlay() { commands.add("play"); }
+                @Override public void onSkipToNext() { commands.add("next"); }
+            }, new Handler(events.getLooper()));
+            session.setMetadata(metadata("Test artist",90000L));
+            session.setPlaybackState(state(STATE_PAUSED, SEEK));
+            Yinli.INSTANCE.current = song;
+            transport.start();
+            // Bind only our own inactive fixture. Leave the production discovery filter intact.
+            Method bind = HostTransport.class.getDeclaredMethod("bind", MediaController.class);
+            bind.setAccessible(true);
+            bind.invoke(transport, session.getController());
+            HostTransport.Reading reading = transport.sample(song);
+            check(reading != null && !reading.getPlaying() && reading.getMs()==15000L, "paused clock");
+            Playback paused = player();
+            check(transport.send("定位",song,25000L,null)==NEED_NATIVE_SEEK, "missing IPC seek");
+            check(transport.send("定位",song,25000L,null,paused)==SENT, "paused seek");
+            expect("ipc=25000 reason=137");
+            // A paused IPC seek can update the service without publishing a new session position.
+            check(session.getController().getPlaybackState().getState()==STATE_PAUSED &&
+                    transport.sample(song).getMs()==15000L, "unexpected media session change");
+            var clock = paused.position(true);
+            check(clock!=null && clock.getFirst()==25000L && clock.getSecond()==90000L &&
+                    paused.speed()==1.25f, "discovered service clock after paused seek");
+            ClockApi saved = Env.clock;
+            Env.clock = null;
+            check(paused.position(false)==null, "disconnected clock returned stale reading");
+            Env.clock = saved;
+            check(transport.send("定位",song,15000L,null,paused)==SENT, "restore using paused IPC");
+            expect("ipc=15000 reason=137");
+            clock = paused.position(false);
+            check(clock!=null && clock.getFirst()==15000L && clock.getSecond()==0L &&
+                    lengthReads==1, "reconnected service, restore and duration reuse");
+            live = new Track();
+            check(transport.send("定位",song,20000L,null,paused)==STALE, "host track changed");
+            live = song;
+            failAfterDispatch = true;
+            check(transport.send("定位",song,27000L,null,paused)==UNCERTAIN, "failed IPC must not retry");
+            expect("ipc=27000 reason=137");
+            check(paused.position(false).getFirst()==27000L, "IPC may arrive before an exception");
+            failAfterDispatch = false;
+            check(paused.seekWhilePaused(song,27000L,()->false)==STALE, "session detached before IPC");
+            check(transport.send("定位",song,91000L,null,paused)==NEED_NATIVE_SEEK,"invalid seek");
+            check(transport.send("定位",song,25000L,null,(track,ms,valid)->{
+                session.setPlaybackState(state(STATE_PLAYING, SEEK));
+                return valid.invoke() ? SENT : STALE;
+            })==STALE,"resumed before IPC");
+            session.setPlaybackState(state(STATE_PLAYING, SEEK));
+            check(transport.send("定位",song,35000L,null,paused)==SENT, "playing seek");
+            expect("seek=35000");
+            session.setPlaybackState(state(STATE_PAUSED,ACTION_SEEK_TO));
+            check(transport.send("定位",song,5000L,null,paused)==SENT, "paused IPC does not need pause action");
+            expect("ipc=5000 reason=137");
+            session.setPlaybackState(state(STATE_PAUSED,ACTION_PAUSE));
+            check(transport.send("定位",song,5000L,null,paused)==NEED_NATIVE_SEEK,"missing seek action");
+            session.setPlaybackState(state(STATE_BUFFERING,SEEK));
+            check(transport.send("定位",song,5000L,null,paused)==NEED_NATIVE_SEEK, "buffering seek");
+            check(transport.send("下一首",song,null,null)==UNAVAILABLE, "missing next action");
+            session.setPlaybackState(state(STATE_PAUSED,ACTION_SKIP_TO_NEXT | ACTION_PLAY));
+            session.setMetadata(metadata("Different artist",90000L));
+            check(transport.send("下一首",song,null,null)==STALE, "same title but another artist");
+            session.setMetadata(metadata("Test artist",105000L));
+            check(transport.send("下一首",song,null,null)==STALE, "duration mismatch");
+            session.setMetadata(metadata("Test artist",90000L));
+            Yinli.INSTANCE.current = new Track();
+            check(transport.send("下一首",song,null,null)==STALE, "track changed");
+            Yinli.INSTANCE.current = song;
+            check(transport.send("播放",song,null,null)==SENT, "play");
+            expect("play");
+            check(transport.send("下一首",song,null,null)==SENT, "next");
+            expect("next");
+            transport.stop();
+            check(transport.sample(song)==null && transport.send("下一首",song,null,null)==UNAVAILABLE, "detached");
+            check(commands.poll(200,TimeUnit.MILLISECONDS)==null, "unexpected extra command");
+            check(!session.isActive(), "test session became active");
+            System.out.println("PASS silent session, paused IPC and restore with stale session clock, service reconnect, playing seek, local rename, stale track, capabilities and detach");
+        } finally {
+            transport.stop();
+            Env.active = null;
+            Env.clock = null;
+            Yinli.discovered = null;
+            session.release();
+            events.quitSafely();
+            events.join(2000);
+            Yinli.INSTANCE.current = new Track();
+        }
+    }
+}

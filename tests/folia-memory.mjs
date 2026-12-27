@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {StrokeIndex, loadNebbiaStrokes, getNebbiaStrokeMedians} from '../folia/tools/strokeIndex.ts';
 
 const reference = JSON.parse(readFileSync(new URL('../folia/data/nebbia-strokes.json',import.meta.url)));
-const file = readFileSync(new URL('../src/main/assets/folia/nebbia-strokes.bin',import.meta.url));
+const file = readFileSync(new URL('../build/folia/runtime/nebbia-strokes.bin',import.meta.url));
 const bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
 assert.ok(file.includes(reference[' notice']));
 assert.ok(file.includes('Modified on 2026-12-25 by Yinli'));
