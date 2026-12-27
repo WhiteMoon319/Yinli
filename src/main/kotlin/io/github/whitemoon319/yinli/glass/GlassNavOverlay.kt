@@ -53,7 +53,7 @@ object GlassNavOverlay {
     private var started = false
     fun reconfigure() = ui {
         val options = Yinli.config
-        val key = listOf("glass", "playerGlass", "edge", "immersive", "bottom", "corner", "width", "side", "tabs").joinToString { options.optString(it) }
+        val key = listOf("glass", "glassColor", "playerGlass", "edge", "immersive", "bottom", "corner", "width", "side", "tabs").joinToString { options.optString(it) }
         if (key != layoutKey) {
             layoutKey = key
             current?.close()
@@ -142,6 +142,15 @@ object GlassNavOverlay {
         }
     }
 
+    internal fun routes(activity:Activity):List<Pair<String,View>> {
+        val s=current?.takeIf { it.act===activity && it.onDesktop } ?: return emptyList()
+        val nav=s.bottom.nav
+        return s.tabs.map { tab ->
+            val item=(0 until nav.childCount).map { nav.getChildAt(it) }.singleOrNull { it.tag==tab.key && it.isEnabled }
+            tab.title to (item ?: return emptyList())
+        }
+    }
+
     private fun activityOf(context: Context): Activity? {
         var c = context
         while (c is ContextWrapper) {
@@ -197,6 +206,7 @@ object GlassNavOverlay {
         var observedCount = bottom.nav.childCount
         var selectedKey by mutableStateOf(key)
         private var bars by mutableStateOf(Bars(false, false))
+        private var suspended=false
         private val sampler = PageSampler(main, bottom.page, gate)
         private val owner = Owner()
         private val cv = ComposeView(act)
@@ -304,6 +314,13 @@ object GlassNavOverlay {
             }
             // A PopupWindow can steal focus while every native control stays visible.
             // Let the window itself hide the whole subtree, never hide just its backing glass.
+            if (!bottom.host.isShown) {
+                if (!suspended) { suspended=true;sampler.stop(release=true);owner.running(false) }
+                return true
+            }
+            if (suspended) {
+                suspended=false;dirty=true;layoutChanged=true;owner.running(bars.nav || bars.player)
+            }
             if (gate.windowVisibility != View.VISIBLE) return true
             try {
                 val now = SystemClock.uptimeMillis()

@@ -3,6 +3,7 @@
 package io.github.whitemoon319.yinli.glass
 
 import io.github.whitemoon319.yinli.Yinli
+import io.github.whitemoon319.yinli.glassColor
 import io.github.whitemoon319.yinli.enabled
 
 import androidx.compose.animation.core.Animatable
@@ -217,7 +218,8 @@ fun FloatingBottomBar(
     isBlurEnabled: Boolean = true,
     content: @Composable RowScope.((Int) -> Unit) -> Unit
 ) {
-    val isInDark = isInDarkTheme()
+    val custom = Yinli.style.glassColor()?.let { Color(it) }
+    val isInDark = custom?.let { it.luminance() < .18f } ?: isInDarkTheme()
     val pillShape = remember { CircleShape }
     val opts = Yinli.style
     val blurRadius = opts.optInt("blur",4).coerceIn(0,20).dp
@@ -225,9 +227,13 @@ fun FloatingBottomBar(
     val dynamic = opts.enabled("dynamic") && Yinli.track.cover != null
     val accentColor = if (dynamic) androidx.compose.ui.graphics.lerp(Color(Yinli.track.accent), if (isInDark) Color.White else Color.Black, if (isInDark) .32f else .44f)
         else if (isInDark) Color(0xFF62E6BE) else Color(0xFF00785C)
-    val tabContentColor = MiuixTheme.colorScheme.onSurface
+    val tabContentColor = when {
+        custom == null -> MiuixTheme.colorScheme.onSurface
+        isInDark -> Color.White
+        else -> Color(0xFF101317)
+    }
     val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
-    val surface = if (dynamic) androidx.compose.ui.graphics.lerp(surfaceContainer, accentColor, .085f) else surfaceContainer
+    val surface = custom ?: if (dynamic) androidx.compose.ui.graphics.lerp(surfaceContainer, accentColor, .085f) else surfaceContainer
     val alpha = opts.optInt("opacity",62).coerceIn(20,98) / 100f
     val containerColor = if (isBlurEnabled) surface.copy((alpha + if (isInDark) -.03f else .06f).coerceAtMost(1f)) else surface
 

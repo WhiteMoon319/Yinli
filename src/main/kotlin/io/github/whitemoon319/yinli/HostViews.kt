@@ -345,37 +345,25 @@ internal fun View.playerCoverBitmap(exclude: View? = null): Bitmap? {
     return best
 }
 
-/** Minibar album cover on the main page (only fills a missing cover). */
+/** Only the square inside the progress ring is artwork. A larger sibling behind
+ * the ring is QQ's vinyl decoration and another clickable sibling handles taps. */
+internal fun minibarArtLayer(ring: View): ImageView? {
+    val box = ring.parent as? ViewGroup ?: return null
+    val side = minOf(ring.width,ring.height)
+    if (side <= 0) return null
+    val tolerance = maxOf(1,side/20)
+    return (0 until box.childCount).asSequence().map { box.getChildAt(it) }
+        .filterIsInstance<ImageView>().singleOrNull { image ->
+            image.visibility==View.VISIBLE && image.alpha>0f && !image.isClickable && image.drawable!=null &&
+                image.width in (side*3/4)..ring.width && image.height in (side*3/4)..ring.height &&
+                abs(image.left+image.right-ring.left-ring.right)<=tolerance*2 &&
+                abs(image.top+image.bottom-ring.top-ring.bottom)<=tolerance*2
+        }
+}
+
 internal fun View.minibarCoverBitmap(): Bitmap? {
-    val base = Rect()
-    if (!getGlobalVisibleRect(base)) return null
-    var best: Bitmap? = null
-    var bestArea = 0
-    for (v in visibleNodes()) {
-        if (v !is ImageView || !v.isShown) continue
-        var p = v.parent
-        var inMinibar = false
-        var hops = 0
-        while (p is View && hops++ < 14) {
-            val n = p.javaClass.simpleName
-            if (n.contains("MinibarRootLayout")) {
-                inMinibar = true
-                break
-            }
-            p = p.parent
-        }
-        if (!inMinibar) continue
-        val r = v.rectIn(this) ?: continue
-        if (r.width() < dp(36) || r.width() > dp(96)) continue
-        val aspect = r.width().toFloat() / r.height().coerceAtLeast(1)
-        if (aspect < 0.78f || aspect > 1.28f) continue
-        val bmp = runCatching { v.bitmapFromImage() }.getOrNull() ?: continue
-        if (bmp.width < 48 || bmp.height < 48) continue
-        val area = bmp.width * bmp.height
-        if (area > bestArea) {
-            bestArea = area
-            best = bmp
-        }
-    }
-    return best
+    val bar = visibleNodes().singleOrNull { it.kind=="MinibarRootLayout" && it.isShown } ?: return null
+    val ring = bar.visibleNodes().singleOrNull { it.kind=="MinibarRectProgressView" && it.rectIn(bar)!=null } ?: return null
+    val image = minibarArtLayer(ring) ?: return null
+    return runCatching { image.bitmapFromImage() }.getOrNull()?.takeIf { it.width>=48 && it.height>=48 }
 }

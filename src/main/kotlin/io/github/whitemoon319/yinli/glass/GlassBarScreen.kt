@@ -1,8 +1,10 @@
 package io.github.whitemoon319.yinli.glass
 
 import io.github.whitemoon319.yinli.Yinli
+import io.github.whitemoon319.yinli.glassColor
 import io.github.whitemoon319.yinli.enabled
 
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.mutableFloatStateOf
 import android.graphics.Bitmap
@@ -136,9 +138,10 @@ private fun PlayerGlass(backdrop: Backdrop, enabled: Boolean, expanded: Boolean,
     val shape = remember(BarSize.playerCorner) { RoundedCornerShape(BarSize.playerCorner) }
     val radius = (options.optInt("blur",4).coerceIn(0,20) * 2).dp
     val strength = (options.optInt("lens",24).coerceIn(0,36) / 2f).dp
-    val dark = isInDarkTheme()
-    val tint = MiuixTheme.colorScheme.surfaceContainer
-    val surface = if (options.enabled("dynamic") && Yinli.track.cover != null) lerp(tint, Color(Yinli.track.accent), .125f) else tint
+    val custom = options.glassColor()?.let { Color(it) }
+    val dark = custom?.let { it.luminance() < .18f } ?: isInDarkTheme()
+    val tint = custom ?: MiuixTheme.colorScheme.surfaceContainer
+    val surface = if (custom == null && options.enabled("dynamic") && Yinli.track.cover != null) lerp(tint, Color(Yinli.track.accent), .125f) else tint
     val opacity = options.optInt("opacity",62).coerceIn(20,98) / 100f
     val shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = if (dark) 0.22f else 0.1f)
     val base = modifier.dropShadow(shape, shadow)

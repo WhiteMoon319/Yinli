@@ -1,0 +1,180 @@
+package io.github.whitemoon319.yinli
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.media.MediaMetadata
+import android.media.Rating
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import kotlin.math.abs
+
+/** Only the current host's own MediaStyle notifications. No listener permission or global session scan. */
+internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Unit) {
+    private val app = ctx.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private var nextScan = 0L
+    private var generation = 0L
+    @Volatile private var active = false
+    @Volatile private var current: MediaController? = null
+    @Volatile private var metadata:MediaMetadata?=null
+    @Volatile private var lastState:PlaybackState?=null
+    private var observer: MediaController.Callback? = null
+
+    @Synchronized fun start() { active = true; nextScan = 0 }
+    @Synchronized fun stop() { active = false; generation++; bind(null) }
+
+    // Discovery and binder reads run on the player's serial worker. Never hold the lifecycle
+    // lock during a notification query. A delayed result cannot resurrect a detached panel.
+    fun discover(now: Long) {
+        val epoch = synchronized(this) {
+            if (!active || now < nextScan) return
+            nextScan = now + if (current == null) 2200 else 15000
+            generation
+        }
+        val found = runCatching {
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return@runCatching null
+            manager.activeNotifications.asSequence().filter { it.packageName == QQ }
+                .mapNotNull { it.notification.extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java) }
+                .distinct().map { MediaController(app,it) }.filter { it.packageName == QQ && it.playbackState != null }
+                .singleOrNull()
+        }.getOrNull()
+        synchronized(this) { if (active && epoch == generation) bind(found) }
+    }
+
+    private fun bind(next: MediaController?) {
+        val previous = current
+        if (previous?.sessionToken == next?.sessionToken) return
+        current = null;metadata=null;lastState=null
+        observer?.let { runCatching { previous?.unregisterCallback(it) } }
+        observer = null
+        if (next == null) return
+        val callback = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) {
+                if (active && current === next) { lastState=state; changed(false) }
+            }
+            override fun onMetadataChanged(metadata: MediaMetadata?) {
+                if (active && current === next) { this@HostTransport.metadata=metadata;changed(true) }
+            }
+            override fun onSessionDestroyed() {
+                synchronized(this@HostTransport) {
+                    if (current !== next) return
+                    bind(null); nextScan = 0
+                }
+                if (active) changed(true)
+            }
+        }
+        if (runCatching { next.registerCallback(callback,main) }.isSuccess) {
+            current = next; observer = callback
+            metadata=runCatching { next.metadata }.getOrNull()
+            lastState=runCatching { next.playbackState }.getOrNull()
+            Log.i("YinliPlayer","QQ session connected")
+        }
+    }
+
+    fun supplyCover(song:Track) {
+        val c=current ?: return
+        if (song.cover!=null || !matches(c,song)) return
+        val image=metadata?.description?.iconBitmap ?: return
+        main.post {
+            if (active && c===current && Yinli.track.key==song.key && Yinli.track.cover==null && !image.isRecycled)
+                Yinli.nativeCover(image)
+        }
+    }
+    private fun matches(c: MediaController, song: Track, fresh:Boolean=false): Boolean {
+        if (!active || song.key.isEmpty() || song.key != Yinli.track.key) return false
+        if (current!==c) return false
+        val m = (if (fresh) c.metadata else metadata) ?: return false
+        val title = m.getString(MediaMetadata.METADATA_KEY_TITLE) ?: m.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        // Local display overrides must not break the identity check against QQ's own metadata.
+        val artist = m.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        val length = m.getLong(MediaMetadata.METADATA_KEY_DURATION)
+        return !title.isNullOrBlank() && title.trim() == song.hostTitle.trim() &&
+            (artist.isNullOrBlank() || song.hostArtist.isBlank() || artist.trim()==song.hostArtist.trim()) &&
+            (length<=0 || song.duration<=0 || abs(length-song.duration)<=2000)
+    }
+    data class Reading(val ms: Long?, val duration: Long, val playing: Boolean, val speed: Float, val liked: Boolean?)
+    fun sample(song: Track): Reading? = runCatching {
+        val c = current ?: return null
+        if (!matches(c,song)) return null
+        val state = lastState ?: return null
+        val playing = state.state == PlaybackState.STATE_PLAYING
+        val speed = state.playbackSpeed.takeIf { it in .25f..4f } ?: 1f
+        val elapsed = if (playing && state.lastPositionUpdateTime>0)
+            (SystemClock.elapsedRealtime()-state.lastPositionUpdateTime).coerceAtLeast(0) else 0L
+        val length = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val pos = state.position.takeIf { it>=0 }?.let { it+(elapsed*speed).toLong() }
+        val liked = when (favorite(state)?.name?.toString()) {
+            "已收藏", "取消收藏", "取消喜欢", "已喜欢" -> true
+            "收藏", "喜欢", "未收藏", "添加收藏" -> false
+            else -> null
+        }
+        Reading(pos,length,playing,speed,liked)
+    }.getOrNull()
+
+    private fun favorite(s: PlaybackState) = s.customActions.singleOrNull {
+        it.name.toString() in listOf("收藏","未收藏","已收藏","添加收藏","取消收藏","喜欢","已喜欢","取消喜欢")
+    }
+
+    enum class Result { SENT, UNAVAILABLE, STALE, UNCERTAIN, NEED_NATIVE_SEEK }
+    fun interface PausedSeek {
+        fun seekWhilePaused(song:Track, ms:Long, stillPaused:()->Boolean):Result
+    }
+    // Only a missing capability allows fallback to the host UI. Never repeat a command
+    // after IPC might have reached QQ, including an exception during dispatch.
+    @JvmOverloads fun send(name: String, song: Track, seekMs: Long? = null, liked: Boolean? = null,
+                           pausedSeek: PausedSeek? = null): Result {
+        val c = current ?: return Result.UNAVAILABLE
+        if (!active || song.key != Yinli.track.key) return Result.STALE
+        var submitted = false
+        return try {
+            if (!matches(c,song,true)) return Result.STALE
+            val s = c.playbackState ?: return Result.UNAVAILABLE
+            fun has(flag: Long) = (s.actions and flag) != 0L
+            if (name=="定位") {
+                if (seekMs==null || seekMs<0 || song.duration>0 && seekMs>song.duration) return Result.NEED_NATIVE_SEEK
+                if (!has(PlaybackState.ACTION_SEEK_TO)) return Result.NEED_NATIVE_SEEK
+                // QQ's session callback can explicitly resume after seeking. Even a queued
+                // pause leaves a short PLAYING interval. Use only the isolated IPC seek here.
+                if (s.state==PlaybackState.STATE_PAUSED) {
+                    if (pausedSeek==null) return Result.NEED_NATIVE_SEEK
+                    submitted=true
+                    return pausedSeek.seekWhilePaused(song,seekMs) {
+                        val live=c.playbackState
+                        live?.state==PlaybackState.STATE_PAUSED && (live.actions and PlaybackState.ACTION_SEEK_TO)!=0L &&
+                            live.lastPositionUpdateTime==s.lastPositionUpdateTime && matches(c,song,true)
+                    }
+                }
+                if (s.state!=PlaybackState.STATE_PLAYING) return Result.NEED_NATIVE_SEEK
+            }
+            val command = c.transportControls
+            val operation: () -> Unit = when {
+                name=="上一首" && has(PlaybackState.ACTION_SKIP_TO_PREVIOUS) -> command::skipToPrevious
+                name=="下一首" && has(PlaybackState.ACTION_SKIP_TO_NEXT) -> command::skipToNext
+                name=="播放" && s.state==PlaybackState.STATE_PLAYING && has(PlaybackState.ACTION_PAUSE) -> command::pause
+                name=="播放" && s.state in listOf(PlaybackState.STATE_PAUSED,PlaybackState.STATE_STOPPED) && has(PlaybackState.ACTION_PLAY) -> command::play
+                name=="定位" && seekMs!=null -> ({ command.seekTo(seekMs) })
+                name=="收藏" && liked!=null && has(PlaybackState.ACTION_SET_RATING) && c.ratingType==Rating.RATING_HEART ->
+                    ({ command.setRating(Rating.newHeartRating(!liked)) })
+                name=="收藏" || name=="循环" -> {
+                    val action = if (name=="收藏") favorite(s) else s.customActions.singleOrNull {
+                        it.name.toString() in listOf("切换播放模式","播放模式","切换循环模式")
+                    }
+                    if (action == null) return Result.UNAVAILABLE
+                    ({ command.sendCustomAction(action,action.extras) })
+                }
+                else -> return Result.UNAVAILABLE
+            }
+            if (!active || c !== current || song.key != Yinli.track.key) return Result.STALE
+            submitted=true
+            operation()
+            Log.i("YinliPlayer","session command=$name")
+            Result.SENT
+        } catch (_: Exception) { if (submitted) Result.UNCERTAIN else Result.UNAVAILABLE }
+    }
+}

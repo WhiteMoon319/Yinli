@@ -26,7 +26,8 @@ import kotlin.math.max
 
 internal data class Track(val key: String = "", val title: String = "", val artist: String = "", val album: String = "",
                           val duration: Long = 0, val audio: String = "", val cover: Bitmap? = null,
-                          val accent: Int = 0xff36c69b.toInt(), val lines: List<Line> = emptyList(), val lyricsStatus: String = "正在读取歌词…")
+                          val accent: Int = 0xff36c69b.toInt(), val lines: List<Line> = emptyList(), val lyricsStatus: String = "正在读取歌词…",
+                          val hostTitle: String = title, val hostArtist: String = artist)
 
 /** One instance per QQ Music process. The settings app owns edits, QQ Music owns its own cache. */
 internal object Yinli {
@@ -61,23 +62,30 @@ internal object Yinli {
     @JvmStatic fun targets(): Targets? = targets
     private val likeQuery by lazy {
         val loader = requireNotNull(context).classLoader
-        val t = targets
-        val type = loader.loadClass(t?.likeInteractorClass ?: "com.tencent.qqmusic.business.playernew.interactor.p0")
-        val name = t?.likeInteractorMethod ?: "g"
-        type.getDeclaredConstructor().newInstance() to type.getDeclaredMethod(name,loader.loadClass(t?.songInfoClass ?: Targets.SONG_INFO_CLASS)).apply { isAccessible=true }
+        val t = requireNotNull(targets)
+        val type = loader.loadClass(requireNotNull(t.likeInteractorClass))
+        val name = requireNotNull(t.likeInteractorMethod)
+        type.getDeclaredConstructor().newInstance() to type.getDeclaredMethod(name,loader.loadClass(requireNotNull(t.songInfoClass))).apply { isAccessible=true }
     }
     fun wasLiked(id:String):Boolean? = runCatching {
         val song=songRef ?: return null
         if (id!=activeId || id.isEmpty()) return null
+        if (targets?.likeInteractorClass==null) return null
         val (instance,method)=likeQuery
         val value=method.invoke(instance,song) as Boolean
         if (songRef===song && activeId==id) value else null
     }.getOrNull()
-    private val playEnvironment by lazy { requireNotNull(context).classLoader
-        .loadClass(targets?.playEnvClass ?: "com.tencent.qqmusic.common.ipc.MusicProcess").getMethod(targets?.playEnvMethod ?: "playEnv") }
-    private val getSong by lazy { requireNotNull(context).classLoader
-        .loadClass(targets?.playApiClass ?: "com.tencent.qqmusic.common.ipc.IPlayProcessMethods").getMethod("getPlaySong") }
-    private fun playingSong(): Any? = runCatching { getSong.invoke(playEnvironment.invoke(null)) }.getOrNull()
+    private val playEnvironment by lazy {
+        val t = requireNotNull(targets)
+        requireNotNull(context).classLoader.loadClass(requireNotNull(t.playEnvClass)).getMethod(requireNotNull(t.playEnvMethod))
+    }
+    private val getSong by lazy {
+        val t = requireNotNull(targets)
+        requireNotNull(context).classLoader.loadClass(requireNotNull(t.playApiClass)).getMethod(requireNotNull(t.playSongMethod))
+    }
+    private fun playingSong(): Any? = if (targets?.playApiClass == null) null else runCatching {
+        getSong.invoke(playEnvironment.invoke(null))
+    }.getOrNull()
     private var pendingPublish: Runnable? = null
     @JvmStatic fun retryPublish(song:Any, lyric:com.hchen.superlyricapi.model.Lyric) {
         if (stopped || !primary || !enabled("super")) return
@@ -380,7 +388,7 @@ internal object Yinli {
         reportState(id,state)
         val updated = Track(id, config.txt("title.$id", info.txt("title")), config.txt("artist.$id", info.txt("artist")),
             config.txt("album.$id", info.txt("album")), info.optLong("duration"), audio, raw ?: existing.cover,
-            raw?.let(::color) ?: existing.accent, lines,state)
+            raw?.let(::color) ?: existing.accent, lines,state,info.txt("title"),info.txt("artist"))
         main.post { if (!stopped && activeId == id) { track = updated; HostUi.trackChanged() } }
         if (lines.isEmpty() && ready) {
             main.removeCallbacks(checkCurrent)
@@ -496,10 +504,14 @@ internal object Yinli {
             // Vinyl views often expose a pre-masked circle. Keep the original square artwork.
             val cut = Color.alpha(bmp.getPixel(bmp.width/9,bmp.height/9)) < 80
             if (cut && track.cover!=null) return@async
-            val raw = if (cut) MinibarCoverInjector.rawBitmap(songRef) ?: bmp else bmp
+            val raw = if (cut) MinibarCoverInjector.rawBitmap(songRef) ?: return@async else bmp
             val owned = raw.copy(Bitmap.Config.ARGB_8888,false) ?: return@async
             val accent = color(owned)
-            main.post { if (!stopped && track.key == id && !config.has("cover.$id")) track = track.copy(cover=owned,accent=accent) }
+            main.post {
+                if (!stopped && track.key == id && track.cover == null && !config.has("cover.$id")) {
+                    track=track.copy(cover=owned,accent=accent);HostUi.trackChanged()
+                }
+            }
         }
     }
     private fun displayLines(doc: JSONObject, duration: Long, id: String): List<Line> {

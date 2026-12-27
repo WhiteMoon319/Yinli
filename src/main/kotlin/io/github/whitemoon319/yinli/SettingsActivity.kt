@@ -88,14 +88,6 @@ class SettingsActivity : ComponentActivity() {
             toast("导出成功")
         }
     }
-    private val saveStageSource = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) work("正在导出舞台源码") {
-            assets.open("folia/source.zip").use { source ->
-                requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { source.copyTo(it) }
-            }
-            toast("已导出 Folia 舞台源码及许可")
-        }
-    }
     private fun backupRoot() = java.io.File(filesDir, "yinli").apply { mkdirs() }
     private val backupSave = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) work("正在写入备份") {
@@ -430,6 +422,27 @@ class SettingsActivity : ComponentActivity() {
             }
         },endActions={ arrow() })
     }
+    @Composable private fun glassPicker() {
+        val presets = listOf("跟随主题" to null, "夜黑" to "#101114", "石墨" to "#252832",
+            "雾蓝" to "#21374D", "松绿" to "#173C36", "暖白" to "#FAF6ED", "浅灰" to "#EDF0F5")
+        val current = normalizeGlassColor(settings.txt("glassColor"))
+        val name = presets.firstOrNull { it.second == current }?.first ?: "自定义"
+        row("玻璃颜色", listOfNotNull(name,current).joinToString("  ·  ") + "  ·  底栏和迷你播放器", {
+            choice("玻璃颜色", presets.map { (title,rgb) ->
+                (if (rgb == current) "✓  " else "") + listOfNotNull(title,rgb).joinToString("     ")
+            } + "自定义颜色…") { i ->
+                if (i < presets.size) change("glassColor", presets[i].second)
+                else dialog("输入六位颜色值，如 #16191D",current ?: "#16191D") { text ->
+                    val rgb = normalizeGlassColor(text)
+                    if (rgb == null) toast("请输入六位十六进制颜色值") else change("glassColor",rgb)
+                }
+            }
+        }) {
+            Box(Modifier.size(24.dp).background(settings.glassColor()?.let { Color(it) }
+                ?: MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(8.dp)))
+            arrow()
+        }
+    }
     @Composable private fun toggle(k: String, name: String, hint: String = "") {
         val on = settings.enabled(k)
         row(name,hint,{change(k,!on)}) { Switch(checked=on,onCheckedChange={change(k,it)}) }
@@ -549,15 +562,21 @@ class SettingsActivity : ComponentActivity() {
                     }
                     "当前歌曲" -> key(song.txt("key")) { songPanel(song, state) }
                     "液态玻璃" -> {
-                        group("外观") { toggle("glass", "玻璃底栏"); toggle("playerGlass", "迷你播放器玻璃"); toggle("dynamic", "封面动态取色"); toggle("motion", "重力高光"); toggle("topGlass", "滚动玻璃顶栏", "顶部融入页面，滚动后显示磨砂背景"); toggle("queue", "悬浮播放队列"); toggle("round", "统一专辑与歌单圆角"); toggle("edge", "适配手势小白条", "页面延伸至屏幕底部，保留系统手势指示条"); toggle("immersive", "沉浸式底部", "隐藏系统导航，上滑可临时唤回") }
+                        group("外观") { glassPicker(); toggle("glass", "玻璃底栏"); toggle("playerGlass", "迷你播放器玻璃"); toggle("dynamic", "封面动态取色"); toggle("motion", "重力高光"); toggle("topGlass", "滚动玻璃顶栏", "顶部融入页面，滚动后显示磨砂背景"); toggle("queue", "悬浮播放队列"); toggle("round", "统一专辑与歌单圆角"); toggle("edge", "适配手势小白条", "页面延伸至屏幕底部，保留系统手势指示条"); toggle("immersive", "沉浸式底部", "隐藏系统导航，上滑可临时唤回") }
                         group("尺寸和材质") { number("blur", "模糊半径", 4, 0..20, 1); number("lens", "折射强度", 24, 0..36, 2); number("opacity", "底板不透明度", 62, 20..98, 4, "%"); number("corner", "播放器圆角", 25, 12..32, 1); number("width", "单项宽度", 76, 54..104, 2); number("side", "水平边距", 18, 8..36, 2); number("bottom", "底部间距", 8, 0..20, 2) }
                     }
                     "导航与精简" -> {
+                        group("首页") { toggle("listeningHome","听歌首页（实验）","进入 QQ 音乐时显示当前歌曲和队列。点右上角返回原首页。") }
                         group("显示与排序") { order("tabs", "底部标签", navs); order("top", "首页分类", main.order("top").ifEmpty { listOf("推荐", "乐馆", "听书", "刷歌", "AI作歌", "会评") }); row("启动页面", settings.txt("start", "跟随应用"), { choice("下一次冷启动", listOf("跟随应用") + navs) { change("start", navs.getOrNull(it - 1)) } }) }
                         group("按需隐藏") { toggle("vip", "会员推广和签到", "同时去掉账号卡的等级背景和装饰"); toggle("live", "直播入口"); toggle("shop", "商城入口"); toggle("hint", "搜索推荐词"); toggle("dots", "红点和角标"); toggle("tips", "气泡与悬浮挂件"); toggle("mine", "精简我的页面", "保留收藏、本地、最近播放和歌单") }
                     }
                     "播放页与歌词" -> {
-                        group("播放器") { toggle("player", "音璃播放页", "长按歌名编辑歌曲，右上角更多可切回原生界面。"); toggle("breathing", "封面呼吸"); toggle("audio", "显示音频参数"); order("actions", "播放按钮", actionNames, actionNames.joinToString(",")) }
+                        group("播放器") { toggle("player", "音璃播放页", "长按歌名编辑歌曲，右上角更多可切回原生界面。");
+                            toggle("directPlayer","从迷你播放器直接打开", "轻点歌名或上滑进入音璃，保留 QQ 音乐原生播放页入口。")
+                            row("播放页方向", orientationNames.getOrElse(settings.optInt("playerOrientation")) { orientationNames[0] }, {
+                                choice("播放页方向", orientationNames) { change("playerOrientation",it) }
+                            })
+                            toggle("breathing", "封面呼吸"); toggle("audio", "显示音频参数"); order("actions", "播放按钮", actionNames, actionNames.joinToString(",")) }
                         group("歌词样式与动画") {
                             val style=LyricStyle.from(settings.txt("lyricStyle"))
                             row("默认样式 · ${style.title}", "${style.detail}。歌词页右上角可临时切换。", {
@@ -565,11 +584,12 @@ class SettingsActivity : ComponentActivity() {
                                     change("lyricStyle",LyricStyle.entries[i].id)
                                 }
                             })
-                            row("预览 Folia 舞台", "横滑选择 19 种样式，点歌词跳转。离线示例不影响播放。省电模式下播放页仅显示歌词。", {
+                            row("预览 Folia 舞台", "网页样式需在 QQ 音乐内点按下载。音璃的静默预览使用独立副本。", {
                                 startActivity(Intent(this@SettingsActivity,FoliaPreview::class.java).putExtra("mode",style.id))
                             })
-                            row("导出 Folia 舞台源码与许可", "© 2026 chthollyphile 及贡献者 · AGPL-3.0", {
-                                saveStageSource.launch("Yinli-Folia-source.zip")
+                            row("获取对应源码与许可", "© 2026 chthollyphile 及贡献者 · AGPL-3.0", {
+                                runCatching { startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(stageRelease+"Yinli-source.zip"))) }
+                                    .onFailure { toast("请访问 GitHub 的 WhiteMoon319/Yinli 发布页") }
                             })
                             number("lyricMotion", "原生样式动效强度", 75, 0..100, 5, "%")
                             val lift=settings.optBoolean("lyricLift",true)
@@ -609,4 +629,5 @@ class SettingsActivity : ComponentActivity() {
         overlay?.invoke()
     }
 }
+internal val orientationNames = listOf("跟随 QQ 音乐", "自动旋转", "横屏", "竖屏")
 internal val actionNames = listOf("循环", "收藏", "上一首", "播放", "下一首", "队列", "更多")

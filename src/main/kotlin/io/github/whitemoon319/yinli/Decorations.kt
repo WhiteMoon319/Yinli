@@ -20,8 +20,9 @@ internal class Frost(val target: View, private val radius: Float, private val he
     private var image: Bitmap? = null
     private var next = 0L
     private var active = false
-    private val dark = target.dark()
-    private var tint = if (dark) 0xff0d0d0d.toInt() else 0xfffafafa.toInt()
+    private val custom = Yinli.config.glassColor()
+    private val dark = custom?.let { Color.luminance(it) < .18f } ?: target.dark()
+    private var tint = custom ?: if (dark) 0xff0d0d0d.toInt() else 0xfffafafa.toInt()
     private val backdrop = Paint(Paint.FILTER_BITMAP_FLAG)
     private var progress=0f
     private var lastDraw=0L
@@ -32,7 +33,7 @@ internal class Frost(val target: View, private val radius: Float, private val he
         active = scrolled
         next = now + if (Yinli.enabled("eco")) 330 else 120
         val bg = if (dark) 0xff19191c.toInt() else 0xfffafafa.toInt()
-        if (!headerMode) tint = if (Yinli.enabled("dynamic")) mix(bg, Yinli.track.accent, if (dark) .125f else .07f) else bg
+        if (!headerMode) tint = custom ?: if (Yinli.enabled("dynamic")) mix(bg, Yinli.track.accent, if (dark) .125f else .07f) else bg
         if (source != null && scrolled && target.width > 0 && target.height > 0 && source !== target) runCatching {
             val scale = (6 + blur * 2).coerceIn(if (headerMode) 24 else 6,38)
             val w = (target.width/scale).coerceAtLeast(2); val h = (target.height/scale).coerceAtLeast(2)

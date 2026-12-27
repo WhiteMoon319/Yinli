@@ -26,7 +26,16 @@ internal fun keyFor(text: String): String = MessageDigest.getInstance("SHA-256")
 internal fun json(s: String?) = runCatching { JSONObject(s.orEmpty()) }.getOrElse { JSONObject() }
 internal fun JSONObject.txt(k: String, default: String = "") = optString(k, default).takeUnless { it == "null" } ?: default
 internal fun JSONObject.enabled(k: String) = optBoolean(k, k in defaultOn)
-private val defaultOn = setOf("edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic", "trans", "roma")
+private val defaultOn = setOf("directPlayer", "edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic", "trans", "roma")
+// Keep opaque RGB separate from the user's existing material opacity setting.
+internal fun normalizeGlassColor(text: String): String? {
+    val hex = text.trim().removePrefix("#")
+    if (hex.length != 6 || hex.any { it !in "0123456789abcdefABCDEF" }) return null
+    return "#" + hex.uppercase(java.util.Locale.ROOT)
+}
+internal fun JSONObject.glassColor(): Int? = normalizeGlassColor(txt("glassColor"))?.let {
+    it.substring(1).toInt(16) or 0xff000000.toInt()
+}
 internal fun JSONObject.order(k: String, default: String = "") = txt(k, default).split(',', '，', '、', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 internal fun Context.prefs() = getSharedPreferences("yinli2", Context.MODE_PRIVATE)
 internal fun Context.options() = json(prefs().getString("options", null))
@@ -129,15 +138,6 @@ class SettingsProvider : ContentProvider() {
             else -> throw IllegalArgumentException("未知操作")
         }
         return reply
-    }
-    override fun openAssetFile(uri: Uri, mode: String): android.content.res.AssetFileDescriptor? {
-        if (uri.authority == AUTH && uri.pathSegments.firstOrNull() == "folia") {
-            val ctx=trusted()
-            val name=uri.lastPathSegment
-            require(mode=="r" && uri.pathSegments.size==2 && name!=null && stageAsset(name))
-            return ctx.assets.openFd("folia/$name")
-        }
-        return super.openAssetFile(uri,mode)
     }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val ctx = trusted()

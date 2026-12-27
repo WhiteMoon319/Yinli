@@ -20,24 +20,26 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Mounted inside NewPlayerActivity only when the regular music player is present. */
-internal class PlayerPanel(private val act:Activity, private val nativePage:()->Unit) : FrameLayout(act) {
+/** The same view works on the QQ desktop and inside its existing player window. */
+internal class PlayerPanel(private val act:Activity, private val native: NativePlayer?,
+                           private val collapse:()->Unit, private val nativePage:()->Unit) : FrameLayout(act) {
     private val options = Yinli.config
-    private val host = act.window.decorView
     private val remote = Playback(act.classLoader)
-    // 控件位置完全由运行时结构发现决定（类型 + 屏幕几何），不依赖混淆资源 ID。
-    // 页面根是宿主自己的 TouchEventAwareFrameLayout，和我们的 PlayerPanel 是兄弟节点。
-    private val pageRoot:View? by lazy { host.playerPageRoot() }
-    private val nativeControls:PlayerControls? by lazy { (pageRoot ?: host).playerControls() }
-    private fun control(name:String):View? = nativeControls?.named(name) ?: when(name) {
-        "收藏" -> (pageRoot ?: host).playerFavoriteButton()
-        "更多" -> (pageRoot ?: host).playerMoreButton()
-        else -> null
+    private val transport = HostTransport(act) { metadata ->
+        if (active) {
+            readAt=0; readLikeAt=0; modeCheck=0
+            if (metadata) Yinli.requestCurrent()
+        }
     }
-    private val nativeSeek:SeekBar? by lazy { (pageRoot ?: host).playerSeekBar() }
+    private val nativeSeek get() = native?.seek
+    private var commandPending=false
+    @Volatile private var uiSession=0
+    private var wide=false
+    private var priorOrientation:Int?=null
+    private var lastOrientation:Int?=null
     private val backdrop = ImageView(act).apply { scaleType=ImageView.ScaleType.CENTER_CROP; setRenderEffect(RenderEffect.createBlurEffect(dp(48).toFloat(),dp(48).toFloat(),Shader.TileMode.CLAMP)) }
     private val wash = View(act)
-    private val body = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL }
+    private val body = PlayerLayout(act)
     private val header = LinearLayout(act).apply { gravity=Gravity.CENTER_VERTICAL }
     private val stage = FrameLayout(act).apply { clipChildren=false;clipToPadding=false }
     private val details=LinearLayout(act).apply { gravity=Gravity.CENTER_VERTICAL;setPadding(dp(10),0,dp(3),0) }
@@ -75,7 +77,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     private val row = LinearLayout(act).apply { gravity=Gravity.CENTER }
     private val seek = SeekBar(act).apply { max=10000; splitTrack=false; setPadding(dp(8),0,dp(8),0); thumbTintList=ColorStateList.valueOf(Color.WHITE); progressBackgroundTintList=ColorStateList.valueOf(0x48ffffff) }
     private var sheet:PlayerSheet?=null
-    private val nativeMode:View? by lazy { control("循环") }
+    private val nativeMode get() = native?.controls?.loop
     private val modeButton=Glyph(act,"循环")
     private var currentMode:PlaybackMode?=null
     private var modeCheck=0L
@@ -92,7 +94,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     private var thumbDown = false
     private var preview: Long? = null
     private var lyrics = false
-    private var active=false
+    @Volatile private var active=false
     private var first = true
     private var lastPos = -1L
     private var lastTick = 0L
@@ -106,8 +108,49 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     private var previousSecond = -1L
     private val worker = Executors.newSingleThreadExecutor { Thread(it,"YinliClock").apply { isDaemon = true } }
     private var inFlight=false
-    private var oldAccessibility:Int? = null
-    private val nativeRoot:View? by lazy { pageRoot ?: host.visibleNodes().firstOrNull { it.javaClass.name.contains("TouchEventAwareFrameLayout") } }
+    private fun orient(mode: Int) {
+        val target=when(mode) {
+            1 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            2 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            3 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> return
+        }
+        if (act.isInMultiWindowMode || act.isInPictureInPictureMode) {
+            toast("当前窗口按可用宽度自动布局"); return
+        }
+        runCatching {
+            if (priorOrientation==null) priorOrientation=act.requestedOrientation
+            act.requestedOrientation=target
+            lastOrientation=target
+        }.onFailure { GlassLog.w("orientation ${it.javaClass.simpleName}") }
+    }
+    private fun updateLayout() {
+        val pad=rootWindowInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val left=dp(19)+(pad?.left ?: 0)
+        val right=dp(19)+(pad?.right ?: 0)
+        wide=width>height && width-left-right>=dp(300)
+        body.setPadding(left,(pad?.top ?: dp(40))+dp(2),right,(pad?.bottom ?: dp(15))+dp(if (wide) 5 else 23))
+        val compact=lyrics || wide
+        // Keep the title in the right pane in landscape, including the lyrics view.
+        details.visibility=if (lyrics && !wide) GONE else VISIBLE
+        mini.visibility=if (lyrics && !wide) VISIBLE else GONE
+        mode.visibility=if (mini.visibility==VISIBLE) GONE else VISIBLE
+        card.background=if (lyrics && !wide) null else glass(32,0x2effffff,0x46ffffff)
+        val x=dp(if (compact) 5 else 13); val y=dp(if (compact) 1 else 10)
+        card.setPadding(x,y,x,y)
+        row.layoutParams=row.layoutParams.apply { height=dp(if (wide) 54 else if (lyrics) 62 else 78) }
+        title.textSize=if (wide) 20f else 24f
+        hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(350))) GONE else VISIBLE
+        for (i in 0 until row.childCount) {
+            val button=row.getChildAt(i) as? Glyph ?: continue
+            button.compact=compact;button.invalidate()
+        }
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
+        super.onSizeChanged(w,h,oldw,oldh)
+        post { if (isAttachedToWindow) updateLayout() }
+    }
+    fun back() { if (lyrics) displayLyrics(false) else collapse() }
     private fun label(s:String, size:Int, a:Int, heavy:Boolean=false) = TextView(act).apply {
         text = s; textSize = size.toFloat(); setTextColor(alpha(Color.WHITE,a)); setSingleLine(true); ellipsize=TextUtils.TruncateAt.END
         typeface = Typeface.create(Typeface.DEFAULT, if (heavy) 650 else 450,false); includeFontPadding=false
@@ -121,8 +164,9 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     init {
         isClickable=true; setBackgroundColor(0xff0f141a.toInt())
         addView(backdrop,-1,-1); addView(wash,-1,-1); addView(body,-1,-1)
+        body.header=header;body.stage=stage;body.details=details;body.controls=card
         body.item(header,-1,dp(62))
-        header.item(Glyph(act,"收起").apply { setOnClickListener { if (lyrics) displayLyrics(false) else if ((pageRoot ?: host).playerCollapseButton()?.performClick() != true) act.finish() } },dp(43),dp(46))
+        header.item(Glyph(act,"收起").apply { setOnClickListener { back() } },dp(43),dp(46))
         header.item(mode,0,-1,1f)
         header.item(mini,0,-1,1f)
         mini.item(miniCover,dp(43),dp(43))
@@ -139,12 +183,17 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
                         add("歌词样式 · ${words.style.title}")
                         if (song.lines.isNotEmpty()) add(if (words.reading) "回到当前歌词" else "浏览全部歌词")
                     }
+                    add(if (wide) "切换竖屏" else "切换横屏")
+                    add("Folia 资源包")
                     if ("更多" in selectedActions) add("更多操作")
                     add("切回原生播放页")
                 }
                 menu(song.title.ifBlank { "播放选项" },names) { i ->
                     when(names[i]) {
                         "浏览全部歌词", "回到当前歌词" -> words.toggleReading()
+                        "切换横屏" -> orient(2)
+                        "切换竖屏" -> orient(3)
+                        "Folia 资源包" -> lyricPane.managePack()
                         "更多操作" -> invoke("更多")
                         "切回原生播放页" -> nativePage()
                         else -> menu("本次播放页的歌词样式",LyricStyle.entries.map {
@@ -212,10 +261,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
             }
         })
         artwork.setOnTouchListener { _,e -> gestures.onTouchEvent(e);true }
-        setOnApplyWindowInsetsListener { _,insets ->
-            val pad=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            body.setPadding(dp(19)+pad.left,pad.top+dp(2),dp(19)+pad.right,pad.bottom+dp(23)); insets
-        }
+        setOnApplyWindowInsetsListener { _,insets -> post { if (isAttachedToWindow) updateLayout() }; insets }
         body.setPadding(dp(19),dp(42),dp(19),dp(38)); refresh()
     }
     override fun dispatchTouchEvent(e:MotionEvent):Boolean {
@@ -223,7 +269,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
         if (action==MotionEvent.ACTION_DOWN) {
             startX=e.x;startY=e.y;held=false;moving=false;paging=false
             val y=e.y-body.top-stage.top
-            canPage=y>=0 && y<stage.height
+            canPage=y>=0 && y<stage.height && e.x-body.left in stage.left.toFloat()..stage.right.toFloat()
             if (canPage && !lyrics && y>=artwork.top && y<artwork.bottom && options.enabled("seek")) postDelayed(holdSeek,380)
         }
         if (canPage) {
@@ -325,20 +371,80 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     }
     private fun showRepeatSettings() = action {
         val target=nativeMode
-        if (target==null || !target.isShown || !target.isEnabled || !target.isLongClickable || !target.performLongClick()) {
+        if (target==null || native?.available(target)!=true || !target.isLongClickable || !target.performLongClick()) {
             toast("当前播放模式不支持设置循环次数")
         }
         modeCheck=0L
     }
     private fun invoke(name:String) = action {
-        val target=control(name)
-        if (target == null || !target.isShown || !target.isEnabled || !target.performClick()) toast("该操作在当前播放模式下不可用")
-        else if (name=="循环") { modeCheck=0;postDelayed({ modeCheck=0 },350) }
-        else if (name=="收藏") {
-            readLikeAt=SystemClock.uptimeMillis()+320
-            postDelayed({ readLikeAt=0L },1050)
+        if (name=="队列") { if (native!=null) nativeCommand(name) else queue();return@action }
+        if (name=="更多") { nativeCommand(name);return@action }
+        dispatch(name,null)
+    }
+    private fun nativeCommand(name:String) {
+        val target=native?.button(name)
+        if (target==null || !native.available(target)) {
+            if (native==null) menu("QQ 音乐当前未提供此操作",listOf("打开原生播放页")) { nativePage() }
+            else toast("当前播放模式下不可用")
+            return
         }
-        else if (name=="播放") { playing=!playing; playingButton.setStatus(playing); readAt=0L }
+        if (!target.performClick()) toast("该操作在当前播放模式下不可用")
+    }
+    private fun dispatch(name:String, value:Long?) {
+        if (!active || commandPending || worker.isShutdown) return
+        val track=song
+        val liked=likedNow
+        val epoch=uiSession
+        commandPending=true
+        worker.execute {
+            transport.discover(SystemClock.uptimeMillis())
+            if (epoch!=uiSession || !active) return@execute
+            val result=if (name=="循环") remote.changeMode(track.key).let {
+                if (it==HostTransport.Result.UNAVAILABLE) transport.send(name,track) else it
+            } else transport.send(name,track,value,liked,remote)
+            post {
+                if (epoch!=uiSession) return@post
+                commandPending=false
+                if (!active || track.key!=song.key || song.key!=Yinli.track.key) return@post
+                action {
+                    when(result) {
+                        HostTransport.Result.STALE -> { Yinli.requestCurrent();toast("曲目信息正在同步，请稍后重试");return@action }
+                        HostTransport.Result.UNCERTAIN -> { readAt=0;toast("未收到播放服务确认");return@action }
+                        HostTransport.Result.NEED_NATIVE_SEEK -> { offerNativeSeek();return@action }
+                        HostTransport.Result.UNAVAILABLE -> if (value!=null) {
+                            if (!playing) { offerNativeSeek();return@action }
+                            if (!nativeJump(value)) return@action
+                        } else nativeCommand(name)
+                        HostTransport.Result.SENT -> Unit
+                    }
+                    if (value!=null) {
+                        val now=SystemClock.uptimeMillis()
+                        current=value;lastPos=value;lastTick=now;lastClock=now;correction=0f;waitSeek=now+380;previousSecond=-1
+                        words.update(song.lines,value,playing)
+                    }
+                    readAt=0L;modeCheck=0L;readLikeAt=0L
+                    postDelayed({ if (active) { readLikeAt=0;modeCheck=0;readAt=0 } },450)
+                }
+            }
+        }
+    }
+    private fun queue() {
+        val key=song.key
+        worker.execute {
+            val items=remote.queue(key)
+            post {
+                if (!active || key!=song.key) return@post
+                if (items.isEmpty()) nativeCommand("队列")
+                else menu("当前队列 · 附近歌曲",items.map { it.label }) { i ->
+                    when (items[i].offset) {
+                        0 -> Unit
+                        -1 -> invoke("上一首")
+                        1 -> invoke("下一首")
+                        else -> nativeCommand("队列")
+                    }
+                }
+            }
+        }
     }
     private fun clearPreview() { preview=null; tip.text=currentMode?.text.orEmpty() }
     private fun editSong() {
@@ -347,12 +453,14 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     private fun timer() {
         val items=listOf("15 分钟","30 分钟","60 分钟","90 分钟","自定义时长","取消定时")
         menu("定时关闭",items) { idx ->
-            val t=Yinli.targets()
-            val clazz=act.classLoader.loadClass(t?.autoCloseClass ?: "com.tencent.qqmusic.business.autoclose.c")
-            clazz.getMethod(t?.autoCloseInitMethod ?: "getInstance").invoke(null)
-            val manager=clazz.getDeclaredField(t?.autoCloseSingletonField ?: "i").apply { isAccessible=true }.get(null) ?: error("timer")
-            if (idx==5) clazz.getMethod(t?.autoCloseCancelMethod ?: "l").invoke(manager)
-            else clazz.getMethod(t?.autoCloseSetMethod ?: "y",Context::class.java,Int::class.javaPrimitiveType).invoke(manager,act,idx)
+            val t=requireNotNull(Yinli.targets())
+            val clazz=act.classLoader.loadClass(requireNotNull(t.autoCloseClass))
+            val field=clazz.getDeclaredField(requireNotNull(t.autoCloseSingletonField)).apply { isAccessible=true }
+            val command=if (idx==5) clazz.getMethod(requireNotNull(t.autoCloseCancelMethod))
+                else clazz.getMethod(requireNotNull(t.autoCloseSetMethod),Context::class.java,Int::class.javaPrimitiveType)
+            clazz.getMethod(requireNotNull(t.autoCloseInitMethod)).invoke(null)
+            val manager=field.get(null) ?: error("timer")
+            if (idx==5) command.invoke(manager) else command.invoke(manager,act,idx)
             if (idx!=4) toast(if (idx==5) "已取消定时" else "已交给 QQ 音乐，${items[idx]}后关闭")
         }
     }
@@ -451,37 +559,32 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
         lyrics=show
         stage.animate().cancel()
         artwork.visibility=if (show) INVISIBLE else VISIBLE;stage.getChildAt(0).visibility=artwork.visibility
-        lyricPane.visibility=if (show) VISIBLE else GONE; details.visibility=if (show) GONE else VISIBLE
-        mini.visibility=if (show) VISIBLE else GONE;mode.visibility=if (show) GONE else VISIBLE
-        card.background=if (show) null else glass(32,0x2effffff,0x46ffffff)
-        card.setPadding(dp(if (show) 4 else 13),dp(if (show) 0 else 10),dp(if (show) 4 else 13),dp(if (show) 0 else 10))
-        row.layoutParams=row.layoutParams.apply { height=dp(if (show) 62 else 78) }
-        for (i in 0 until row.childCount) {
-            val button=row.getChildAt(i) as? Glyph ?: continue
-            button.compact=show;button.invalidate()
-        }
+        lyricPane.visibility=if (show) VISIBLE else GONE
+        updateLayout()
         if (show) { Yinli.requestCurrent(); words.stop();words.post { words.update(song.lines,current,playing);words.invalidate() } }
         else { words.stop();lyricPane.reset() }
         stage.alpha=.12f;stage.translationX=dp(if(show) 36 else -36).toFloat()
         stage.animate().translationX(0f).alpha(1f).setDuration(255).setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
     }
     private fun jump(time:Long) {
-        if (duration <= 0 || !nativeSeek.let { it != null && it.isEnabled }) { toast("此歌曲暂不支持定位"); return }
-        val value=time.coerceIn(0,duration)
-        val bar=nativeSeek ?: return
+        if (duration<=0 || nativeSeek?.isEnabled==false) { toast("此歌曲暂不支持定位");return }
+        dispatch("定位",time.coerceIn(0,duration))
+    }
+    private fun offerNativeSeek() {
+        menu("当前无法确认定位后的播放状态",listOf("打开原生播放页")) { nativePage() }
+    }
+    private fun nativeJump(value:Long):Boolean {
+        val bar=nativeSeek
+        if (bar==null || native?.available(bar)!=true || duration<=0) { toast("此歌曲暂不支持定位");return false }
         val w=bar.width-bar.paddingLeft-bar.paddingRight
-        if (w<=0) return
-        // Let QQ Music's seek bar enforce the actual seekable range and handle its own feedback.
+        if (w<=0) return false
         val x=bar.paddingLeft + w*(value.toFloat()/duration)
         val now=SystemClock.uptimeMillis()
-        action {
-            for (step in 0..2) {
-                val event=MotionEvent.obtain(now,now+step*8L,when(step) { 0->MotionEvent.ACTION_DOWN;1->MotionEvent.ACTION_MOVE;else->MotionEvent.ACTION_UP },x,bar.height*.5f,0)
-                try { bar.dispatchTouchEvent(event) } finally { event.recycle() }
-            }
-            current=value; lastPos=value; lastTick=now; lastClock=now;correction=0f; waitSeek=now+380; previousSecond=-1
-            words.update(song.lines,value,playing)
+        for (step in 0..2) {
+            val event=MotionEvent.obtain(now,now+step*8L,when(step) { 0->MotionEvent.ACTION_DOWN;1->MotionEvent.ACTION_MOVE;else->MotionEvent.ACTION_UP },x,bar.height*.5f,0)
+            try { bar.dispatchTouchEvent(event) } finally { event.recycle() }
         }
+        return true
     }
     fun refresh() {
         val latest = Yinli.track
@@ -509,7 +612,7 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
         artist.text=song.artist
         miniTitle.text=title.text;miniArtist.text=artist.text
         mode.text=song.album.ifBlank { "正在播放" }
-        hint.text=song.audio;hint.visibility=if (hint.text.isNullOrBlank()) GONE else VISIBLE
+        hint.text=song.audio;hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(350))) GONE else VISIBLE
         words.status=song.lyricsStatus
         if (lyrics) words.update(song.lines,current,playing)
     }
@@ -517,21 +620,27 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
         if (inFlight || now < readAt || now < waitSeek) return
         inFlight=true; readAt=now+if (options.enabled("eco")) 850 else 480
         val key=song.key
+        val snapshot=song
+        val needDuration=duration<=0
         val bar=nativeSeek
         val approximate=if (bar!=null && bar.max>0) duration * bar.progress/bar.max else 0L
         worker.execute {
-            val reading=runCatching { remote.position(duration<=0) }.getOrNull()
+            transport.discover(now)
+            val session=transport.sample(snapshot)
+            if (snapshot.cover==null) runCatching { transport.supplyCover(snapshot) }
+            val reading=runCatching { remote.position(needDuration) }.getOrNull()
             val speed=if (samples++ % 6==0) runCatching { remote.speed() }.getOrNull() else null
             val stamp=SystemClock.uptimeMillis()
             if (worker.isShutdown) return@execute
             post {
                 inFlight=false
                 if (!active || key!=song.key || stamp < waitSeek) return@post
-                if (duration<=0) duration=reading?.second ?: 0
-                val value=reading?.first?.takeIf { it>=0 && (duration<=0 || it<=duration+1000) } ?: approximate
-                if (speed!=null && speed in .25f..4f) rate=speed
+                if (duration<=0) duration=reading?.second?.takeIf { it>0 } ?: session?.duration ?: 0
+                val value=reading?.first?.takeIf { it>=0 && (duration<=0 || it<=duration+1000) } ?: session?.ms?.coerceIn(0,duration.coerceAtLeast(0)) ?: approximate
+                if (speed!=null && speed in .25f..4f) rate=speed else if (reading==null && session!=null) rate=session.speed
                 val wasPlaying=playing
-                if (lastPos>=0) playing=value!=lastPos
+                playing=session?.playing ?: (lastPos>=0 && value!=lastPos)
+                if (session?.liked!=null && session.liked!=likedNow) updateLike(session.liked)
                 if (playing!=wasPlaying || lastPos<0) playingButton.setStatus(playing)
                 if (lastPos<0 || !playing || !wasPlaying || abs(value-current)>530L) {
                     current=value;correction=0f;lastClock=stamp
@@ -579,39 +688,16 @@ internal class PlayerPanel(private val act:Activity, private val nativePage:()->
     fun resumePanel() {
         if (active || worker.isShutdown) return
         active=true;readLikeAt=0;modeCheck=0;Yinli.requestCurrent()
-        nativeRoot?.let { v -> if (oldAccessibility==null) oldAccessibility=v.importantForAccessibility;v.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        transport.start()
+        if (lastOrientation==null) orient(options.optInt("playerOrientation"))
         requestApplyInsets(); post(tick)
     }
-    fun pausePanel() { active=false; removeCallbacks(holdSeek); removeCallbacks(tick);words.stop();lyricPane.reset() }
+    fun pausePanel() { uiSession++;commandPending=false;active=false; transport.stop(); removeCallbacks(holdSeek); removeCallbacks(tick);words.stop();lyricPane.reset() }
     override fun onDetachedFromWindow() {
-        pausePanel();lyricPane.dispose();sheet?.dismiss();sheet=null;worker.shutdownNow();oldAccessibility?.let { nativeRoot?.importantForAccessibility=it }; super.onDetachedFromWindow()
-    }
-}
-
-private class Playback(private val loader:ClassLoader) {
-    private val targets get() = Yinli.targets()
-    private val env by lazy { loader.loadClass(targets?.playEnvClass ?: "com.tencent.qqmusic.common.ipc.MusicProcess").getMethod(targets?.playEnvMethod ?: "playEnv") }
-    private val process by lazy { loader.loadClass(targets?.playApiClass ?: "com.tencent.qqmusic.common.ipc.IPlayProcessMethods") }
-    private fun method(name:String) = runCatching { process.getMethod(name) }.getOrNull()
-    private val getMode by lazy { method("getPlayMode") }
-    private val totalRepeats by lazy { method("getOneShotMultiRepeatCount") }
-    private val repeatsLeft by lazy { method("getOneShotMultiRepeatRemainCount") }
-    fun playMode(description:String):PlaybackMode {
-        val target=env.invoke(null)
-        // These getters share the host's IPC cache. The button label alone misses finite repeats.
-        val remaining=runCatching { repeatsLeft?.invoke(target) as? Int }.getOrNull()
-        val total=if (remaining!=null && remaining>=0) runCatching { totalRepeats?.invoke(target) as? Int }.getOrNull() else null
-        val code=runCatching { getMode?.invoke(target) as? Int }.getOrNull()
-        return PlaybackMode.resolve(description,code,total,remaining)
-    }
-    private val service by lazy { loader.loadClass(targets?.serviceHolderClass ?: "com.tencent.qqmusicplayerprocess.servicenew.k").getDeclaredField(targets?.serviceHolderField ?: "a").apply { isAccessible=true } }
-    private val api by lazy { loader.loadClass(targets?.serviceApiClass ?: "com.tencent.qqmusicplayerprocess.servicenew.IQQPlayerServiceNew") }
-    private val clock by lazy { api.getMethod("getCurrTime") }
-    private val playbackRate by lazy { api.getMethod("getPlaySpeed") }
-    fun speed() = playbackRate.invoke(service.get(null)) as Float
-    private val length by lazy { api.getMethod("getDuration") }
-    fun position(needDuration:Boolean):Pair<Long,Long>? {
-        val binder=service.get(null) ?: return null
-        return (clock.invoke(binder) as Long) to if (needDuration) (length.invoke(binder) as Long) else 0L
+        pausePanel();lyricPane.dispose();sheet?.dismiss();sheet=null;worker.shutdownNow()
+        priorOrientation?.let { old -> runCatching {
+            if (!act.isDestroyed && !act.isFinishing && act.requestedOrientation==lastOrientation) act.requestedOrientation=old
+        } }
+        super.onDetachedFromWindow()
     }
 }

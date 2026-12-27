@@ -3,6 +3,7 @@ package io.github.whitemoon319.yinli.glass
 import io.github.whitemoon319.yinli.GestureNavigation
 import io.github.whitemoon319.yinli.Yinli
 import io.github.whitemoon319.yinli.enabled
+import io.github.whitemoon319.yinli.glassColor
 
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
@@ -112,10 +113,19 @@ internal class NativeBottom private constructor(
         val y = root.translationY
         val originalClip = background?.clipBounds
         var changed = false
+        private val colours=MinibarInk()
+        private var nextTint=0L
+        fun contrast(now:Long,layout:Boolean) {
+            val rgb=Yinli.config.glassColor() ?: return
+            if (root !is ViewGroup || !layout && now<nextTint) return
+            nextTint=now+500
+            colours.apply(root,rgb)
+        }
 
         fun restore() {
             if (!changed) return
             changed = false
+            colours.restore()
             corners.restore()
             root.scaleX = sx
             root.scaleY = sy
@@ -190,6 +200,7 @@ internal class NativeBottom private constructor(
         var expandedPx = 0
         if (showPlayer && playerGlass) {
             p.changed = true
+            p.contrast(now,layoutChanged)
             p.background?.let(::mask)
             // The 54dp square artwork starts at the top left of the 68dp native touch area.
             // Scale the actual root, so MotionEvent coordinates follow the artwork and buttons.
