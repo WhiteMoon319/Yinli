@@ -275,6 +275,7 @@ internal object Yinli {
         val newer = json(raw)
         val old = config
         if (connected && old.toString() == newer.toString()) return
+        val displayOnly=connected && SongOverrides.onlyDisplayChanged(old,newer)
         if (!connected) recentReport=""
         connected = true
         val mirror=c.getSharedPreferences(if (primary) "yinli_main" else "yinli_service", Context.MODE_PRIVATE)
@@ -307,7 +308,11 @@ internal object Yinli {
         ready = true
         CoverInjector.reset()
         val coverChanged = newer.optLong("cover.$activeId") != old.optLong("cover.$activeId") || newer.enabled("covers") != old.enabled("covers")
-        finishConfig()
+        // A title, artist, album or offset edit refreshes the track in place. Rebuilding
+        // HostShell here would close the inline player and lose the lyric position.
+        if (displayOnly) {
+            if (primary) main.post { if (!stopped) style=config }
+        } else finishConfig()
         if (!enabled("network")) currentJob?.cancel(true)
         if (primary) {
             if (coverChanged) main.post { MinibarCoverInjector.reloadCurrent() }

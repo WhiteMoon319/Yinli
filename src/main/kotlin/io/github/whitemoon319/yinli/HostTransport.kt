@@ -125,6 +125,41 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
     fun interface PausedSeek {
         fun seekWhilePaused(song:Track, ms:Long, stillPaused:()->Boolean):Result
     }
+    /** The IPC list index is not a MediaSession queue ID. Use the session's own unique ID
+     * after checking both rows. A single skip is safe only in a verified linear order. */
+    fun select(song:Track, item:Playback.Item, linear:Boolean):Result {
+        val c=current ?: return Result.UNAVAILABLE
+        var submitted=false
+        return try {
+            if (!matches(c,song,true) || item.offset==0) return Result.STALE
+            val state=c.playbackState ?: return Result.UNAVAILABLE
+            if (state.state!=PlaybackState.STATE_PLAYING && state.state!=PlaybackState.STATE_PAUSED) return Result.UNAVAILABLE
+            val supportsId=state.actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
+            val rows=if (supportsId) c.queue else null
+            if (rows.isNullOrEmpty()) {
+                if (!linear || item.offset !in listOf(-1,1)) return Result.UNAVAILABLE
+                return send(if (item.offset<0) "上一首" else "下一首",song)
+            }
+            val focus=state.activeQueueItemId
+            if (focus==MediaSession.QueueItem.UNKNOWN_ID.toLong()) return Result.UNAVAILABLE
+            val index=rows.indices.singleOrNull { rows[it].queueId==focus } ?: return Result.STALE
+            fun MediaSession.QueueItem.matchesRow(title:String, artist:String):Boolean =
+                title.isNotBlank() && artist.isNotBlank() && description.title?.toString()?.trim()==title.trim() &&
+                    description.subtitle?.toString()?.trim()==artist.trim()
+            if (!rows[index].matchesRow(song.hostTitle,song.hostArtist)) return Result.STALE
+            val target=rows.getOrNull(index+item.offset) ?: return Result.UNAVAILABLE
+            if (!target.matchesRow(item.title,item.artist) || rows.count { it.matchesRow(item.title,item.artist) }!=1 ||
+                target.queueId==MediaSession.QueueItem.UNKNOWN_ID.toLong() || rows.count { it.queueId==target.queueId }!=1) return Result.STALE
+            val live=c.playbackState ?: return Result.STALE
+            if (live.activeQueueItemId!=focus || live.actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM==0L ||
+                live.state!=state.state || !matches(c,song,true)) return Result.STALE
+            val controls=c.transportControls
+            submitted=true
+            controls.skipToQueueItem(target.queueId)
+            Result.SENT
+        } catch (_:Exception) { if (submitted) Result.UNCERTAIN else Result.UNAVAILABLE }
+    }
+
     // Only a missing capability allows fallback to the host UI. Never repeat a command
     // after IPC might have reached QQ, including an exception during dispatch.
     @JvmOverloads fun send(name: String, song: Track, seekMs: Long? = null, liked: Boolean? = null,

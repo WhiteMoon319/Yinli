@@ -64,7 +64,9 @@ internal class PlayerSheet(private val host:Activity, title:String, labels:List<
             },-1,-2)
         }
         val height=minOf(labels.size*dp(56), (root.resources.displayMetrics.heightPixels*.43f).toInt())
-        panel.addView(ScrollView(host).apply { isVerticalScrollBarEnabled=false;addView(items,-1,-2) },-1,height)
+        // Give up list height before clipping the cancel button on a short landscape window.
+        panel.addView(ScrollView(host).apply { isVerticalScrollBarEnabled=false;addView(items,-1,-2) },
+            LinearLayout.LayoutParams(-1,height,1f))
         panel.addView(text("取消",16,Color.WHITE,600).apply {
             gravity=Gravity.CENTER
             background=RippleDrawable(ColorStateList.valueOf(0x29ffffff),background(0x19ffffff,19),null)
@@ -73,8 +75,8 @@ internal class PlayerSheet(private val host:Activity, title:String, labels:List<
         root.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         root.setPadding(dp(12),dp(16),dp(12),dp(22))
         root.setOnApplyWindowInsetsListener { _,insets ->
-            val pad=insets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout())
-            root.setPadding(dp(12)+pad.left,dp(16)+pad.top,dp(12)+pad.right,dp(10)+pad.bottom);insets
+            val pad=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            root.setPadding(dp(12)+pad.left,dp(8)+pad.top,dp(12)+pad.right,dp(8)+pad.bottom);insets
         }
         setContentView(root)
     }

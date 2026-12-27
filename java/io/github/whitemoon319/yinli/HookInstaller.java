@@ -50,12 +50,12 @@ final class HookInstaller {
                 Utils.log("skip glass nav hook in non-main process");
                 return;
             }
-            if (t.deskNavClass == null) {
+            if (t.deskNavClass == null || t.deskNavSelectMethod == null) {
                 Utils.logW("deskNav class unknown, skip glass nav hook");
                 return;
             }
             Class<?> navCls = Class.forName(t.deskNavClass, false, cl);
-            String methodName = t.deskNavSelectMethod != null ? t.deskNavSelectMethod : "setSelectedItem";
+            String methodName = t.deskNavSelectMethod;
             Method m = Utils.method(navCls, methodName, int.class);
             if (m == null) {
                 Utils.logW("glass nav select method not found: " + t.deskNavClass + "#" + methodName);
@@ -146,32 +146,18 @@ final class HookInstaller {
                 if (!(ao instanceof Activity)) continue;
                 Activity act = (Activity) ao;
                 if (act.getWindow() != null && act.getWindow().getDecorView().getWindowVisibility() == View.VISIBLE) HostUi.bind(act);
-                if (act.isFinishing() || !"com.tencent.qqmusic.activity.AppStarterActivity".equals(act.getClass().getName())) continue;
+                if (t.deskNavClass == null || act.isFinishing() || !"com.tencent.qqmusic.activity.AppStarterActivity".equals(act.getClass().getName())) continue;
                 if (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed()) continue;
                 View content = act.findViewById(android.R.id.content);
                 if (!(content instanceof ViewGroup)) continue;
                 View nav = findViewByClassName((ViewGroup) content, t.deskNavClass);
                 if (nav == null) continue;
+                // Unknown selection is left unresolved until the native row is laid out.
                 int key = -1;
-                try {
-                    Method getSel = Utils.method(nav.getClass(), "getSelectedItem");
-                    Object sel = getSel != null ? getSel.invoke(nav) : null;
-                    if (sel != null) {
-                        Method gm = Utils.method(sel.getClass(), "g");
-                        Object kv = gm != null ? gm.invoke(sel) : null;
-                        if (kv instanceof Integer) key = (Integer) kv;
-                    }
-                } catch (Throwable ignored) {
-                }
-                if (key < 0) {
-                    Object fv = Utils.getField(Utils.field(nav.getClass(), "f"), nav);
-                    if (fv instanceof Integer) key = (Integer) fv;
-                }
-                if (key < 0) key = 0;
-                if (t.bottomPlayClass != null) {
+                if (t.bottomPlayClass != null && t.bottomPlayMainField != null) {
                     Object ctrl = findFieldValueByType(act, t.bottomPlayClass);
                     if (ctrl != null) {
-                        String fld = t.bottomPlayMainField != null ? t.bottomPlayMainField : "o";
+                        String fld = t.bottomPlayMainField;
                         Object ov = Utils.getField(Utils.field(ctrl.getClass(), fld), ctrl);
                         if (ov instanceof Boolean) {
                             GlassNavOverlay.onMainFragmentChanged(ctrl, (Boolean) ov);

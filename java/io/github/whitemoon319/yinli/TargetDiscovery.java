@@ -95,6 +95,10 @@ final class TargetDiscovery {
         if (td.incompletePlayback || td.out.playSeekMethod == null || td.out.seekSourceClass == null) {
             td.out.playSeekMethod = td.out.seekSourceClass = td.out.seekSourceField = td.out.seekValueField = null;
         }
+        if (td.incompletePlayback || td.ringAmbiguous) {
+            td.out.ringClass = td.out.ringCornerMethod = td.out.ringPaintField = null;
+            td.out.ringRadiusField = td.out.ringWidthField = null;
+        }
         if (logOut != null) logOut.append(td.log);
         return td.out;
     }
@@ -169,6 +173,12 @@ final class TargetDiscovery {
                 } catch (Throwable t) {
                     incompletePlayback = true;
                     log("playback scan " + de.entry.getName() + " failed: " + t);
+                }
+                if (!ringAmbiguous) try {
+                    extractRing(d);
+                } catch (Throwable ignored) {
+                    ringAmbiguous = true;
+                    log("cannot verify progress ring");
                 }
                 if (done()) continue;
                 Map<String, List<Integer>> anchors;
@@ -741,6 +751,63 @@ final class TargetDiscovery {
             }
             st.coverDone = true;
             return;
+        }
+    }
+
+    private boolean ringAmbiguous;
+
+    // Look up the colour anchor's declaring classes, then pair the two writes of the
+    // corner setter with the reads in the drawing path. Ignore obfuscated member names.
+    private void extractRing(DexScan d) {
+        int anchor = d.stringIndex("setMagicColor");
+        if (anchor < 0 || !d.containsString("setProgress")) return;
+        HashSet<String> seen = new HashSet<>();
+        for (int i = 0; i < d.methodIdsSize; i++) {
+            if (d.u4(d.methodIdsOff + i * 8 + 4) != anchor) continue;
+            String owner = d.methodRef(i).cls;
+            if (!seen.add(owner)) continue;
+            DexScan.ClassInfo ci = d.findClass(owner);
+            if (ci == null || ci.isAbstract() || ci.isInterface()) continue;
+            String setter = null, radius = null, width = null;
+            HashSet<String> paints = new HashSet<>(), drawn = new HashSet<>();
+            boolean progress = false, conflict = false;
+            for (DexScan.MethodInfo m : ci.methods()) {
+                if (m.codeOff == 0 || m.isStatic() || !"V".equals(m.ret)) continue;
+                if (m.isPublic() && m.params.length == 2 && "F".equals(m.params[0]) && "I".equals(m.params[1])) {
+                    if (setter != null) conflict = true;
+                    setter = m.name;
+                    for (DexScan.Event e : d.events(m)) {
+                        if (e.field == null || e.op != 0x59 || !owner.equals(e.field.cls)) continue;
+                        if ("F".equals(e.field.type) && radius == null) radius = e.field.name;
+                        else if ("I".equals(e.field.type) && width == null) width = e.field.name;
+                        else conflict = true;
+                    }
+                } else if (m.params.length == 1) {
+                    if ("setProgress".equals(m.name) && "F".equals(m.params[0])) progress = true;
+                    if ("setMagicColor".equals(m.name) && "Ljava/lang/Integer;".equals(m.params[0])) {
+                        for (DexScan.Event e : d.events(m)) if (e.op == 0x54 && e.field != null
+                                && owner.equals(e.field.cls) && "Landroid/graphics/Paint;".equals(e.field.type))
+                            paints.add(e.field.name);
+                    }
+                    if ("Landroid/graphics/Canvas;".equals(m.params[0])) {
+                        for (DexScan.Event e : d.events(m)) if ((e.op == 0x52 || e.op == 0x54)
+                                && e.field != null && owner.equals(e.field.cls)) drawn.add(e.field.name);
+                    }
+                }
+            }
+            if (!progress || setter == null || radius == null || width == null || !drawn.contains(radius)
+                    || !drawn.contains(width) || paints.isEmpty()) continue;
+            if (conflict || paints.size() != 1 || !drawn.containsAll(paints) || out.ringClass != null) {
+                ringAmbiguous = true;
+                log("ambiguous progress ring");
+                return;
+            }
+            out.ringClass = ci.dotted();
+            out.ringCornerMethod = setter;
+            out.ringRadiusField = radius;
+            out.ringWidthField = width;
+            out.ringPaintField = paints.iterator().next();
+            log("progress ring=" + out.ringClass);
         }
     }
 

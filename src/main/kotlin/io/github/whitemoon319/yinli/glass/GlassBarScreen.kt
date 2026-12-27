@@ -56,7 +56,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
 internal data class GlassTab(val key: Int, val title: String)
-internal data class Bars(val nav: Boolean, val player: Boolean, val expandedPx: Int = 0)
+internal data class Bars(val nav: Boolean, val player: Boolean, val expandedPx: Int = 0, val hostDark:Boolean? = null)
 
 /** 玻璃层、原生播放控件及触摸判定共用同一份尺寸。 */
 internal object BarSize {
@@ -101,7 +101,7 @@ internal fun GlassBarScreen(
             })
             if (bars.player && options.enabled("playerGlass")) {
                 val extra = with(LocalDensity.current) { bars.expandedPx.toDp() }
-                PlayerGlass(backdrop, effects, bars.expandedPx > 0, rim, Modifier
+                PlayerGlass(backdrop, effects, bars.expandedPx > 0, bars.hostDark, rim, Modifier
                     .padding(start = BarSize.side, end = BarSize.side, bottom = BarSize.playerBottom(bars.nav))
                     .fillMaxWidth().height(BarSize.playerHeight + extra))
             }
@@ -114,7 +114,7 @@ internal fun GlassBarScreen(
                     selectedIndex = selected,
                     onSelected = { index -> tabs.getOrNull(index)?.let { onSelect(it.key) } },
                     backdrop = backdrop, tabsCount = tabs.size, isBlurEnabled = effects,
-                    baseHighlight = rim, pillHighlight = lensRim,
+                    baseHighlight = rim, pillHighlight = lensRim, hostDark = bars.hostDark,
                 ) { activate ->
                     tabs.forEachIndexed { index, tab ->
                         FloatingBottomBarItem(selected = index == selected, onClick = { activate(index) }) {
@@ -133,14 +133,14 @@ internal fun GlassBarScreen(
 
 /** 仅提供播放器底板，封面、歌词、进度与按钮仍由 QQ 音乐绘制和响应。 */
 @Composable
-private fun PlayerGlass(backdrop: Backdrop, enabled: Boolean, expanded: Boolean, rim: State<Highlight>, modifier: Modifier) {
+private fun PlayerGlass(backdrop: Backdrop, enabled: Boolean, expanded: Boolean, hostDark:Boolean?, rim: State<Highlight>, modifier: Modifier) {
     val options = Yinli.style
     val shape = remember(BarSize.playerCorner) { RoundedCornerShape(BarSize.playerCorner) }
     val radius = (options.optInt("blur",4).coerceIn(0,20) * 2).dp
     val strength = (options.optInt("lens",24).coerceIn(0,36) / 2f).dp
-    val custom = options.glassColor()?.let { Color(it) }
-    val dark = custom?.let { it.luminance() < .18f } ?: isInDarkTheme()
-    val tint = custom ?: MiuixTheme.colorScheme.surfaceContainer
+    val custom = options.glassColor()
+    val tint = HostNavigation.surface(custom,hostDark)?.let { Color(it) } ?: MiuixTheme.colorScheme.surfaceContainer
+    val dark = tint.luminance() < .18f
     val surface = if (custom == null && options.enabled("dynamic") && Yinli.track.cover != null) lerp(tint, Color(Yinli.track.accent), .125f) else tint
     val opacity = options.optInt("opacity",62).coerceIn(20,98) / 100f
     val shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = if (dark) 0.22f else 0.1f)

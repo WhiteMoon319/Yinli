@@ -354,7 +354,7 @@ internal fun minibarArtLayer(ring: View): ImageView? {
     val tolerance = maxOf(1,side/20)
     return (0 until box.childCount).asSequence().map { box.getChildAt(it) }
         .filterIsInstance<ImageView>().singleOrNull { image ->
-            image.visibility==View.VISIBLE && image.alpha>0f && !image.isClickable && image.drawable!=null &&
+            image!==ring && image.visibility==View.VISIBLE && image.alpha>0f && !image.isClickable && image.drawable!=null &&
                 image.width in (side*3/4)..ring.width && image.height in (side*3/4)..ring.height &&
                 abs(image.left+image.right-ring.left-ring.right)<=tolerance*2 &&
                 abs(image.top+image.bottom-ring.top-ring.bottom)<=tolerance*2
@@ -363,7 +363,8 @@ internal fun minibarArtLayer(ring: View): ImageView? {
 
 internal fun View.minibarCoverBitmap(): Bitmap? {
     val bar = visibleNodes().singleOrNull { it.kind=="MinibarRootLayout" && it.isShown } ?: return null
-    val ring = bar.visibleNodes().singleOrNull { it.kind=="MinibarRectProgressView" && it.rectIn(bar)!=null } ?: return null
+    val ringType=Yinli.targets()?.ringClass ?: return null
+    val ring = bar.visibleNodes().singleOrNull { it.javaClass.name==ringType && it.rectIn(bar)!=null } ?: return null
     val image = minibarArtLayer(ring) ?: return null
     return runCatching { image.bitmapFromImage() }.getOrNull()?.takeIf { it.width>=48 && it.height>=48 }
 }

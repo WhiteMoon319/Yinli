@@ -76,7 +76,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private val card = LinearLayout(act).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(13),dp(10),dp(13),dp(10)) }
     private val row = LinearLayout(act).apply { gravity=Gravity.CENTER }
     private val seek = SeekBar(act).apply { max=10000; splitTrack=false; setPadding(dp(8),0,dp(8),0); thumbTintList=ColorStateList.valueOf(Color.WHITE); progressBackgroundTintList=ColorStateList.valueOf(0x48ffffff) }
-    private var sheet:PlayerSheet?=null
+    private var sheet:android.app.Dialog?=null
     private val nativeMode get() = native?.controls?.loop
     private val modeButton=Glyph(act,"循环")
     private var currentMode:PlaybackMode?=null
@@ -184,6 +184,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                         if (song.lines.isNotEmpty()) add(if (words.reading) "回到当前歌词" else "浏览全部歌词")
                     }
                     add(if (wide) "切换竖屏" else "切换横屏")
+                    add("编辑歌曲信息")
                     add("Folia 资源包")
                     if ("更多" in selectedActions) add("更多操作")
                     add("切回原生播放页")
@@ -193,6 +194,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                         "浏览全部歌词", "回到当前歌词" -> words.toggleReading()
                         "切换横屏" -> orient(2)
                         "切换竖屏" -> orient(3)
+                        "编辑歌曲信息" -> editSong()
                         "Folia 资源包" -> lyricPane.managePack()
                         "更多操作" -> invoke("更多")
                         "切回原生播放页" -> nativePage()
@@ -372,7 +374,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private fun showRepeatSettings() = action {
         val target=nativeMode
         if (target==null || native?.available(target)!=true || !target.isLongClickable || !target.performLongClick()) {
-            toast("当前播放模式不支持设置循环次数")
+            menu("在 QQ 音乐播放页长按循环按钮设置次数",listOf("打开原生播放页")) { nativePage() }
         }
         modeCheck=0L
     }
@@ -390,7 +392,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         }
         if (!target.performClick()) toast("该操作在当前播放模式下不可用")
     }
-    private fun dispatch(name:String, value:Long?) {
+    private fun dispatch(name:String, value:Long?, item:Playback.Item?=null) {
         if (!active || commandPending || worker.isShutdown) return
         val track=song
         val liked=likedNow
@@ -399,7 +401,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         worker.execute {
             transport.discover(SystemClock.uptimeMillis())
             if (epoch!=uiSession || !active) return@execute
-            val result=if (name=="循环") remote.changeMode(track.key).let {
+            val result=if (item!=null) remote.select(transport,track,item)
+            else if (name=="循环") remote.changeMode(track.key).let {
                 if (it==HostTransport.Result.UNAVAILABLE) transport.send(name,track) else it
             } else transport.send(name,track,value,liked,remote)
             post {
@@ -429,26 +432,68 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         }
     }
     private fun queue() {
+        if (!active || worker.isShutdown) return
         val key=song.key
+        val epoch=uiSession
         worker.execute {
             val items=remote.queue(key)
             post {
-                if (!active || key!=song.key) return@post
+                if (!active || epoch!=uiSession || key!=song.key || key!=Yinli.track.key) return@post
                 if (items.isEmpty()) nativeCommand("队列")
                 else menu("当前队列 · 附近歌曲",items.map { it.label }) { i ->
-                    when (items[i].offset) {
-                        0 -> Unit
-                        -1 -> invoke("上一首")
-                        1 -> invoke("下一首")
-                        else -> nativeCommand("队列")
-                    }
+                    if (key==song.key && items[i].offset!=0) dispatch("队列",null,items[i])
                 }
             }
         }
     }
     private fun clearPreview() { preview=null; tip.text=currentMode?.text.orEmpty() }
     private fun editSong() {
-        act.startActivity(Intent().setClassName("io.github.whitemoon319.yinli","io.github.whitemoon319.yinli.SettingsActivity").putExtra("section","song"))
+        val track=song
+        val id=track.key
+        if (!validKey.matches(id)) { toast("请等待 QQ 音乐同步当前歌曲");return }
+        val config=Yinli.config
+        val fields=listOf("title","artist","album","shift")
+        val titles=listOf("歌名","歌手","专辑","歌词偏移（毫秒）")
+        val values=listOf(track.title,track.artist,track.album,config.optInt("shift.$id").toString())
+        menu("仅修改音璃显示 · 留空还原",titles.indices.map { "${titles[it]}    ${values[it].ifEmpty { "未填写" }}" }) { index ->
+            if (!active || Yinli.track.key!=id) return@menu
+            val field=fields[index]
+            val key="$field.$id"
+            val expected=config.txt(key).takeIf { config.has(key) }
+            val number=field=="shift"
+            val input=EditText(act).apply {
+                setSingleLine()
+                if (number) inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+                setText(values[index]);selectAll()
+            }
+            val dialog=android.app.AlertDialog.Builder(act).setTitle(titles[index])
+                .setMessage(if (number) "−30000 到 30000，正数延后，留空还原" else "仅在音璃中显示，留空还原")
+                .setView(input).setNegativeButton("取消",null).setPositiveButton("保存",null).create()
+            sheet=dialog
+            dialog.setOnDismissListener { if (sheet===dialog) sheet=null }
+            dialog.show()
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val text=input.text.toString()
+                if (!active || id!=Yinli.track.key || worker.isShutdown) { dialog.dismiss();return@setOnClickListener }
+                if (SongOverrides.update(config,id,id,field,expected,text)==null) {
+                    input.error=if (number) "请输入范围内的整数" else "请填写 160 字以内的单行文字，或清理歌曲覆盖记录"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                val epoch=uiSession
+                worker.execute {
+                    if (!active || epoch!=uiSession || Yinli.track.key!=id) return@execute
+                    val saved=runCatching {
+                        val data=android.os.Bundle().apply {
+                            putString("field",field);putString("value",text);putString("expected",expected)
+                        }
+                        act.contentResolver.call(configUri,"songOverride",id,data)?.getBoolean("saved")==true
+                    }.getOrDefault(false)
+                    post { if (active && epoch==uiSession && Yinli.track.key==id)
+                        toast(if (saved) "已保存到音璃" else "保存未确认，请检查当前歌曲和设置") }
+                }
+            }
+        }
     }
     private fun timer() {
         val items=listOf("15 分钟","30 分钟","60 分钟","90 分钟","自定义时长","取消定时")
@@ -593,6 +638,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         val changedArt = latest.cover !== song.cover || changed
         song=latest;first=false
         if (changed) {
+            sheet?.dismiss()
             duration=song.duration; current=0; lastPos=-1;lastClock=0;rate=1f;correction=0f; samples=0; readAt=0; previousSecond=-1; waitSeek=0
             readLikeAt=0L;updateLike(null)
             modeCheck=0L

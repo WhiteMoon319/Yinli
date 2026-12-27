@@ -17,7 +17,8 @@ import java.util.WeakHashMap
  * the background, the ImageView drawable or both. Colour their combined alpha
  * without changing the host's drawables, tint lists, state or click handlers. */
 internal class MinibarInk {
-    private val labels = WeakHashMap<TextView,ColorStateList>()
+    private class Label(val original:ColorStateList,val installed:ColorStateList)
+    private val labels = WeakHashMap<TextView,Label>()
     private val layers = WeakHashMap<ImageView,Int>()
     private val selected = ArrayList<ImageView>(2)
     private val rect = Rect()
@@ -33,9 +34,15 @@ internal class MinibarInk {
         }
         selected.clear()
         for (v in root.visibleNodes()) {
-            if (v is TextView && v.currentTextColor!=ink) {
-                labels.putIfAbsent(v,v.textColors)
-                v.setTextColor(ink)
+            if (v is TextView) {
+                val last=labels[v]
+                // A new ColorStateList belongs to QQ, even if the resolved colour is unchanged.
+                if (last!=null && v.textColors!==last.installed) labels.remove(v)
+                if (v.currentTextColor!=ink) {
+                    val original=labels[v]?.original ?: v.textColors
+                    v.setTextColor(ink)
+                    labels[v]=Label(original,v.textColors)
+                }
             }
             if (v !is ImageView || !v.isClickable || v.alpha<=0f || v.width<=0 || v.height<=0 ||
                 v.width>=root.width*.15f || v.height>=root.width*.15f) continue
@@ -68,7 +75,7 @@ internal class MinibarInk {
     }
 
     fun restore() {
-        labels.forEach { (view,original) -> if (view.currentTextColor==colour) view.setTextColor(original) }
+        labels.forEach { (view,label) -> if (view.textColors===label.installed) view.setTextColor(label.original) }
         labels.clear()
         layers.keys.forEach { if (it.layerType==View.LAYER_TYPE_HARDWARE) it.setLayerType(View.LAYER_TYPE_NONE,null) }
         layers.clear()

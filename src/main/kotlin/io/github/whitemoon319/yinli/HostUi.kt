@@ -204,11 +204,15 @@ private class Page(private val act: Activity) {
         if (active && desktop && !homeShown && shell==null && !act.isFinishing && Yinli.enabled("listeningHome") && !Yinli.stopped) {
             val opener=swipe?.opener() ?: return@Runnable
             val under=original(opener) ?: return@Runnable
-            val routes=io.github.whitemoon319.yinli.glass.GlassNavOverlay.routes(act)
-            if (routes.isEmpty()) return@Runnable
             runCatching {
+                val routes=io.github.whitemoon319.yinli.glass.GlassNavOverlay.routes(act)
+                if (routes.isEmpty()) return@runCatching
                 val panel=ListeningHome(act, { hideHome() }, {
-                    hideHome();if (!openInline(opener) && opener.isShown) opener.performClick()
+                    hideHome();if (!openInline(opener) && opener.isShown) runCatching { opener.performClick() }
+                }, {
+                    hideHome()
+                    val dispatched=runCatching { swipe?.queueButton()?.performClick()==true }.getOrDefault(false)
+                    if (!dispatched) Toast.makeText(act,"请点迷你播放器右侧的队列按钮",Toast.LENGTH_SHORT).show()
                 }, routes)
                 home=panel
                 decorations?.stop()
@@ -314,6 +318,13 @@ private class MinibarSwipe(val native: Window.Callback, val root: View, val desk
         return native.dispatchKeyEvent(event)
     }
     fun opener():View? = findMinibar()?.let(::findMinibarOpen)
+    fun queueButton():View? {
+        val bar=findMinibar() ?: return null
+        return bar.visibleNodes().singleOrNull { v ->
+            v.isClickable && v.isEnabled && v.isShown && v.alpha>.5f && v.getGlobalVisibleRect(Rect()) &&
+                v.contentDescription?.toString()?.trim() in setOf("播放队列","播放列表","当前播放列表","打开播放队列","打开播放列表")
+        }
+    }
     var enabled = true
     private var downX = 0f
     private var downY = 0f

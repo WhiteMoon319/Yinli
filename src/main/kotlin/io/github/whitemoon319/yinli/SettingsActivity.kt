@@ -56,6 +56,7 @@ class SettingsActivity : ComponentActivity() {
     // Provider and Activity share the same process. The in-memory preference callback
     // arrives before a cross-process content notification can be batched in the background.
     private val changes = SharedPreferences.OnSharedPreferenceChangeListener { _, name ->
+        if (name == "options") settings=options()
         if (name == "song" || name == "lyricState" || name == "main" || name == "service") revision++
     }
     private val refreshHandler = Handler(Looper.getMainLooper())
@@ -248,7 +249,7 @@ class SettingsActivity : ComponentActivity() {
         }
     }
     private fun change(k: String, v: Any?) {
-        val copy = json(settings.toString()).put(k, v ?: JSONObject.NULL)
+        val copy = options().put(k, v ?: JSONObject.NULL)
         if (v == null) copy.remove(k)
         if (copy.toString().toByteArray().size > 250000) { toast("配置过大，请清理歌曲覆盖记录"); return }
         settings = copy
@@ -566,7 +567,7 @@ class SettingsActivity : ComponentActivity() {
                         group("尺寸和材质") { number("blur", "模糊半径", 4, 0..20, 1); number("lens", "折射强度", 24, 0..36, 2); number("opacity", "底板不透明度", 62, 20..98, 4, "%"); number("corner", "播放器圆角", 25, 12..32, 1); number("width", "单项宽度", 76, 54..104, 2); number("side", "水平边距", 18, 8..36, 2); number("bottom", "底部间距", 8, 0..20, 2) }
                     }
                     "导航与精简" -> {
-                        group("首页") { toggle("listeningHome","听歌首页（实验）","进入 QQ 音乐时显示当前歌曲和队列。点右上角返回原首页。") }
+                        group("首页") { toggle("listeningHome","听歌首页（实验）","显示当前歌曲、附近队列与原生导航。可单独开启，点右上角返回原首页。") }
                         group("显示与排序") { order("tabs", "底部标签", navs); order("top", "首页分类", main.order("top").ifEmpty { listOf("推荐", "乐馆", "听书", "刷歌", "AI作歌", "会评") }); row("启动页面", settings.txt("start", "跟随应用"), { choice("下一次冷启动", listOf("跟随应用") + navs) { change("start", navs.getOrNull(it - 1)) } }) }
                         group("按需隐藏") { toggle("vip", "会员推广和签到", "同时去掉账号卡的等级背景和装饰"); toggle("live", "直播入口"); toggle("shop", "商城入口"); toggle("hint", "搜索推荐词"); toggle("dots", "红点和角标"); toggle("tips", "气泡与悬浮挂件"); toggle("mine", "精简我的页面", "保留收藏、本地、最近播放和歌单") }
                     }

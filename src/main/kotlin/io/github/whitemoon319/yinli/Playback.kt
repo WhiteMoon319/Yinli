@@ -8,7 +8,9 @@ internal class Playback(private val loader:ClassLoader) : HostTransport.PausedSe
     private val currentSong by lazy { method(targets?.playSongMethod) }
     private val list by lazy { method(targets?.queueListMethod) }
     private val focus by lazy { method(targets?.queueFocusMethod) }
-    data class Item(val offset:Int,val label:String)
+    data class Item(val offset:Int,val index:Int,val key:String,val title:String,val artist:String) {
+        val label get()=(if (offset==0) "▶  " else "${index+1}   ")+title+if (artist.isBlank()) "" else "   ·   $artist"
+    }
     fun queue(key:String):List<Item> = runCatching {
         val target=env.invoke(null)
         val index=focus?.invoke(target) as? Int ?: return emptyList()
@@ -17,10 +19,16 @@ internal class Playback(private val loader:ClassLoader) : HostTransport.PausedSe
         (maxOf(0,index-3)..minOf(index+12,songs.lastIndex)).mapNotNull { i ->
             val song=songs[i] ?: return@mapNotNull null
             val title=Songs.title(song)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val prefix=if (i==index) "▶  " else "${i+1}   "
-            Item(i-index,prefix+title+"   ·   "+Songs.artist(song).orEmpty())
+            Item(i-index,i,Yinli.identify(song),title,Songs.artist(song).orEmpty())
         }
     }.getOrDefault(emptyList())
+    fun select(transport:HostTransport, song:Track, item:Item):HostTransport.Result {
+        if (item.offset==0 || item.key.isBlank() || song.key!=Yinli.track.key) return HostTransport.Result.STALE
+        val order=runCatching { getMode?.invoke(env.invoke(null)) as? Int }.getOrNull()
+        // A reorder can leave the same song playing. Check focus, target index and song identity again.
+        if (item !in queue(song.key)) return HostTransport.Result.STALE
+        return transport.select(song,item,order==102 || order==103)
+    }
     private val pausedTarget by lazy {
         val t = requireNotNull(targets)
         val source = loader.loadClass(requireNotNull(t.seekSourceClass))

@@ -47,6 +47,9 @@ internal class NativeBottom private constructor(
     private val desktop = DesktopInsets(page, nav)
     private val glass = Yinli.enabled("glass")
     private val playerGlass = Yinli.enabled("playerGlass")
+    private val custom = Yinli.config.glassColor()
+    private var hostDark:Boolean? = null
+    private var nextSkinCheck=0L
     private val originalX = nav.translationX
     private val originalY = frame.translationY
     private val originalAccess = nav.importantForAccessibility
@@ -115,8 +118,8 @@ internal class NativeBottom private constructor(
         var changed = false
         private val colours=MinibarInk()
         private var nextTint=0L
-        fun contrast(now:Long,layout:Boolean) {
-            val rgb=Yinli.config.glassColor() ?: return
+        fun contrast(now:Long,layout:Boolean,rgb:Int?) {
+            if (rgb==null) { colours.restore();return }
             if (root !is ViewGroup || !layout && now<nextTint) return
             nextTint=now+500
             colours.apply(root,rgb)
@@ -190,6 +193,13 @@ internal class NativeBottom private constructor(
         lastClipY = clip.y
         lastRootHeight = p?.root?.height ?: 0
         nextAudit = now + 350L
+        // Sample before hiding QQ's background. The offscreen native tabs still receive skin changes.
+        if (custom==null && (showNav || showPlayer) && (now>=nextSkinCheck || !surfaceHidden || nav.background!=null && glass)) {
+            val entries=HostNavigation.read(nav)
+            val detected=HostNavigation.dark(entries,nav.background ?: savedBackgrounds[nav])
+            if (detected!=null || entries.isNotEmpty()) hostDark=detected
+            nextSkinCheck=now+500L
+        }
         if (showNav || showPlayer) {
             hideOriginalSurface()
             mask(skin)
@@ -200,7 +210,7 @@ internal class NativeBottom private constructor(
         var expandedPx = 0
         if (showPlayer && playerGlass) {
             p.changed = true
-            p.contrast(now,layoutChanged)
+            p.contrast(now,layoutChanged || previous.hostDark!=hostDark,HostNavigation.surface(custom,hostDark))
             p.background?.let(::mask)
             // The 54dp square artwork starts at the top left of the 68dp native touch area.
             // Scale the actual root, so MotionEvent coordinates follow the artwork and buttons.
@@ -227,8 +237,8 @@ internal class NativeBottom private constructor(
             p?.restore()
             if (frame.translationY != originalY) frame.translationY = originalY
         }
-        if (previous.nav == showNav && previous.player == showPlayer && previous.expandedPx == expandedPx) return previous
-        return Bars(showNav, showPlayer, expandedPx)
+        if (previous.nav == showNav && previous.player == showPlayer && previous.expandedPx == expandedPx && previous.hostDark == hostDark) return previous
+        return Bars(showNav, showPlayer, expandedPx, hostDark)
     }
 
     fun restore() {

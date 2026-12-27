@@ -56,6 +56,13 @@ final class Targets {
     String bottomPlayMainMethod; // (Z)V setter: records whether top page is MainDesktopFragment
     String bottomPlayMainField;  // boolean field written by the setter
 
+    // 进度环只使用同一份 DEX 中成组发现的字段和方法。
+    String ringClass;
+    String ringRadiusField;
+    String ringWidthField;
+    String ringPaintField;
+    String ringCornerMethod;
+
     // 首页 minibar 封面（Bitmap 缓存单例）
     String minibarHelperClass;      // com.tencent.qqmusic.ui.minibar.n1
     String minibarSongPicMethod;    // x(SongInfo)V —— 检查缓存/通知监听者
@@ -143,12 +150,6 @@ final class Targets {
 
         t.placeholderMethod = "N";
 
-        t.deskNavClass = "com.tencent.qqmusic.ui.minibar.navigation.MainDeskNavigateContainer";
-        t.deskNavSelectMethod = "setSelectedItem";
-        t.bottomPlayClass = "com.tencent.qqmusic.ui.minibar.t";
-        t.bottomPlayMainMethod = "k0";
-        t.bottomPlayMainField = "o";
-
         t.minibarHelperClass = "com.tencent.qqmusic.ui.minibar.n1";
         t.minibarSongPicMethod = "x";
 
@@ -196,11 +197,23 @@ final class Targets {
         if (notEmpty(scanned.lyricClass)) legacy.lyricClass = scanned.lyricClass;
         if (notEmpty(scanned.placeholderMethod)) legacy.placeholderMethod = scanned.placeholderMethod;
 
-        if (notEmpty(scanned.deskNavClass)) legacy.deskNavClass = scanned.deskNavClass;
-        if (notEmpty(scanned.deskNavSelectMethod)) legacy.deskNavSelectMethod = scanned.deskNavSelectMethod;
-        if (notEmpty(scanned.bottomPlayClass)) legacy.bottomPlayClass = scanned.bottomPlayClass;
-        if (notEmpty(scanned.bottomPlayMainMethod)) legacy.bottomPlayMainMethod = scanned.bottomPlayMainMethod;
-        if (notEmpty(scanned.bottomPlayMainField)) legacy.bottomPlayMainField = scanned.bottomPlayMainField;
+        if (!scanned.scanIncomplete && notEmpty(scanned.deskNavClass) && notEmpty(scanned.deskNavSelectMethod)) {
+            legacy.deskNavClass = scanned.deskNavClass;
+            legacy.deskNavSelectMethod = scanned.deskNavSelectMethod;
+        }
+        if (!scanned.scanIncomplete && notEmpty(scanned.bottomPlayClass) && notEmpty(scanned.bottomPlayMainMethod)
+                && notEmpty(scanned.bottomPlayMainField)) {
+            legacy.bottomPlayClass = scanned.bottomPlayClass;
+            legacy.bottomPlayMainMethod = scanned.bottomPlayMainMethod;
+            legacy.bottomPlayMainField = scanned.bottomPlayMainField;
+        }
+        if (!scanned.scanIncomplete && scanned.completeRing()) {
+            legacy.ringClass = scanned.ringClass;
+            legacy.ringRadiusField = scanned.ringRadiusField;
+            legacy.ringWidthField = scanned.ringWidthField;
+            legacy.ringPaintField = scanned.ringPaintField;
+            legacy.ringCornerMethod = scanned.ringCornerMethod;
+        }
         if (notEmpty(scanned.minibarHelperClass)) legacy.minibarHelperClass = scanned.minibarHelperClass;
         if (notEmpty(scanned.minibarSongPicMethod)) legacy.minibarSongPicMethod = scanned.minibarSongPicMethod;
 
@@ -276,6 +289,11 @@ final class Targets {
         return legacy;
     }
 
+    boolean completeRing() {
+        return notEmpty(ringClass) && notEmpty(ringCornerMethod) && notEmpty(ringPaintField)
+                && notEmpty(ringRadiusField) && notEmpty(ringWidthField);
+    }
+
     // Reject partial IPC entries even when the lyric portion of a cache is intact.
     private boolean completeReaders() {
         boolean hasEnv = playEnvClass != null || playEnvMethod != null || playApiClass != null
@@ -284,7 +302,9 @@ final class Targets {
         boolean hasClock = serviceApiClass != null || serviceHolderClass != null || serviceHolderField != null
                 || serviceTimeMethod != null || serviceDurationMethod != null || serviceSpeedMethod != null;
         boolean hasSeek = playSeekMethod != null || seekSourceClass != null || seekSourceField != null || seekValueField != null;
-        return (!hasSeek || (hasEnv && playSeekMethod != null && seekSourceClass != null
+        boolean hasRing = ringClass != null || ringRadiusField != null || ringWidthField != null
+                || ringPaintField != null || ringCornerMethod != null;
+        return (!hasRing || completeRing()) && (!hasSeek || (hasEnv && playSeekMethod != null && seekSourceClass != null
                 && seekSourceField != null && seekValueField != null))
                 && (!hasEnv || (playEnvClass != null && playEnvMethod != null && playApiClass != null
                 && playSongMethod != null && playModeMethod != null
@@ -339,6 +359,11 @@ final class Targets {
                 put(w, "helperGMethod", helperGMethod);
                 put(w, "lyricClass", lyricClass);
                 put(w, "placeholderMethod", placeholderMethod);
+                put(w, "ringClass", ringClass);
+                put(w, "ringRadiusField", ringRadiusField);
+                put(w, "ringWidthField", ringWidthField);
+                put(w, "ringPaintField", ringPaintField);
+                put(w, "ringCornerMethod", ringCornerMethod);
                 put(w, "deskNavClass", deskNavClass);
                 put(w, "deskNavSelectMethod", deskNavSelectMethod);
                 put(w, "bottomPlayClass", bottomPlayClass);
@@ -438,6 +463,11 @@ final class Targets {
             t.helperGMethod = emptyToNull(m.get("helperGMethod"));
             t.lyricClass = emptyToNull(m.get("lyricClass"));
             t.placeholderMethod = emptyToNull(m.get("placeholderMethod"));
+            t.ringClass = emptyToNull(m.get("ringClass"));
+            t.ringRadiusField = emptyToNull(m.get("ringRadiusField"));
+            t.ringWidthField = emptyToNull(m.get("ringWidthField"));
+            t.ringPaintField = emptyToNull(m.get("ringPaintField"));
+            t.ringCornerMethod = emptyToNull(m.get("ringCornerMethod"));
             t.deskNavClass = emptyToNull(m.get("deskNavClass"));
             t.deskNavSelectMethod = emptyToNull(m.get("deskNavSelectMethod"));
             t.bottomPlayClass = emptyToNull(m.get("bottomPlayClass"));

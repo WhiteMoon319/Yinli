@@ -12,8 +12,8 @@ import android.widget.*
 import java.util.concurrent.Executors
 
 /** Optional host landing page. All routes belong to the current QQ navigation instance. */
-internal class ListeningHome(act: Activity, private val close:()->Unit, private val open:()->Unit,
-                             routes:List<Pair<String,View>>) : LinearLayout(act) {
+internal class ListeningHome(private val act: Activity, private val close:()->Unit, private val open:()->Unit,
+                             private val originalQueue:()->Unit, routes:List<Pair<String,View>>) : LinearLayout(act) {
     private val remote=Playback(act.classLoader)
     private val transport=HostTransport(act) { if (it && resumed) Yinli.requestCurrent() }
     private val worker=Executors.newSingleThreadExecutor { Thread(it,"YinliQueue").apply { isDaemon=true } }
@@ -24,7 +24,11 @@ internal class ListeningHome(act: Activity, private val close:()->Unit, private 
     private val name=label("",23,true)
     private val subtitle=label("",15)
     private val queue=LinearLayout(act).apply { orientation=VERTICAL }
-    private var resumed=false
+    @Volatile private var resumed=false
+    @Volatile private var session=0
+    private var loading=0
+    private var pending=false
+    private var sheet:PlayerSheet?=null
     private var requested:String?=null
     private fun label(s:String,size:Int,bold:Boolean=false) = TextView(context).apply {
         text=s;textSize=size.toFloat();includeFontPadding=false;setSingleLine();ellipsize=TextUtils.TruncateAt.END
@@ -54,13 +58,28 @@ internal class ListeningHome(act: Activity, private val close:()->Unit, private 
         info.addView(label("正在播放    ›",12),-1,dp(28))
         info.addView(name,-1,dp(39));info.addView(subtitle,-1,dp(32))
         hero.addView(info,LayoutParams(0,-2,1f));inner.addView(hero,-1,-2)
-        inner.addView(label("播放队列",19,true),-1,dp(62));inner.addView(queue,-1,-2)
+        val heading=LinearLayout(act).apply { gravity=Gravity.CENTER_VERTICAL }
+        heading.addView(label("播放队列",19,true),LayoutParams(0,-1,1f))
+        heading.addView(label("刷新",14).apply {
+            gravity=Gravity.CENTER;setOnClickListener { requested=null;refresh() }
+        },dp(58),-1)
+        heading.addView(label("完整队列  ›",14).apply {
+            gravity=Gravity.CENTER;setOnClickListener { originalQueue() }
+        },dp(90),-1)
+        inner.addView(heading,-1,dp(62));inner.addView(queue,-1,-2)
         addView(ScrollView(act).apply { isVerticalScrollBarEnabled=false;addView(inner,-1,-2) },LayoutParams(-1,0,1f))
         val nav=LinearLayout(act).apply { gravity=Gravity.CENTER;background=tile(28) }
         routes.forEach { (title,button) ->
             nav.addView(label(title,15,true).apply {
                 gravity=Gravity.CENTER
-                setOnClickListener { close(); if (button.isAttachedToWindow && button.isEnabled) button.performClick() }
+                val routeKey=button.tag
+                setOnClickListener {
+                    close()
+                    runCatching {
+                        if (button.tag==routeKey && button.isAttachedToWindow && button.isEnabled && button.isShown &&
+                            button.isClickable && button.rootView===act.window.decorView) button.performClick()
+                    }.onFailure { GlassLog.w("native route unavailable") }
+                }
             },LayoutParams(0,dp(56),1f))
         }
         addView(nav,LayoutParams(-1,-2).apply { topMargin=dp(12) })
@@ -74,12 +93,15 @@ internal class ListeningHome(act: Activity, private val close:()->Unit, private 
         background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(mix(color,0xff0e131d.toInt(),.62f),0xff0c111a.toInt()))
         if (requested==song.key) return
         requested=song.key;queue.removeAllViews()
+        val ticket=++loading
+        val epoch=session
         worker.execute {
+            if (!resumed || epoch!=session) return@execute
             transport.discover(android.os.SystemClock.uptimeMillis())
             runCatching { transport.supplyCover(song) }
             val list=remote.queue(song.key)
             post {
-                if (!resumed || song.key!=Yinli.track.key) return@post
+                if (!resumed || epoch!=session || ticket!=loading || song.key!=Yinli.track.key) return@post
                 queue.removeAllViews()
                 if (list.isEmpty()) queue.addView(label("暂无队列，返回原首页选歌",15).apply { setOnClickListener { close() } },-1,dp(50))
                 list.forEach { item ->
@@ -87,12 +109,47 @@ internal class ListeningHome(act: Activity, private val close:()->Unit, private 
                     queue.addView(label(item.label,16,current).apply {
                         setPadding(dp(12),0,dp(12),0)
                         if (current) { background=tile(15);setOnClickListener { open() } }
+                        else setOnClickListener { select(song,item) }
                     },-1,dp(49))
                 }
             }
         }
     }
+    private fun select(song:Track, item:Playback.Item) {
+        if (!resumed || pending || worker.isShutdown || Yinli.track.key!=song.key) return
+        val epoch=session
+        pending=true
+        worker.execute {
+            if (!resumed || epoch!=session) return@execute
+            transport.discover(android.os.SystemClock.uptimeMillis())
+            val result=remote.select(transport,song,item)
+            post {
+                if (!resumed || epoch!=session) return@post
+                pending=false
+                if (song.key!=Yinli.track.key) return@post
+                when(result) {
+                    HostTransport.Result.SENT -> {
+                        pending=true
+                        postDelayed({
+                            if (epoch==session && resumed) { pending=false;Yinli.requestCurrent() }
+                        },650)
+                    }
+                    HostTransport.Result.UNAVAILABLE -> {
+                        sheet?.dismiss()
+                        sheet=PlayerSheet(act,"QQ 音乐未提供这首歌的直达入口",listOf("打开完整队列")) {
+                            if (resumed && session==epoch) originalQueue()
+                        }.also { if (!act.isFinishing && !act.isDestroyed) it.show() }
+                    }
+                    HostTransport.Result.STALE -> {
+                        Toast.makeText(context,"队列已变化，正在刷新",Toast.LENGTH_SHORT).show()
+                        Yinli.requestCurrent();requested=null;refresh()
+                    }
+                    else -> Toast.makeText(context,"未收到播放服务确认",Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     fun resumeHome() { transport.start();resumed=true;requested=null;refresh();requestApplyInsets() }
-    fun pauseHome() { resumed=false;transport.stop() }
+    fun pauseHome() { resumed=false;session++;pending=false;sheet?.dismiss();sheet=null;transport.stop() }
     override fun onDetachedFromWindow() { pauseHome();worker.shutdownNow();super.onDetachedFromWindow() }
 }

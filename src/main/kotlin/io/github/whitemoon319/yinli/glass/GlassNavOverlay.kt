@@ -57,7 +57,7 @@ object GlassNavOverlay {
         if (key != layoutKey) {
             layoutKey = key
             current?.close()
-            lastNav.get()?.let { onNavChanged(it, selected(it) ?: 0) }
+            lastNav.get()?.let { onNavChanged(it, selected(it) ?: -1) }
         }
     }
 
@@ -93,7 +93,7 @@ object GlassNavOverlay {
             try {
                 lastNav = WeakReference(container)
                 val all = readTabs(container)
-                if (all.isEmpty()) return@post
+                if (all.isEmpty()) { current?.close(); return@post }
                 Yinli.reportTabs(all.joinToString(",") { it.title })
                 val tabs = Yinli.config.order("tabs").mapNotNull { name -> all.find { it.title == name } }
                 val items = tabs.ifEmpty { all }
@@ -143,12 +143,21 @@ object GlassNavOverlay {
     }
 
     internal fun routes(activity:Activity):List<Pair<String,View>> {
-        val s=current?.takeIf { it.act===activity && it.onDesktop } ?: return emptyList()
-        val nav=s.bottom.nav
-        return s.tabs.map { tab ->
-            val item=(0 until nav.childCount).map { nav.getChildAt(it) }.singleOrNull { it.tag==tab.key && it.isEnabled }
-            tab.title to (item ?: return emptyList())
-        }
+        if (retired || activity.isFinishing || activity.isDestroyed) return emptyList()
+        val nav=lastNav.get() ?: return emptyList()
+        if (!nav.isAttachedToWindow || !nav.isShown || nav.width<=0 || nav.height<=0 ||
+            nav.rootView!==activity.window.decorView || activityOf(nav.context)!==activity) return emptyList()
+        if (onDesktop(activity,controller(activity))!=true) return emptyList()
+        return HostNavigation.routes(nav,Yinli.config.order("tabs"))
+    }
+
+    private fun controller(act:Activity)=runCatching { act.javaClass.getMethod("getBottomPlayController").invoke(act) }.getOrNull()
+    private fun onDesktop(act:Activity, controller:Any?):Boolean? {
+        if (controller!=null && controller===lastController.get()) return lastMain
+        return runCatching {
+            val top=act.javaClass.getMethod("getTopInAnimation").invoke(act)
+            top?.javaClass?.simpleName?.let { it=="MainDesktopFragment" }
+        }.getOrNull()
     }
 
     private fun activityOf(context: Context): Activity? {
@@ -172,35 +181,14 @@ object GlassNavOverlay {
         GlassLog.i("removed legacy overlay")
     }
 
-    private fun readTabs(nav: ViewGroup): List<GlassTab> {
-        val getItem = nav.javaClass.getMethod("getItem", Int::class.javaPrimitiveType)
-        return buildList {
-            for (i in 0 until nav.childCount) {
-                val v = nav.getChildAt(i)
-                val key = v.tag as? Int ?: continue
-                if (v.visibility == View.GONE) continue
-                val title = runCatching {
-                    val item = getItem.invoke(nav, key) ?: return@runCatching null
-                    item.javaClass.getMethod("i").invoke(item) as? String
-                }.getOrNull()
-                if (!title.isNullOrBlank()) add(GlassTab(key, title))
-            }
-        }
-    }
-
-    private fun selected(nav: ViewGroup): Int? = runCatching {
-        val item = nav.javaClass.getMethod("getSelectedItem").invoke(nav) ?: return@runCatching null
-        item.javaClass.getMethod("g").invoke(item) as? Int
-    }.getOrNull()
+    private fun readTabs(nav:ViewGroup)=HostNavigation.read(nav).map { GlassTab(it.key,it.title) }
+    private fun selected(nav:ViewGroup)=HostNavigation.selected(nav)
 
     private class Session(val act: Activity, val bottom: NativeBottom, initial: List<GlassTab>, key: Int) :
         ViewTreeObserver.OnPreDrawListener, ViewTreeObserver.OnScrollChangedListener,
         ViewTreeObserver.OnGlobalLayoutListener, View.OnAttachStateChangeListener {
-        val controller = runCatching { act.javaClass.getMethod("getBottomPlayController").invoke(act) }.getOrNull()
-        var onDesktop = if (controller != null && controller === lastController.get()) lastMain else runCatching {
-            val top = act.javaClass.getMethod("getTopInAnimation").invoke(act)
-            top?.javaClass?.simpleName == "MainDesktopFragment"
-        }.getOrDefault(true)
+        val controller = GlassNavOverlay.controller(act)
+        var onDesktop = GlassNavOverlay.onDesktop(act,controller) ?: true
         val gate = TouchGate(act)
         var tabs by mutableStateOf(initial)
         var observedCount = bottom.nav.childCount

@@ -2,6 +2,7 @@ package io.github.whitemoon319.yinli.glass
 
 import io.github.whitemoon319.yinli.Yinli
 import io.github.whitemoon319.yinli.enabled
+import io.github.whitemoon319.yinli.ArtworkRing
 
 import android.graphics.Outline
 import android.view.View
@@ -34,58 +35,18 @@ internal class ArtworkCorners(private val root: View) {
         }
     }
 
-    private class Ring(val view: View) {
-        private val radius = view.javaClass.getDeclaredField("d").apply { isAccessible = true }
-        private val thickness = view.javaClass.getDeclaredField("e").apply { isAccessible = true }
-        private val setter = view.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType)
-        private var original = radius.getFloat(view)
-        private var applied = Float.NaN
-        private val paint = runCatching { view.javaClass.getDeclaredField("f").apply { isAccessible = true }.get(view) as android.graphics.Paint }.getOrNull()
-        private var savedColor = paint?.color
-        private var painted: Int? = null
-        private fun updateColor(value: Int?) {
-            val brush = paint ?: return
-            if (brush.color != painted) savedColor = brush.color
-            val color = value ?: savedColor ?: return
-            if (brush.color != color) { brush.color = color; view.invalidate() }
-            painted = value
-        }
-        fun ensure(value: Float) {
-            val current = radius.getFloat(view)
-            if (current != applied) original = current
-            if (current != value) setter.invoke(view, value, thickness.getInt(view))
-            applied = value
-            updateColor(if (Yinli.enabled("dynamic") && Yinli.track.cover != null) Yinli.track.accent else null)
-        }
-        fun restore() {
-            updateColor(null)
-            if (radius.getFloat(view) == applied) setter.invoke(view, original, thickness.getInt(view))
-        }
-    }
-
-    private var ring: Ring? = null
+    private var ring: ArtworkRing? = null
     private val images = ArrayList<Clip>()
     private var lastWidth = -1
     private var outerRadius = 0f
     private var failed = false
-
-    private fun findRing(view: View): View? {
-        if (view.javaClass.simpleName == "MinibarRectProgressView") return view
-        if (view is ViewGroup) for (i in 0 until view.childCount) {
-            findRing(view.getChildAt(i))?.let { return it }
-        }
-        return null
-    }
 
     fun apply(scale: Float, layoutChanged: Boolean) {
         if (failed) return
         try {
             if (ring?.view?.isAttachedToWindow == false) restore()
             if (ring == null) {
-                val view = findRing(root) ?: return
-                if (view.width <= 0) return
-                ring = Ring(view)
+                ring = ArtworkRing.bind(root) ?: return
             }
             val progress = ring ?: return
             val v = progress.view
@@ -109,7 +70,7 @@ internal class ArtworkCorners(private val root: View) {
                 lastWidth = v.width
                 GlassLog.i("cover layers=${images.size} ring=${v.width}px radius=${outerRadius.toInt()}px")
             }
-            progress.ensure(outerRadius)
+            progress.ensure(outerRadius, if (Yinli.enabled("dynamic") && Yinli.track.cover != null) Yinli.track.accent else null)
             for (i in images.indices) images[i].apply()
         } catch (t: Throwable) {
             restore()

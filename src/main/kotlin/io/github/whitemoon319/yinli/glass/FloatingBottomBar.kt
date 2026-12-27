@@ -216,10 +216,12 @@ fun FloatingBottomBar(
     baseHighlight: State<Highlight>,
     pillHighlight: State<Highlight>,
     isBlurEnabled: Boolean = true,
+    hostDark: Boolean? = null,
     content: @Composable RowScope.((Int) -> Unit) -> Unit
 ) {
     val custom = Yinli.style.glassColor()?.let { Color(it) }
-    val isInDark = custom?.let { it.luminance() < .18f } ?: isInDarkTheme()
+    val skin = HostNavigation.surface(null,hostDark)?.let { Color(it) }
+    val isInDark = (custom ?: skin)?.let { it.luminance() < .18f } ?: isInDarkTheme()
     val pillShape = remember { CircleShape }
     val opts = Yinli.style
     val blurRadius = opts.optInt("blur",4).coerceIn(0,20).dp
@@ -228,11 +230,11 @@ fun FloatingBottomBar(
     val accentColor = if (dynamic) androidx.compose.ui.graphics.lerp(Color(Yinli.track.accent), if (isInDark) Color.White else Color.Black, if (isInDark) .32f else .44f)
         else if (isInDark) Color(0xFF62E6BE) else Color(0xFF00785C)
     val tabContentColor = when {
-        custom == null -> MiuixTheme.colorScheme.onSurface
+        custom == null && skin == null -> MiuixTheme.colorScheme.onSurface
         isInDark -> Color.White
         else -> Color(0xFF101317)
     }
-    val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
+    val surfaceContainer = skin ?: MiuixTheme.colorScheme.surfaceContainer
     val surface = custom ?: if (dynamic) androidx.compose.ui.graphics.lerp(surfaceContainer, accentColor, .085f) else surfaceContainer
     val alpha = opts.optInt("opacity",62).coerceIn(20,98) / 100f
     val containerColor = if (isBlurEnabled) surface.copy((alpha + if (isInDark) -.03f else .06f).coerceAtMost(1f)) else surface

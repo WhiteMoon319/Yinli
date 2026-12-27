@@ -66,6 +66,34 @@ internal fun File.trimCache(maxBytes: Long) {
     }
 }
 
+/** Apply a single display override against the current song and current preferences.
+ * A stale dialog must not replace the settings saved by another window. */
+internal object SongOverrides {
+    private val fields=setOf("title","artist","album","shift")
+    fun update(options:JSONObject, current:String, id:String, field:String, expected:String?, value:String):JSONObject? {
+        if (!validKey.matches(id) || current!=id || field !in fields) return null
+        val key="$field.$id"
+        if (options.txt(key).takeIf { options.has(key) }!=expected) return null
+        val text=value.trim()
+        if (text.length>160 || text.any(Char::isISOControl)) return null
+        val next=json(options.toString())
+        when {
+            text.isEmpty() -> next.remove(key)
+            field=="shift" -> {
+                val ms=text.toIntOrNull()?.takeIf { it in -30000..30000 } ?: return null
+                if (ms==0) next.remove(key) else next.put(key,ms)
+            }
+            else -> next.put(key,text)
+        }
+        return next.takeIf { it.toString().toByteArray().size<=250000 }
+    }
+
+    fun onlyDisplayChanged(old:JSONObject, next:JSONObject):Boolean =
+        (old.keys().asSequence()+next.keys().asSequence()).all { name ->
+            old.opt(name)==next.opt(name) || name.substringBefore('.') in fields && validKey.matches(name.substringAfter('.'))
+        }
+}
+
 /** Only this app and the process in the configured LSPosed scope can communicate here. */
 class SettingsProvider : ContentProvider() {
     override fun onCreate() = true
@@ -83,6 +111,15 @@ class SettingsProvider : ContentProvider() {
         val reply = Bundle()
         when (method) {
             "options" -> reply.putString("data", pref.getString("options", "{}"))
+            "songOverride" -> {
+                val song=json(pref.getString("song",null))
+                val change=extras ?: return reply
+                val next=SongOverrides.update(ctx.options(),song.txt("key"),arg ?: return reply,
+                    change.getString("field") ?: return reply,change.getString("expected"),
+                    change.getString("value") ?: return reply) ?: return reply
+                ctx.commitOptions(next)
+                reply.putBoolean("saved",true)
+            }
             "report" -> {
                 require(arg == "main" || arg == "service" || arg == "song" || arg == "event" || arg == "lyricState")
                 val text = extras?.getString("data")?.takeIf { it.length < 4096 } ?: return reply

@@ -110,16 +110,18 @@ final class DexScan {
 
     // DEX string_ids are sorted by UTF-16 code unit. Use this for exact anchors
     // when the remaining dex files no longer need the substring search.
-    boolean containsString(String target) {
+    boolean containsString(String target) { return stringIndex(target) >= 0; }
+
+    int stringIndex(String target) {
         int low = 0, high = stringIdsSize - 1;
         while (low <= high) {
             int mid = (low + high) >>> 1;
             int cmp = string(mid).compareTo(target);
-            if (cmp == 0) return true;
+            if (cmp == 0) return mid;
             if (cmp < 0) low = mid + 1;
             else high = mid - 1;
         }
-        return false;
+        return -1;
     }
 
     private boolean asciiEquals(int byteOff, String ascii) {
