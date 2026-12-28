@@ -187,6 +187,11 @@ final class MinibarCoverInjector {
         } catch (Throwable ignored) { return null; }
     }
 
+    static Object currentSong() {
+        try { return sCurrentSongField == null ? null : sCurrentSongField.get(null); }
+        catch (Throwable ignored) { return null; }
+    }
+
     static void reloadCurrent() {
         try {
             Object song = sCurrentSongField == null ? null : sCurrentSongField.get(null);

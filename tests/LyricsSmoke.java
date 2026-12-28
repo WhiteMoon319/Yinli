@@ -184,6 +184,74 @@ public final class LyricsSmoke {
             check(!FoliaPaneKt.stageAsset(name),"unexpected stage asset "+name);
         reject(()->FoliaInput.INSTANCE.encode("sonnet",Collections.nCopies(1201,plain),4000L,"x","",""));
         System.out.println("PASS Folia input, styles, relative timing, fallback and escaping");
+        var projection=LyricProjection.INSTANCE;
+        check(Arrays.equals(projection.clusters("A\u0301👩‍💻字"),new int[]{0,2,7,8}),"grapheme boundaries");
+        check(projection.sweep(new float[]{0,9,41},0,2,.75f)==25f,"continuous grapheme progress");
+        var clock=new WordTimeline(relative,new float[]{0,32,58});
+        check(clock.start(1)==3460 && clock.end(1)==3800 && clock.distance(3230)==16f,"projected time and distance");
+        var sub=new Line("Text",200,1800,null," Translation "," Phonetic ");
+        var duplicate=new Line("Text",1800,3200,null,"Text","Text");
+        check(projection.secondary(sub,true,true).equals("Phonetic\nTranslation"),"subtitle order");
+        check(projection.secondary(new Line("A",10,20,null,"B","B"),true,true).equals("B"),"duplicate subtitles");
+        for(int i=0;i<4;i++) {
+            var config=new JSONObject().put("trans",(i&1)!=0).put("roma",(i&2)!=0).put("stageBackground","https://invalid");
+            var doc=new JSONObject(FoliaInput.INSTANCE.encode("classic",List.of(sub,duplicate),4000,"test","","",config));
+            var line=doc.getJSONArray("lines").getJSONObject(0);
+            var skip=doc.getJSONArray("lines").getJSONObject(1);
+            check(line.has("translation")==((i&1)!=0) && line.has("romanization")==((i&2)!=0),"subtitle flags");
+            check(!skip.has("translation") && !skip.has("romanization") && !doc.has("coverUrl") && doc.getString("background").equals("auto"),"duplicate or external URL");
+        }
+        System.out.println("PASS graphemes, seek, measured progress, four subtitle combinations and deduplication");
+        Bitmap cover=Bitmap.createBitmap(800,400,Bitmap.Config.ARGB_8888);cover.eraseColor(0xff13478a);
+        var settings=new JSONObject().put("stageBackground","monet").put("stageTone","ice");
+        var doc=new JSONObject(FoliaInput.INSTANCE.encode("monet",List.of(sub),3000,"k","","",settings,cover,0xff01477a,"Album"));
+        check(doc.getString("album").equals("Album") && doc.getString("accent").equals("#01477a") && doc.getString("background").equals("monet") && doc.getString("tone").equals("ice"),"stage appearance");
+        String image=doc.getString("coverUrl");check(image.startsWith("data:image/jpeg;base64,") && !image.contains("\n"),"local JPEG");
+        byte[] data=android.util.Base64.decode(image.substring(image.indexOf(',')+1),android.util.Base64.NO_WRAP);
+        Bitmap small=android.graphics.BitmapFactory.decodeByteArray(data,0,data.length);
+        check(small.getWidth()==384 && small.getHeight()==192 && !cover.isRecycled(),"scaled image or recycled cover");
+        check(doc.getJSONObject("palette").getString("base").equals("#0c1626"),"ice not locked");
+        small.recycle();cover.recycle();
+        check(!new JSONObject(FoliaInput.INSTANCE.encode("classic",List.of(sub),3000,"k","","",settings,cover)).has("coverUrl"),"recycled bitmap");
+        System.out.println("PASS offline cover dimensions, host ownership, invalid artwork and theme");
+        JSONObject follow=new JSONObject();
+        var fallbackPalette=FoliaInput.INSTANCE.palette(follow,null,0xff00ff00);
+        check(fallbackPalette.equals(FoliaInput.INSTANCE.palette(follow,cover,0xffff0000)),"recycled palette");
+        var neutral=Bitmap.createBitmap(24,24,Bitmap.Config.ARGB_8888);
+        neutral.eraseColor(0xff888888);
+        neutral.setPixel(8,8,0xffff0000);
+        int gray=FoliaInput.INSTANCE.palette(follow,neutral,0xff00ff00).getBase();
+        check(android.graphics.Color.red(gray)==android.graphics.Color.green(gray) && android.graphics.Color.green(gray)==android.graphics.Color.blue(gray),"gray should stay neutral");
+        neutral.eraseColor(0);
+        check(FoliaInput.INSTANCE.palette(follow,neutral,0xffff0000).equals(fallbackPalette),"transparent cover");
+        neutral.recycle();
+        var locked=new JSONObject().put("stageTone","violet");
+        var off=new JSONObject().put("dynamic",false);
+        var violet=FoliaInput.INSTANCE.palette(locked,null,0);
+        var earlier=0;
+        for (int warm=0;warm<2;warm++) {
+            var art=Bitmap.createBitmap(320,320,Bitmap.Config.ARGB_8888);
+            var canvas=new Canvas(art);
+            var brush=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            int[] colors=warm==1 ? new int[]{0xff812b4a,0xffed884a,0xff7a3442} : new int[]{0xff203071,0xff2685bf,0xff103551};
+            brush.setShader(new android.graphics.LinearGradient(0,0,155,320,colors,new float[]{0,.6f,1},android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawPaint(brush);brush.setShader(null);brush.setColor(0xffffe7b2);canvas.drawCircle(220,130,46,brush);
+            var input=new JSONObject(FoliaInput.INSTANCE.encode("classic",List.of(sub),3000,"demo","","",follow,art,0xff37ba97,""));
+            var palette=input.getJSONObject("palette");
+            var base=android.graphics.Color.parseColor(palette.getString("base"));
+            check((android.graphics.Color.red(base)>android.graphics.Color.blue(base))==(warm==1) && base!=earlier,"cover hue");
+            earlier=base;
+            for(String key:List.of("text","sub","light")) {
+                int fg=android.graphics.Color.parseColor(palette.getString(key));
+                float contrast=(android.graphics.Color.luminance(fg)+.05f)/(android.graphics.Color.luminance(base)+.05f);
+                check(contrast>=4.5f,"low contrast "+key+" "+contrast);
+            }
+            check(FoliaInput.INSTANCE.palette(locked,art,0).equals(violet) && FoliaInput.INSTANCE.palette(off,art,0).equals(fallbackPalette),"preset or dynamic off");
+            check(!art.isRecycled(),"palette recycled owner");
+            System.out.println("palette "+(warm==1?"warm ":"cool ")+palette);
+            art.recycle();
+        }
+        System.out.println("PASS cover palette, cold to warm, contrast, gray, transparency, missing art, lock and dynamic off");
     }
     private static void stageArchive(File dir, File pack) throws Exception {
         File root=new File(dir,"stage");
@@ -451,7 +519,8 @@ public final class LyricsSmoke {
             File dir=new File(args[0]);
             timing();backup(dir);folia();
             Context ctx=testContext();
-            glass();layout(ctx);HostUiSmoke.run(ctx);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
+            glass();layout(ctx);MinibarSmoke.run(ctx);HostUiSmoke.run(ctx);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
+            for(String arg:args) if(arg.startsWith("--art-apk=")) MinibarSmoke.records(arg.substring("--art-apk=".length()));
             if (Arrays.asList(args).contains("--minibar-gpu")) {
                 if (android.os.Build.VERSION.SDK_INT < 34) throw new IllegalArgumentException("--minibar-gpu requires API 34+");
                 new MinibarRender(ctx).run(dir);

@@ -10,6 +10,9 @@ import org.json.JSONObject;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import java.lang.reflect.Proxy;
 import android.widget.FrameLayout;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,6 +49,34 @@ final class WindowSmoke {
         Counter(Context context) { super(context);setWillNotDraw(false); }
         @Override protected void onMeasure(int w,int h) { measures++;super.onMeasure(w,h); }
         @Override protected void onDraw(Canvas c) { draws++; }
+    }
+    private static void landscape() {
+        int status=WindowInsets.Type.statusBars(),nav=WindowInsets.Type.navigationBars();
+        int both=status|nav, swipe=WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE;
+        int[] behavior={WindowInsetsController.BEHAVIOR_DEFAULT};var calls=new ArrayList<Integer>();
+        var controller=(WindowInsetsController)Proxy.newProxyInstance(WindowSmoke.class.getClassLoader(),
+            new Class[]{WindowInsetsController.class},(p,m,a)->{
+                switch(m.getName()) {
+                    case "getSystemBarsBehavior":return behavior[0];
+                    case "setSystemBarsBehavior":behavior[0]=(int)a[0];break;
+                    case "hide":calls.add((int)a[0]);break;
+                    case "show":calls.add(-(int)a[0]);break;
+                    default:throw new AssertionError(m.getName());
+                }
+                return null;
+            });
+        var bars=new PlayerBars();var all=new WindowInsets.Builder().setVisible(both,true).build();
+        bars.update(controller,all,false,false,false);bars.update(controller,null,true,false,false);
+        check(calls.isEmpty(),"premature fullscreen");
+        bars.update(controller,all,true,false,false);bars.update(controller,all,true,false,false);
+        check(behavior[0]==swipe && calls.equals(List.of(both)),"did not enter landscape once");
+        bars.update(controller,all,true,false,true);bars.update(controller,all,false,false,false);bars.close();
+        check(calls.equals(List.of(both,both,-both)) && behavior[0]==WindowInsetsController.BEHAVIOR_DEFAULT,"focus or portrait restoration");
+        calls.clear();var onlyNav=new WindowInsets.Builder(all).setVisible(status,false).build();
+        bars.update(controller,onlyNav,true,false,false);bars.close();
+        bars.update(controller,all,true,true,false);bars.close();bars.close();
+        check(calls.equals(List.of(both,-nav,both,-status)),"host or immersive bottom settings changed");
+        System.out.println("PASS landscape status and navigation, transient swipe, refocus, portrait, prior visibility and immersive preference");
     }
     private static void window(Context ctx) {
         Host host=new Host(ctx);
@@ -102,12 +133,21 @@ final class WindowSmoke {
         FoliaPane pane=new FoliaPane(ctx,words,cfg,false);
         var states=new ArrayList<Boolean>();
         pane.setOnStageChanged(()->{states.add(pane.getStageOnly());return Unit.INSTANCE;});
-        Track song=new Track("demo","Test","","",4000L,"",null,0,List.of(new Line("A",0L,1800L),new Line("B",1800L,3900L)),"","Test","");
+        Track song=new Track("demo","Test","","",4000L,"",null,0,List.of(new Line("A",0L,1800L,null,"Meaning","Sound"),new Line("B",1800L,3900L)),"","Test","",ArtworkSource.SONG);
         try {
             layout(pane,360,290);pane.presentation(true,true);pane.sync(song,100L,0f);layout(pane,820,390);
             View layer=pane.getChildAt(0);
             check(layer instanceof FoliaStill && pane.getStageOnly() && words.getVisibility()==View.GONE &&
                 layer.getWidth()==pane.getWidth() && layer.getHeight()==pane.getHeight(),"landscape did not hand off to the stage");
+            var middle=(ViewGroup)((ViewGroup)layer).getChildAt(1);
+            var secondary=(android.widget.TextView)middle.getChildAt(1);
+            check(secondary.getText().toString().equals("Sound\nMeaning") && secondary.getVisibility()==View.VISIBLE,"still secondary rows");
+            var palette=FoliaInput.INSTANCE.palette(new JSONObject().put("stageTone","ice"),null,0);
+            ((FoliaStill)layer).colors(palette);
+            check(((android.graphics.drawable.ColorDrawable)layer.getBackground()).getColor()==palette.getBase() &&
+                  secondary.getCurrentTextColor()==palette.getSub(),"native background and subtitle colour");
+            pane.sync(song,2000L,1f);check(secondary.getVisibility()==View.GONE,"stale subtitle");
+            pane.sync(song,500L,0f);check(secondary.getVisibility()==View.VISIBLE,"paused seek");
             pane.sync(song,2000L,1f);check(pane.getChildAt(0)==layer && states.equals(List.of(true)),"stage rebuilt during playback");
             pane.presentation(true,false);layout(pane,360,290);pane.sync(song,2100L,1f);
             check(layer.getParent()==null && words.getVisibility()==View.VISIBLE && words.getTop()==0 && !pane.getStageOnly(),"exit left renderer active");
@@ -120,5 +160,5 @@ final class WindowSmoke {
         } finally { pane.dispose();cfg.put("lyricStyle",previous); }
         System.out.println("PASS Folia Still exclusive landscape renderer, exit, empty timeline, portrait and native fallback");
     }
-    static void run(Context ctx) throws Exception { window(ctx);floating(ctx);stage(ctx); }
+    static void run(Context ctx) throws Exception { window(ctx);landscape();floating(ctx);stage(ctx); }
 }

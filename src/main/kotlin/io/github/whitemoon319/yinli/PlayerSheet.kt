@@ -24,8 +24,8 @@ import android.widget.TextView
 internal class PlayerSheet(private val host:Activity, title:String, labels:List<String>, private val choose:(Int)->Unit) : Dialog(host,android.R.style.Theme_DeviceDefault_NoActionBar) {
     private val root = FrameLayout(host)
     private val panel = LinearLayout(host).apply { orientation=LinearLayout.VERTICAL }
-    private val accent = if (Yinli.enabled("dynamic")) Yinli.track.accent else 0xff45c5ac.toInt()
-    private val base = mix(0xff131720.toInt(),accent,.115f)
+    private val accent = if (Yinli.enabled("dynamic")) Yinli.track.accent else YinliUi.accent(true)
+    private val base = mix(YinliUi.page(true),accent,.115f)
     private fun dp(n:Int) = root.dp(n)
     private fun text(s:String, size:Int, fg:Int, weight:Int)=TextView(host).apply {
         text=s; textSize=size.toFloat();setTextColor(fg);typeface=Typeface.create(Typeface.DEFAULT,weight,false)
@@ -50,16 +50,16 @@ internal class PlayerSheet(private val host:Activity, title:String, labels:List<
         panel.isClickable=true
         panel.setPadding(dp(10),dp(9),dp(10),dp(12))
         panel.background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(mix(base,Color.WHITE,.09f),base)).apply {
-            cornerRadius=dp(29).toFloat();setStroke(maxOf(1,dp(1)/2),0x38ffffff)
+            cornerRadius=dp(YinliUi.playerRadius).toFloat();setStroke(maxOf(1,dp(1)/2),0x38ffffff)
         }
         panel.addView(View(host).apply { background=background(0x60ffffff,3) },LinearLayout.LayoutParams(dp(34),dp(4)).apply { gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(4) })
         panel.addView(text(title,14,0xbfffffff.toInt(),550).apply {setPadding(dp(16),dp(15),dp(16),dp(13))},-1,-2)
         val items=LinearLayout(host).apply {orientation=LinearLayout.VERTICAL}
         for ((i,s) in labels.withIndex()) {
             if (i!=0) items.addView(View(host).apply { setBackgroundColor(0x14ffffff) },LinearLayout.LayoutParams(-1,1).apply {leftMargin=dp(15);rightMargin=dp(15)})
-            items.addView(text(s,17,Color.WHITE,550).apply {
+            items.addView(text(s,16,YinliUi.text(true),550).apply {
                 setPadding(dp(16),dp(8),dp(16),dp(8));minHeight=dp(55)
-                background=RippleDrawable(ColorStateList.valueOf(0x29ffffff),null,background(Color.WHITE,16))
+                background=RippleDrawable(ColorStateList.valueOf(0x29ffffff),null,background(Color.WHITE,YinliUi.tileRadius))
                 setOnClickListener { dismiss(); if (!host.isDestroyed && !host.isFinishing) choose(i) }
             },-1,-2)
         }

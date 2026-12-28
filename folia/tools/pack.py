@@ -18,25 +18,22 @@ repo = root.parent
 dest = repo/'build/folia'
 out = dest/'runtime'
 out.mkdir(parents=True, exist_ok=True)
-inputs = json.loads((root/'upstream.json').read_text())['files']
-for name, original in inputs.items():
-    data = (root/name).read_bytes()
-    if hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest() != original:
-        raise ValueError('Upstream blob mismatch: '+name)
+from upstream import files as inputs, local, restore
+for name in inputs:
+    restore(name,check=True)
 strokes = root/'data/nebbia-strokes.json'
 if hashlib.sha256(strokes.read_bytes()).hexdigest() != '90c46509adeddec9d7ae6c42282e2121aefb1522e85009f1b45f01513ffebd2c':
     raise ValueError('Invalid AnimCJK stroke file')
 
 def pack_source():
     # These are the build inputs, never arbitrary files under the developer's home or the build directory.
-    sources = [root/k for k in [*inputs,'LICENSE','NOTICE.txt','upstream.json','README.md']]
+    sources = [local(k) for k in inputs] + [root/k for k in ['LICENSE','NOTICE.txt','upstream.json','package.json','SOURCES.md','README.md']]
     sources += [strokes, *(root/'data/licenses/nebbia-strokes').glob('*.txt'),root/'data/licenses/nebbia-strokes/ARPHICPL.TXT']
-    sources.extend(here/f for f in ('build.mjs','strokeIndex.ts','adapter.ts','stage.ts','styles.ts','style.css','index.html','package.json','package-lock.json','pack.py'))
-    sources.extend(repo/f for f in ('README.md','tests/README.md','LICENSE','AndroidManifest.xml','build.gradle.kts','settings.gradle.kts','build.sh','gradlew','gradlew.bat','proguard-rules.pro','gradle/wrapper/gradle-wrapper.jar','gradle/wrapper/gradle-wrapper.properties','provided/libxposed-api-102.jar','libs/SuperLyricApi-4.0.jar'))
-    sources.extend(repo/f for f in ('docs/home.md','docs/images/yinli-home-light.png','docs/images/yinli-home-dark.png','docs/images/yinli-home-compact.png'))
-    sources.extend(repo/f for f in ('docs/images/yinli-home-light-gpu.png','docs/images/yinli-home-dark-gpu.png'))
-    sources.extend(repo/f for f in ('docs/images/yinli-home-plate-before.png','docs/images/yinli-home-plate-after.png'))
-    sources.extend(repo/f for f in ('docs/home-card.md','docs/technical-notes.md','docs/images/yinli-home-card.png','docs/images/yinli-home-queue.png'))
+    sources.extend(here/f for f in ('build.mjs','strokeIndex.ts','adapter.ts','backgrounds.ts','stage.ts','styles.ts','style.css','index.html','package.json','package-lock.json','pack.py','upstream.py'))
+    sources.extend(repo/f for f in ('.gitignore','README.md','tests/README.md','docs/folia-memory.csv','LICENSE','AndroidManifest.xml','build.gradle.kts','settings.gradle.kts','build.sh','gradlew','gradlew.bat','proguard-rules.pro','gradle/wrapper/gradle-wrapper.jar','gradle/wrapper/gradle-wrapper.properties','provided/libxposed-api-102.jar','libs/SuperLyricApi-4.0.jar'))
+    sources.extend(repo.glob('docs/images/*.png'))
+    sources.extend(repo.glob('docs/releases/*.md'))
+    sources.extend(repo.glob('docs/*.md'))
     for pattern in ('java/**/*.java','src/main/kotlin/**/*.kt','res/**/*.xml','meta/META-INF/xposed/*','tests/*.java','tests/*.sh','tests/check-folia.py','tests/folia-browser.py','tests/folia-browser.js','tests/folia-performance.mjs','tests/folia-memory.mjs','docs/licenses/*'):
         sources.extend(repo.glob(pattern))
     with ZipFile(dest/'source.tmp','w') as z:
@@ -92,6 +89,8 @@ for asset in (here/'dist').iterdir():
 resources = sorted(path for path in out.iterdir() if path.is_file())
 if not all(re.fullmatch(r'(index\.html|stage\.js|nebbia-strokes\.bin|chunk-[A-Z0-9]{8}\.js|media-[A-Z0-9]{8}\.(png|fpx))', p.name) for p in resources):
     raise ValueError('Unexpected runtime entry')
+if len(resources)>256 or any(not 0<p.stat().st_size<=4194304 for p in resources) or sum(p.stat().st_size for p in resources)>16777216:
+    raise ValueError('Offline pack exceeds Android StageArchive limits')
 archive = dest/'stage.tmp'
 with ZipFile(archive,'w') as z:
     for path in resources:

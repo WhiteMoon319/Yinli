@@ -67,5 +67,9 @@ internal class FloatingTransport(ctx:Context,command:(String)->Unit,exit:()->Uni
         rangeX=(availableWidth-width).coerceAtLeast(0);rangeY=(availableHeight-height).coerceAtLeast(0)
         position()
     }
-    private fun position() { translationX=rangeX*fractionX;translationY=rangeY*fractionY }
+    var onPosition:(()->Unit)?=null
+    private fun position() {
+        translationX=rangeX*fractionX;translationY=rangeY*fractionY
+        onPosition?.invoke()
+    }
 }

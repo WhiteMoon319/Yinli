@@ -1,4 +1,30 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self' 'unsafe-eval';style-src 'unsafe-inline';img-src 'self' data: blob:;font-src 'self' data:;connect-src 'self' data: blob:;worker-src blob:;base-uri 'none';form-action 'none'">
-<style>/*TAILWIND*/html,body,#stage{position:absolute;inset:0;overflow:hidden;margin:0;background:#101523;color:#fff}canvas{display:block}</style></head>
-<body><div id="stage"></div><script type="module" src="stage.js"></script></body></html>
+<style>/*TAILWIND*/html,body,#stage,#backdrop{position:absolute;inset:0;overflow:hidden;margin:0;color:#fff}
+body{background:#101523}#backdrop{isolation:isolate;pointer-events:none}#stage{isolation:isolate}
+#captions,#stage [style*="--subtitle-bottom"]{transition:bottom .24s ease-out}
+#captions{color:var(--stage-text,#fff);position:absolute;bottom:var(--subtitle-bottom,12px);width:100%;text-align:center;white-space:pre-line;font:500 clamp(13px,3.6vmin,22px)/1.45 sans-serif;text-shadow:0 1px 5px #000,0 0 12px #000;padding:0 5%;pointer-events:none}
+#backdrop[data-mode="fluid"]::after{content:"";position:absolute;inset:0;background:var(--stage-base,#101523);opacity:.48}
+#stage.monet [style*="touch-action: none"][style*="mask-image"]{max-height:68vh}
+#stage.monet .hidden.md\:flex{display:flex}
+@media(max-width:760px){#stage.monet{width:156.25%;height:156.25%;transform-origin:0 0;transform:scale(.64)}}canvas{display:block}@media(max-width:400px){#stage.monet{width:181.82%;height:181.82%;transform:scale(.55)}}
+@media(prefers-reduced-motion:reduce){#captions,#stage [style*="--subtitle-bottom"]{transition:none}}
+@media(max-height:340px){#stage.monet .mb-6{margin-bottom:.5rem}#stage.monet .mb-3{margin-bottom:.25rem}}
+/* The particle shader clears to black. Screen it over the selected cover colour. */
+#backdrop[data-mode="sora"]{background:var(--stage-base,#101523)}
+#backdrop[data-mode="sora"] canvas{mix-blend-mode:screen}
+/* Pixi's minimum logical viewport can exceed the pane after subtitle insets. */
+#stage.hanabi canvas,#stage.lumiere canvas{width:100%!important;height:100%!important;object-fit:contain}
+/* The desktop bottom margin is taller than some Android panes. Keep the latest bubble above subtitles. */
+#stage.cappella .pb-36{align-items:center;padding:10px 16px 10px}
+#stage.cappella:has([data-subtitle-track]) .pb-36{padding-bottom:calc(var(--subtitle-bottom,12px) + 62px)}
+#stage.cappella .pb-36>.flex-col{max-height:100%;justify-content:flex-end}
+#stage.cappella .pb-36>.flex-col>.flex{flex-shrink:0}
+#stage.cappella .rounded-3xl{color:#111728!important}
+/* An independently composited sweep can clip scaled characters in a rounded WebView layer. */
+#stage.cappella [style*="cappella-bubble-glow-pan"]{animation:none!important;will-change:auto!important}
+#stage [data-subtitle-track]{text-shadow:0 1px 4px #000,0 0 10px #000a!important;overflow-wrap:anywhere}
+#stage.hanabi:has([data-subtitle-track]) .pointer-events-none.absolute.inset-0.z-10.overflow-hidden{bottom:calc(var(--subtitle-bottom,12px) + 54px);mask-image:linear-gradient(black 96%,transparent)}
+@media(max-height:250px){#stage.cappella .pb-36>.flex-col{gap:5px}#stage.cappella .pb-36{padding-top:4px}}
+</style></head>
+<body><div id="backdrop"></div><div id="stage"></div><div id="captions"></div><script type="module" src="stage.js"></script></body></html>

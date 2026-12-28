@@ -8,10 +8,19 @@ import kotlin.math.abs
 
 /** Identify one recommendation page. Both pagers keep offscreen pages alive. */
 internal object ListeningSlot {
-    class Slot(val desktop:ViewGroup,private val category:ViewGroup,val feed:ViewGroup,val frame:FrameLayout,val header:LinearLayout) {
+    class Slot(val desktop:ViewGroup,private val category:ViewGroup,private val recommendation:ViewGroup,
+               val feed:ViewGroup,val frame:FrameLayout,val header:LinearLayout) {
         private val tab=desktop.scrollX
         private val page=category.scrollX
-        fun moved()=desktop.scrollX!=tab || category.scrollX!=page
+        // ViewPager can move a child by either scrolling or translating it. Ownership
+        // follows the confirmed child, while actions still require a settled page.
+        private val offset get()=recommendation.x-category.scrollX
+        fun offscreen()=recommendation.visibility!=View.VISIBLE || offset>=category.width || offset<=-recommendation.width
+        fun shifted()=abs(offset)>category.dp(2) || recommendation.visibility!=View.VISIBLE
+        fun moved()=desktop.scrollX!=tab || category.scrollX!=page || shifted()
+        fun sameCategory()=desktop.scrollX==tab && recommendation.parent===category &&
+            category.isInside(desktop) && frame.isInside(recommendation) && header.parent===feed
+
         // A GONE view with a legacy Animation can still be drawn by ViewGroup.dispatchDraw.
         fun safeParent()=feed.parent===frame && feed.animation==null && !frame.measureAllChildren &&
             frame.layoutTransition==null && frame.layoutAnimation==null
@@ -73,12 +82,12 @@ internal object ListeningSlot {
         var budget=160
         var feeds=0
         var result:Slot?=null
-        fun visit(v:ViewGroup,depth:Int,desktop:ViewGroup?,category:ViewGroup?) {
+        fun visit(v:ViewGroup,depth:Int,desktop:ViewGroup?,category:ViewGroup?,recommendation:ViewGroup?) {
             if (depth>14 || budget<=0 || v is HomePanel || (v!==owned && v.visibility!=View.VISIBLE) ||
                 v.alpha<.5f || v.width<page.width*.7f || v.height<page.height*.28f) return
             budget--
             val name=v.kind
-            if (name=="MusicHallCellRecyclerView" && category!=null && desktop!=null) {
+            if (name=="MusicHallCellRecyclerView" && category!=null && desktop!=null && recommendation!=null) {
                 feeds++
                 val frame=v.parent as? FrameLayout ?: return
                 // A FrameLayout with measureAllChildren would keep measuring a hidden feed.
@@ -87,7 +96,7 @@ internal object ListeningSlot {
                     v!==owned && (v.width!=frame.width || v.height!=frame.height ||
                     v.canScrollVertically(-1))) return
                 val row=header(v) ?: return
-                result=Slot(desktop,category,v,frame,row).takeIf { it.safeParent() }
+                result=Slot(desktop,category,recommendation,v,frame,row).takeIf { it.safeParent() }
                 return
             }
             if (name.endsWith("RecyclerView") || name.endsWith("ListView")) return
@@ -97,10 +106,10 @@ internal object ListeningSlot {
             for (i in 0 until v.childCount) {
                 val child=v.getChildAt(i) as? ViewGroup ?: continue
                 if ((main || childPager) && abs(child.x-v.scrollX)>v.dp(2)) continue
-                visit(child,depth+1,if (main) v else desktop,if (childPager) v else category)
+                visit(child,depth+1,if (main) v else desktop,if (childPager) v else category,if (childPager) child else recommendation)
             }
         }
-        visit(page,0,null,null)
+        visit(page,0,null,null,null)
         return result?.takeIf { feeds==1 && budget>0 }
     }
 }

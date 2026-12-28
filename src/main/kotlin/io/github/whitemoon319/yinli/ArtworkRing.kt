@@ -5,6 +5,7 @@ import android.view.View
 /** Holds a single verified progress view. Restore only values still owned by this instance. */
 internal class ArtworkRing private constructor(val view: View, targets:Targets) {
     companion object {
+        fun typeName():String? = Yinli.targets()?.ringClass
         fun bind(root:View):ArtworkRing? {
             val targets=Yinli.targets()?.takeIf { it.completeRing() && !it.scanIncomplete } ?: return null
             val view=root.visibleNodes().singleOrNull { it.javaClass.name==targets.ringClass } ?: return null

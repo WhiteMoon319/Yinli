@@ -11,10 +11,12 @@ export const fontStrokesKeyOf=()=>null, getFontStrokes=()=>null, isModelChar=()=
     registerFontStrokesConsumer=()=>()=>{}, subscribeFontStrokes=()=>()=>{};
 export const getBeatFxLastBeat=()=>null, getBeatFxLastDownbeat=()=>null, getBeatFxRotationSign=()=>1, isBeatFxHearing=()=>false;
 import { createContext } from 'react';
-export const VisualizerBackdropContext=createContext(null);
+// Android mounts the shared backdrop beside the lyric host. The shell must not paint a second copy.
+export const VisualizerBackdropContext=createContext({pointerArea:null});
 export const FoliumStageLayerSlot=()=>null, VisualizerBackdropLayers=()=>null;
 export const usePlayerChrome=()=>({pointer:{},backButton:null});
-export const usePlayerSubtitleBottomPx=()=>12,usePlayerSubtitleYieldsToDock=()=>false;
+export const useReducedMotionFor=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const usePlayerSubtitleBottomPx=()=>"var(--subtitle-bottom,12px)",usePlayerSubtitleYieldsToDock=()=>false;
 export const useAppViewStore=(select:any)=>select({view:'preview'});
 const settings={lyricRenderQuality:{scale:1,antialias:'off'},smartBeatEnabled:false};
 export const useVisualizerSettingsStore=Object.assign((select:any)=>select(settings),{getState:()=>settings,subscribe:()=>()=>{}});

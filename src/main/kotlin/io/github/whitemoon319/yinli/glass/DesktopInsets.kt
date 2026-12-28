@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import io.github.whitemoon319.yinli.GlassLog
+import io.github.whitemoon319.yinli.HomePanel
 import io.github.whitemoon319.yinli.GestureNavigation
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -67,6 +68,8 @@ internal class DesktopInsets(private val page: View, private val nav: View) {
             }
             child = parent
         }
+        // HomeFeed knows the actual glass bounds and owns HomePanel's end inset.
+        if (list is HomePanel) return
         // clipToPadding=false lets the feed continue under both panes while scrolling.
         val clearance = (BarSize.playerBottom(true) + BarSize.playerHeight + BarSize.bottom).value
         inset(list, (clearance * d).roundToInt() + GestureNavigation.overlap(page))
@@ -75,7 +78,7 @@ internal class DesktopInsets(private val page: View, private val nav: View) {
     private fun walk(node: ViewGroup, pager: ViewGroup, depth: Int) {
         if (depth > 10 || node.visibility == View.GONE || node.width < pager.width * 0.8f) return
         val name = node.javaClass.simpleName
-        if (name == "MusicHallCellRecyclerView" && node.height >= pager.height * 0.55f) {
+        if (node is HomePanel || name == "MusicHallCellRecyclerView" && node.height >= pager.height * 0.55f) {
             extendList(node, pager)
             return
         }
@@ -104,10 +107,6 @@ internal class DesktopInsets(private val page: View, private val nav: View) {
                 inset(layout, 0)
             }
             clearMargin(p, nav.height + (12 * d).roundToInt())
-            if (p.height == lastHeight && p.childCount == lastChildren && now < nextWalk) return
-            lastHeight = p.height
-            lastChildren = p.childCount
-            nextWalk = now + 300L
             // MainDesktopFragment can inflate a separate bottomBlackBg sibling after tab switches.
             for (i in 0 until layout.childCount) {
                 val v = layout.getChildAt(i)
@@ -116,6 +115,11 @@ internal class DesktopInsets(private val page: View, private val nav: View) {
                 if (!masks.containsKey(v)) masks[v] = v.clipBounds
                 if (v.clipBounds?.isEmpty != true) v.clipBounds = empty
             }
+            // A bottomBlackBg can be added between two expensive pager walks.
+            if (p.height == lastHeight && p.childCount == lastChildren && now < nextWalk) return
+            lastHeight = p.height
+            lastChildren = p.childCount
+            nextWalk = now + 300L
             walk(p, p, 0)
             if (!reported && paddings.isNotEmpty()) {
                 reported = true

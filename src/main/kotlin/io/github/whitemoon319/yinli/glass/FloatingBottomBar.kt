@@ -228,7 +228,7 @@ fun FloatingBottomBar(
     val lensDistance = opts.optInt("lens",24).coerceIn(0,36).dp
     val dynamic = opts.enabled("dynamic") && Yinli.track.cover != null
     val accentColor = if (dynamic) androidx.compose.ui.graphics.lerp(Color(Yinli.track.accent), if (isInDark) Color.White else Color.Black, if (isInDark) .32f else .44f)
-        else if (isInDark) Color(0xFF62E6BE) else Color(0xFF00785C)
+        else Color(io.github.whitemoon319.yinli.YinliUi.accent(isInDark))
     val tabContentColor = when {
         custom == null && skin == null -> MiuixTheme.colorScheme.onSurface
         isInDark -> Color.White
@@ -237,7 +237,7 @@ fun FloatingBottomBar(
     val surfaceContainer = skin ?: MiuixTheme.colorScheme.surfaceContainer
     val surface = custom ?: if (dynamic) androidx.compose.ui.graphics.lerp(surfaceContainer, accentColor, .085f) else surfaceContainer
     val alpha = opts.optInt("opacity",62).coerceIn(20,98) / 100f
-    val containerColor = if (isBlurEnabled) surface.copy((alpha + if (isInDark) -.03f else .06f).coerceAtMost(1f)) else surface
+    val containerColor = if (isBlurEnabled) surface.copy((alpha + if (isInDark) -.03f else .06f).coerceAtMost(1f)) else solidBar(surface,custom!=null,isInDark)
 
     val tabsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current

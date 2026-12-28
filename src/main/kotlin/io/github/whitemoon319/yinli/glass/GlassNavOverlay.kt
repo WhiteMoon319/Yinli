@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import android.widget.RelativeLayout
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,6 +31,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.whitemoon319.yinli.GestureNavigation
 import io.github.whitemoon319.yinli.HostUi
+import io.github.whitemoon319.yinli.HomeRendering
 import io.github.whitemoon319.yinli.order
 import io.github.whitemoon319.yinli.GlassLog
 import java.lang.ref.WeakReference
@@ -37,6 +39,7 @@ import java.lang.ref.WeakReference
 object GlassNavOverlay {
     private const val TAG = "QQMusicLrc_GlassControls"
     private const val LEGACY_TAG = "QQMusicLrc_GlassNavBar"
+    internal const val DETAIL_ACTIVITY = "com.tencent.qqmusic.activity.base.FragmentActivityWithMinibar"
     private const val HOST_ACTIVITY = "com.tencent.qqmusic.activity.AppStarterActivity"
     private val main = Handler(Looper.getMainLooper())
     private var current: Session? = null
@@ -85,6 +88,9 @@ object GlassNavOverlay {
 
     @JvmStatic fun onNavChanged(container: ViewGroup, selectedKey: Int) {
         if (retired) return
+        // The first traversal can precede View.post. Remember only the candidate here.
+        // homeNav still verifies its window, desktop, selected model and label at pre-draw.
+        if (Looper.myLooper()==Looper.getMainLooper()) lastNav=WeakReference(container)
         // Some selection callbacks run inside a layout pass or before the items are attached.
         container.post {
             if (retired || !container.isAttachedToWindow) return@post
@@ -192,16 +198,59 @@ object GlassNavOverlay {
     private fun readTabs(nav:ViewGroup)=HostNavigation.read(nav).map { GlassTab(it.key,it.title) }
     private fun selected(nav:ViewGroup)=HostNavigation.selected(nav)
 
+    /** A playlist can own its own delayed ViewStub. Its native navigation model is empty.
+     * Never replace the desktop session or redirect the selected tab from this window. */
+    internal class Detail(private val act:Activity):ViewTreeObserver.OnGlobalLayoutListener {
+        private val decor=act.window.decorView
+        private var session:Session?=null
+        private var active=false
+        private var pending=false
+        private var failed=false
+        private val bind=Runnable {
+            pending=false
+            if (!active || failed || retired || act.isFinishing || act.isDestroyed || !decor.isAttachedToWindow) return@Runnable
+            try {
+                if (session?.attached()==true) return@Runnable
+                session?.close();session=null
+                val content=act.findViewById<ViewGroup>(android.R.id.content) ?: return@Runnable
+                val bottom=NativeBottom.findDetail(content) ?: return@Runnable
+                val next=Session(act,bottom,emptyList(),-1)
+                session=next;next.attach()
+            } catch (t:Throwable) {
+                failed=true
+                session?.close();session=null
+                GlassLog.e("detail minibar attach failed",t)
+            }
+        }
+        override fun onGlobalLayout() {
+            if (active && !pending && !failed && session?.attached()!=true) pending=decor.post(bind)
+        }
+        fun start() {
+            if (active || retired || !Yinli.enabled("playerGlass") || act.javaClass.name!=DETAIL_ACTIVITY) return
+            active=true;failed=false
+            decor.viewTreeObserver.addOnGlobalLayoutListener(this)
+            onGlobalLayout()
+        }
+        fun pause() {
+            active=false
+            decor.removeCallbacks(bind);pending=false
+            if (decor.viewTreeObserver.isAlive) decor.viewTreeObserver.removeOnGlobalLayoutListener(this)
+        }
+        fun close() { pause();session?.close();session=null }
+    }
+
     private class Session(val act: Activity, val bottom: NativeBottom, initial: List<GlassTab>, key: Int) :
         ViewTreeObserver.OnPreDrawListener, ViewTreeObserver.OnScrollChangedListener,
         ViewTreeObserver.OnGlobalLayoutListener, View.OnAttachStateChangeListener {
-        val controller = GlassNavOverlay.controller(act)
-        var onDesktop = GlassNavOverlay.onDesktop(act,controller) ?: true
+        val controller = if (bottom.detail) null else GlassNavOverlay.controller(act)
+        var onDesktop = !bottom.detail && (GlassNavOverlay.onDesktop(act,controller) ?: true)
         val gate = TouchGate(act)
         var tabs by mutableStateOf(initial)
         var observedCount = bottom.nav.childCount
         var selectedKey by mutableStateOf(key)
         private var bars by mutableStateOf(Bars(false, false))
+        private var homeLayer by mutableStateOf<HomeLayer?>(null)
+        private val panelLocation=IntArray(2)
         private var suspended=false
         private val sampler = PageSampler(main, bottom.page, gate)
         private val owner = Owner()
@@ -212,6 +261,8 @@ object GlassNavOverlay {
         var dirty = true
         var layoutChanged = true
         private val compactHeight = (BarSize.sampleHeight.value * bottom.host.resources.displayMetrics.density + 0.5f).toInt()
+
+        fun attached()=!closed && gate.isAttachedToWindow && bottom.frame.parent===bottom.host && bottom.nav.isAttachedToWindow
 
         fun attach() {
             val host = bottom.host
@@ -233,13 +284,17 @@ object GlassNavOverlay {
             // The private owner and recomposer make hot reload independent of the previous loader.
             cv.setParentCompositionContext(cv.createLifecycleAwareWindowRecomposer(lifecycle = owner.lifecycle))
             cv.setContent {
-                GlassBarScreen(tabs, selectedKey, bars, sampler.frame, ::select) { r ->
+                GlassBarScreen(tabs, selectedKey, bars, sampler.frame, homeLayer, ::select) { r ->
                     gate.rect.set(r.left, r.top, r.right, r.bottom)
                 }
             }
             gate.addView(cv, FrameLayout.LayoutParams(-1, -1))
             // Behind the native controls, immediately above the page. Dialogs and sheets stay above both.
-            host.addView(gate, host.indexOfChild(bottom.frame), FrameLayout.LayoutParams(-1, compactHeight, Gravity.BOTTOM))
+            val params=if (bottom.detail) RelativeLayout.LayoutParams(-1,compactHeight).apply {
+                addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+            } else FrameLayout.LayoutParams(-1,compactHeight,Gravity.BOTTOM)
+            params.bottomMargin=GestureNavigation.overlap(host)
+            host.addView(gate, host.indexOfChild(bottom.frame), params)
             bottom.nav.addOnAttachStateChangeListener(this)
             gate.addOnAttachStateChangeListener(this)
             with(host.viewTreeObserver) {
@@ -261,6 +316,23 @@ object GlassNavOverlay {
             }
             gate.getLocationInWindow(screen)
             return screen[1]+gate.height-(height.value*gate.resources.displayMetrics.density+0.5f).toInt()-bars.expandedPx
+        }
+        // Native pages use PageSampler. On Home the node belongs only to this window's
+        // visible panel. Never sample the page behind a native replacement or a hidden tab.
+        private fun syncHomeLayer() {
+            val panel=if (gate.isShown && onDesktop) HomeRendering.panel(bottom.page) else null
+            val source=panel?.glass
+            val prior=homeLayer
+            if (panel==null || source==null || !panel.isHardwareAccelerated && !source.node.hasDisplayList()) {
+                if (prior!=null) { homeLayer=null;dirty=true }
+                return
+            }
+            panel.getLocationInWindow(panelLocation);gate.getLocationInWindow(screen)
+            val dx=panelLocation[0]-screen[0];val dy=panelLocation[1]-screen[1]
+            if (prior?.source!==source || prior.dx!=dx || prior.dy!=dy) {
+                sampler.stop(release=true)
+                homeLayer=HomeLayer(source,dx,dy)
+            }
         }
         private var lastTap = 0L
         private var lastKey: Int? = null
@@ -296,7 +368,7 @@ object GlassNavOverlay {
         }
         override fun onScrollChanged() { dirty = true }
         override fun onGlobalLayout() {
-            val lp=gate.layoutParams as? FrameLayout.LayoutParams
+            val lp=gate.layoutParams as? ViewGroup.MarginLayoutParams
             val guard=GestureNavigation.overlap(bottom.host)
             if (lp!=null && lp.bottomMargin!=guard) {
                 lp.bottomMargin=guard; gate.layoutParams=lp; dirty=true
@@ -304,7 +376,7 @@ object GlassNavOverlay {
             layoutChanged = true
             // The user can add or remove tabs without changing the current selection.
             val count = bottom.nav.childCount
-            if (count > 0 && count != observedCount) {
+            if (!bottom.detail && count > 0 && count != observedCount) {
                 observedCount = count
                 onNavChanged(bottom.nav, selectedKey)
             }
@@ -333,7 +405,7 @@ object GlassNavOverlay {
             if (gate.windowVisibility != View.VISIBLE) return true
             try {
                 val now = SystemClock.uptimeMillis()
-                val next = bottom.update(onDesktop, now, layoutChanged, bars)
+                val next = bottom.update(onDesktop, now, layoutChanged, bars, gate.bottom)
                 layoutChanged = false
                 gate.acceptNav = next.nav && Yinli.enabled("glass")
                 if (bars != next) {
@@ -345,7 +417,7 @@ object GlassNavOverlay {
                     val report = next.nav != bars.nav || next.player != bars.player || (next.expandedPx > 0) != (bars.expandedPx > 0)
                     val resized=next.expandedPx!=bars.expandedPx
                     bars = next
-                    if (report || resized) HostUi.navigationChanged()
+                    if (!bottom.detail && (report || resized)) HostUi.navigationChanged()
                     val visible = (next.nav && Yinli.enabled("glass")) || (next.player && Yinli.enabled("playerGlass"))
                     gate.visibility = if (visible) View.VISIBLE else View.INVISIBLE
                     owner.running(visible)
@@ -354,10 +426,11 @@ object GlassNavOverlay {
                     dirty = true
                     if (report) GlassLog.i("nav=${next.nav} player=${next.player} desktop=$onDesktop selected=$selectedKey expanded=${next.expandedPx}")
                 }
+                syncHomeLayer()
                 // No timer on a stationary page. A native invalidation, scroll or layout
                 // requests one coalesced update after this traversal has completed.
                 if (gate.visibility == View.VISIBLE && (dirty || bottom.page.isDirty)) {
-                    sampler.request(now)
+                    if (homeLayer==null) sampler.request(now)
                     dirty = false
                 }
             } catch (t: Throwable) {
@@ -384,6 +457,7 @@ object GlassNavOverlay {
                 }
             }
             runCatching { bottom.restore() }
+            homeLayer=null
             runCatching { cv.disposeComposition() }
             runCatching { (gate.parent as? ViewGroup)?.removeView(gate) }
             runCatching { owner.destroy() }

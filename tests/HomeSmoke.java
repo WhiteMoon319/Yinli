@@ -22,7 +22,16 @@ final class HomeSmoke {
     static final class MusicHallCellRecyclerView extends LinearLayout {
         MusicHallCellRecyclerView(Context c){super(c);setOrientation(VERTICAL);}
     }
-    static final class BlockRoomRecyclerView extends LinearLayout { BlockRoomRecyclerView(Context c){super(c);} }
+    static final class BlockRoomRecyclerView extends LinearLayout {
+        Runnable adapterWork;
+        BlockRoomRecyclerView(Context c){super(c);}
+        public boolean hasPendingAdapterUpdates(){return adapterWork!=null;}
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
+            var task=adapterWork;adapterWork=null;
+            if(task!=null)task.run();
+            super.onLayout(changed,l,t,r,b);
+        }
+    }
     static final class BlockGridRecyclerView extends FrameLayout { BlockGridRecyclerView(Context c){super(c);} }
     static final class RecommendForYouV21DailyVisualView extends FrameLayout {
         RecommendForYouV21DailyVisualView(Context c){super(c);}
@@ -134,6 +143,19 @@ final class HomeSmoke {
         return null;
     }
     static void run(Context c,File dir) throws Exception {
+        var initial=new JSONObject().put("player",true).put("glass",true);
+        for(String field:List.of("homePanel","homeSections","homeShortcuts","homeSongCount","homeShelfCount")) {
+            var next=new JSONObject(initial.toString()).put(field,1);
+            check(HomeUpdatesKt.homeOptionsOnly(initial,next) && HomeUpdatesKt.homeOptionsOnly(next,initial),"home-only update "+field);
+            next.put("glass",false);check(!HomeUpdatesKt.homeOptionsOnly(initial,next),"mixed update ignored");
+        }
+        check(!HomeUpdatesKt.homeOptionsOnly(initial,initial),"no-op home change");
+        for(var dest:SettingsPage.values()) {
+            check(SettingsPage.Companion.restore(dest.name())==dest && SettingsPage.Companion.restore(dest.getTitle())==dest,"route restore");
+            check(dest.getFollowsSong()==(dest==SettingsPage.ROOT || dest==SettingsPage.SONG),"off-page polling");
+        }
+        check(SettingsPage.Companion.restore("播放页与歌词")==SettingsPage.PLAYER && SettingsPage.Companion.restore("stale")==SettingsPage.ROOT,"legacy page");
+        System.out.println("PASS settings routes, previous saved names, song lifecycle, isolated home preferences and mixed edits");
         var slots=ListeningSlot.INSTANCE;
         var config=new JSONObject().put("homeCard",true).put("listeningHome",true);
         check(!RecordsKt.enabled(config,"homePanel"),"legacy switch activated new home");
@@ -191,7 +213,24 @@ final class HomeSmoke {
         var mine=profile(c,v->{});desktop.addView(mine);mine.setTranslationX(host.getWidth());layout(host,390,820);
         data=source.read(slot,config);
         check(data.getQuick().size()==3 && data.getQuick().get(0).getTitle().equals("收藏"),"like alias or missing shortcuts");
-        check(data.getShelfTitle().equals("最近听的歌单"),"profile playlist");
+        check(data.getShelfTitle().equals("推荐歌单") && data.getShelf().get(0).getTarget()==((ViewGroup)feed.getChildAt(5)).getChildAt(0),"recommendations outrank history");
+        var albumTitle=(TextView)feed.getChildAt(4);albumTitle.setText("其它精选");
+        check(source.read(slot,config).getShelfTitle().equals("最近听的歌单"),"profile playlist");
+        albumTitle.setText("推荐歌单");
+        // The title on v21 is in its own container. A cover also has a smaller play icon.
+        var group=new FrameLayout(c);var labels=new LinearLayout(c);labels.addView(label(c,"自建歌单"));labels.addView(label(c,"2"));
+        place(group,labels,18,19,300,30);mine.addView(group,-1,dp(group,60));
+        var personal=new FrameLayout(c);personal.setClickable(true);var coverBox=new FrameLayout(c);
+        var personalCover=image(c,3);place(coverBox,personalCover,0,0,50,50);place(coverBox,new ImageView(c),28,28,20,20);
+        place(personal,coverBox,20,6,50,50);var nameBox=new LinearLayout(c);nameBox.addView(label(c,"路上听"));
+        place(personal,nameBox,80,13,280,18);place(personal,label(c,"62首"),80,34,280,16);mine.addView(personal,-1,dp(personal,62));
+        layout(host,390,820);
+        var mineFirst=source.read(slot,config);
+        check(mineFirst.getShelfTitle().equals("我的歌单") && mineFirst.getShelf().size()==1 &&
+            mineFirst.getShelf().get(0).getTitle().equals("路上听") && mineFirst.getShelf().get(0).getTarget()==personal &&
+            mineFirst.getShelf().get(0).getImage()==personalCover,"own playlist not preferred");
+        mine.removeView(personal);mine.removeView(group);layout(host,390,820);
+        System.out.println("PASS own playlists before recommendations, then recognized history, nested v21 title and cover");
         var strip=(ViewGroup)((ViewGroup)((ViewGroup)mine.getChildAt(0)).getChildAt(0)).getChildAt(0);
         ((TextView)((FrameLayout)strip.getChildAt(0)).getChildAt(0)).setText("我喜欢");
         config.put("homeShortcuts","本地音乐,我喜欢").put("homeSongCount",0).put("homeShelfCount",2);
@@ -224,8 +263,9 @@ final class HomeSmoke {
         desktop.removeView(mine);feed.addView(heading,-1,dp(heading,46));feed.addView(programs,-1,dp(programs,74));
         layout(host,400,870);
         var cold=source.read(slot,new JSONObject());
-        check(cold.getShelfTitle().equals("精选节目") && cold.getShelf().size()==1 &&
-                cold.getShelf().get(0).getTarget()==row && cold.getSongs().size()==6,"program mixed with songs");
+        check(cold.getShelf().isEmpty() && cold.getSongs().size()==6,"program mixed with songs");
+        panel.bind(cold,false,host.getWidth());layout(panel,400,720);
+        check(action(panel,"夜游指南")==null,"program still visible");panel.clear();
         var longer=new JSONObject().put("homeSongCount",12);
         heading.setText("想听点有内容的，这些别错过");
         var actual=source.read(slot,longer);
@@ -235,19 +275,28 @@ final class HomeSmoke {
         check(unknown.getSongs().size()==6 && unknown.getShelf().isEmpty(),"unidentified program fell through to songs");
         heading.setText("节目广告");var ad=source.read(slot,longer);
         check(ad.getShelf().isEmpty() && ad.getSongs().size()==6,"advertisement fallback");
+        heading.setText("推荐歌单");check(source.read(slot,longer).getShelf().isEmpty(),"program accepted under playlist title");
+        var decks=albums(c,v->{},false);decks.removeViews(1,4);feed.removeView(programs);feed.addView(decks,-1,dp(feed,154));
+        layout(host,400,870);var playlist=source.read(slot,longer);
+        check(playlist.getShelf().size()==1 && playlist.getShelf().get(0).getTarget()==decks.getChildAt(0),"missing actual playlist");
+        heading.setText("广告歌单");check(source.read(slot,longer).getShelf().isEmpty(),"promoted playlist");
+        heading.setText("推荐歌单");poster=playlist.getShelf().get(0).getImage();
         var photo=art(2);photo.eraseColor(0xff207ca2);
         var layer=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
             new android.graphics.drawable.BitmapDrawable(c.getResources(),photo)});
         poster.setImageDrawable(layer);var callback=layer.getCallback();var bounds=new Rect(layer.getBounds());
-        panel.bind(cold,false,host.getWidth());layout(panel,400,720);
+        panel.bind(playlist,false,host.getWidth());layout(panel,400,720);
         var preview=Bitmap.createBitmap(panel.getWidth(),panel.getHeight(),Bitmap.Config.ARGB_8888);
         panel.draw(new Canvas(preview));
-        var cardRect=new Rect();var tile=action(panel,"夜游指南");tile.getDrawingRect(cardRect);
+        var cardRect=new Rect();var single=(ViewGroup)action(panel,"海岸线以北");
+        var tile=single.getChildAt(0);tile.getDrawingRect(cardRect);
+        check(tile.getHeight()==tile.getWidth() && tile.getWidth()==dp(panel,74) &&
+            single.getWidth()>tile.getWidth()*2,"single playlist should use a horizontal card");
         panel.offsetDescendantRectToMyCoords(tile,cardRect);
         check(preview.getPixel(cardRect.centerX(),cardRect.top+cardRect.width()/2)==0xff207ca2,
             "wrapped cover did not reach panel");
         check(layer.getCallback()==callback && bounds.equals(layer.getBounds()) && !photo.isRecycled(),"mutated host drawable");
-        System.out.println("PASS v21 programs, ad rejection and wrapped cover with intact host callback and bounds");
+        System.out.println("PASS v21 program and ad rejection, real playlist and wrapped cover with intact host callback and bounds");
         var wrapper=new android.graphics.drawable.Drawable(){
             int draws;
             @Override public void draw(Canvas canvas){draws++;canvas.drawColor(0xff264e93);}
@@ -264,5 +313,42 @@ final class HomeSmoke {
             area.equals(wrapper.getBounds()),"crop or host wrapper changed");
         preview.recycle();panel.clear();
         System.out.println("PASS direct static drawable, centered crop, single draw and host ownership");
+        largeFont(c,dir);
+    }
+    private static void largeFont(Context system,File dir) throws Exception {
+        var config=new android.content.res.Configuration();config.densityDpi=320;config.fontScale=1.6f;
+        Context c=new ContextThemeWrapper(system.createConfigurationContext(config),android.R.style.Theme_Material_Light_NoActionBar);
+        var panel=new HomePanel(c,e->Unit.INSTANCE,()->Unit.INSTANCE);
+        var entries=new java.util.ArrayList<HomeSource.Entry>();var target=new View(c);
+        for(String label:List.of("每日推荐","我喜欢","收藏","最近播放","本地音乐"))
+            entries.add(new HomeSource.Entry(label,"",target,null,false));
+        var cards=new java.util.ArrayList<HomeSource.Entry>();
+        for(String title:List.of("海岸线以北的漫长夏日与第二场雨","橘色公路","入夜之后"))
+            cards.add(new HomeSource.Entry(title,"",target,null,false));
+        String song="漫长旅程的终点是一条宁静的河流";
+        var model=new HomeSource.Model(List.of("快捷入口","歌单","推荐歌曲"),entries,cards,
+            List.of(new HomeSource.Entry(song,"演唱者和演奏者的名字很长",target,null,false)),"最近听的歌单");
+        panel.bind(model,false,dp(panel,310));layout(panel,310,850);
+        var rects=new java.util.ArrayList<Rect>();
+        for(var item:entries){
+            var tile=(ViewGroup)action(panel,item.getTitle());var label=(TextView)tile.getChildAt(1);
+            var r=new Rect();tile.getDrawingRect(r);panel.offsetDescendantRectToMyCoords(tile,r);
+            check(r.left>=0 && r.right<=panel.getWidth() && r.height()>=dp(panel,48) && r.width()>=dp(panel,48),"small shortcut touch area");
+            check(label.getLayout().getEllipsisCount(0)==0,"large shortcut cut off");
+            for(var old:rects)check(!Rect.intersects(old,r),"shortcut collision");rects.add(r);
+        }
+        check(rects.get(0).bottom<=rects.get(4).top,"large shortcuts did not wrap");
+        var album=(ViewGroup)action(panel,cards.get(0).getTitle());
+        var caption=(TextView)album.getChildAt(album.getChildCount()-1);
+        check(caption.getTop()>=album.getChildAt(0).getBottom() && caption.getLineCount()==2 &&
+            caption.getBottom()<=album.getHeight(),"large label over image");
+        var row=(ViewGroup)action(panel,song+"，演唱者和演奏者的名字很长");
+        var info=(ViewGroup)row.getChildAt(1);
+        check(info.getLeft()>row.getChildAt(0).getRight() && info.getRight()<row.getChildAt(2).getLeft() &&
+            ((TextView)info.getChildAt(0)).getLayout().getEllipsisCount(0)>0,"song overlaps cover or play button");
+        var pic=Bitmap.createBitmap(panel.getWidth(),panel.getHeight(),Bitmap.Config.ARGB_8888);panel.draw(new Canvas(pic));
+        try(var out=new FileOutputStream(new File(dir,"home-large-font.png"))) {check(pic.compress(Bitmap.CompressFormat.PNG,100,out),"large PNG");}
+        pic.recycle();panel.clear();
+        System.out.println("PASS 310dp, 1.6x font, five touch targets, long caption below cover and ellipsized song");
     }
 }

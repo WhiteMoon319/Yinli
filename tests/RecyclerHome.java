@@ -44,9 +44,10 @@ public final class RecyclerHome {
     private HomeFeed feed;
     private boolean desktop=true,dirty=true,reportAttached;
     private ImageView lateCover;
+    private HomePanel firstPanel;
     private int step,width=390,height=846,layouts,binds,recycled,previous,baseline,drawn;
     private int searches,daily,profile,albums,songs,opened,full;
-    private View prior;
+    private View prior,steadySong,steadyAlbum,steadyHeader;
     private Bitmap scratch;
     private RelativeLayout replacement;
     private HomeFeed competitor;
@@ -246,6 +247,30 @@ public final class RecyclerHome {
             try(var out=new FileOutputStream(new File(dir,name+"-gpu.png"))){check(result.compress(Bitmap.CompressFormat.PNG,100,out),"GPU PNG");}
         } finally {result.recycle();}
     }
+    private void glassViewport(HomePanel p) throws Exception {
+        var layer=p.getGlass();check(layer!=null && !p.getClipToPadding(),"glass not enabled");
+        int top=main.getTop()+p.getTop(),cut=p.getHeight()-p.getPaddingBottom();
+        int old=list.draws,panels=probe.draws,desktops=page.draws;
+        var node=new RenderNode("home and two glass sources");node.setPosition(0,0,host.getWidth()*2,host.getHeight());
+        var canvas=node.beginRecording();
+        try {
+            host.draw(canvas);check(layer.getNode().hasDisplayList(),"empty display list");
+            canvas.translate(host.getWidth(),top);var paint=new Paint();paint.setColor(layer.getPaper());
+            canvas.drawRect(0,0,p.getWidth(),p.getHeight(),paint);canvas.drawRenderNode(layer.getNode());
+        } finally {node.endRecording();}
+        var result=MinibarRender.readFrame(node);node.discardDisplayList();
+        try {
+            check(list.draws==old && panels+1==probe.draws && desktops+1==page.draws,"glass replay drew desktop or panel twice");
+            int art=0,matched=0,total=0;
+            for (int y=cut-dp(52);y<cut+dp(17);y++) for(int x=dp(20);x<p.getWidth()-dp(20);x+=4) {
+                int pixel=result.getPixel(x+host.getWidth(),y+top);
+                if(y>=cut && pixel!=layer.getPaper())art++;
+                if(pixel==result.getPixel(x,y+top))matched++;
+                total++;
+            }
+            check(art>120 && matched*100>total*98,"glass source not aligned or blank "+art+" "+matched+"/"+total);
+        } finally {result.recycle();}
+    }
     private void capture(String name) throws Exception {
         draw();var p=home();int text=0;int y=main.getTop()+p.getTop();int bg=scratch.getPixel(0,y+2);
         for(int i=dp(52);i<dp(148);i++)for(int j=y+dp(12);j<y+dp(45);j++)if(scratch.getPixel(i,j)!=bg)text++;
@@ -266,19 +291,43 @@ public final class RecyclerHome {
         handler.postDelayed(()->{
             try {System.out.println("step "+step);runStep(step++);}
             catch(Throwable failure){fail(failure);}
-        },320);
+        },step>=92 ? 1230 : 320);
     }
-    private void startWithoutCovers(){
+    private TextView nativeTitle(int section,int cell,int child) {
+        var row=(ViewGroup)((ViewGroup)holder(section)).getChildAt(cell);
+        return (TextView)row.getChildAt(child);
+    }
+    private void coldStart(boolean rowsReady) {
         nativePage();
+        check(main.getChildCount()==2 && main.getChildAt(1).getX()-main.getScrollX()>=main.getWidth(),"profile covers home");
         var grid=(ViewGroup)holder(5);
         for(int i=0;i<grid.getChildCount();i++) {
             var cover=(ImageView)((ViewGroup)grid.getChildAt(i)).getChildAt(0);
             cover.setImageDrawable(null);
             if(i==0) lateCover=cover;
         }
-        reportAttached=true;
+        grid.setAlpha(rowsReady?1f:0f);
+        reportAttached=true;list.resetCounters();
         feed=new HomeFeed(host,()->desktop && HostNavigation.INSTANCE.homeSelected(nav)?nav:null);
         feed.start();
+        // Simulate traversal before the Handler has had any chance to run. The host must
+        // skip only the traversal where a new child is attached, not frames awaiting data.
+        check(host.getViewTreeObserver().dispatchOnPreDraw(),"first native frame submitted");
+        HomeSmoke.layout(host,width,height);host.getViewTreeObserver().dispatchOnGlobalLayout();
+        check(!host.getViewTreeObserver().dispatchOnPreDraw(),"blocked a second frame");
+        firstPanel=panel();
+        check(firstPanel!=null && firstPanel.isShown() && firstPanel.getHeight()>0 &&
+            HomeRendering.INSTANCE.active(host) && frame.getChildCount()==2,"missing first frame");
+        if(rowsReady) home(); else loading();
+        draw();check(list.draws==0,"native rows on first frame");
+        int y=main.getTop()+firstPanel.getTop()+dp(120);
+        for(int x=0;x<dp(16);x++)check(scratch.getPixel(x,y)==0xfff6f8fa,"another page painted into the gutter");
+    }
+    private void loading(){
+        check(panel()==firstPanel && firstPanel.isShown() && list.getVisibility()==View.INVISIBLE &&
+            HomeSmoke.action(firstPanel,"完整推荐")!=null && HomeSmoke.action(firstPanel,"每日推荐")==null &&
+            HomeSmoke.action(firstPanel,"将夏天收进口袋，山谷计划")==null,"wrong or interactive loading rows");
+        draw();check(list.draws==0,"painted native rows while waiting");
     }
     private void runStep(int n) throws Exception {
         var config=Yinli.INSTANCE.config;
@@ -329,16 +378,19 @@ public final class RecyclerHome {
             }
             case 18 -> {tap("沿海慢车，南岸");tap("沿海慢车，南岸");check(songs==1,"duplicate play");}
             case 19 -> {
-                prior=button("沿海慢车，南岸");pager.scrollTo(dp(60),0);prior.callOnClick();
+                firstPanel=home();list.resetCounters();prior=button("沿海慢车，南岸");pager.scrollTo(dp(60),0);prior.callOnClick();
                 check(songs==1,"dispatch during swipe");
             }
-            case 20 -> {nativePage();pager.scrollTo(0,0);}
+            case 20 -> {
+                draw();check(home()==firstPanel && list.draws==0,"original exposed mid-swipe");
+                prior.callOnClick();check(songs==1,"dispatch during drag");pager.scrollTo(0,0);
+            }
             case 21 -> {
-                home();prior.callOnClick();check(songs==1,"stale listener");
-                previous=binds;list.getAdapter().notifyDataSetChanged();host.requestLayout();
+                check(home()==firstPanel && button("沿海慢车，南岸")==prior && songs==1,"cancelled swipe reset home");
+                list.resetCounters();previous=binds;list.getAdapter().notifyDataSetChanged();host.requestLayout();
             }
             case 22 -> {
-                home();check(binds>previous,"QQ did not rebind");
+                home();draw();check(binds>previous && list.draws==0,"QQ did not rebind invisibly");
                 var old=button("沿海慢车，南岸");var item=(ViewGroup)((ViewGroup)holder(5)).getChildAt(0);
                 ((TextView)item.getChildAt(1)).setText("新的曲目");old.callOnClick();check(songs==1,"stale title");
             }
@@ -466,13 +518,21 @@ public final class RecyclerHome {
             case 58 -> {
                 var p=panel();check(p!=null && p.isShown() && p.getBottom()==frame.getHeight() &&
                     p.getBottom()-p.getPaddingBottom()+main.getTop()==bottom.getTop()-dp(19),"glass plate overlaps list");
-                p.scrollTo(0,dp(550));list.resetCounters();draw();
-                check(scratch.getPixel(dp(10),bottom.getTop()-dp(9))==0xfff6f8fa && list.draws==0,"content leaked under minibar");
+                list.resetCounters();p.scrollTo(0,dp(24));draw();sample(false);
+                check(HomeRendering.INSTANCE.panel(page)==p && HomeRendering.INSTANCE.panel(new View(c))==null,"wrong glass window");
+                if(gpu) {glassViewport(p);p.scrollBy(0,dp(51));glassViewport(p);}
+                int edge=p.getHeight()-p.getPaddingBottom();
+                var e=MotionEvent.obtain(10,10,MotionEvent.ACTION_DOWN,dp(80),edge+dp(7),0);
+                try {check(!p.dispatchTouchEvent(e),"tap went under glass");}finally{e.recycle();}
+                p.scrollTo(0,dp(550));draw();
+                check(p.getScrollY()>0 && p.getChildAt(0).getBottom()-p.getScrollY()<=edge+1,"end row not clear of glass");
+                check(scratch.getPixel(dp(10),bottom.getTop()-dp(9))==0xfff6f8fa && list.draws==0,"leak at end of list");
                 feed.setGlassTop(null);feed.navigationChanged();
             }
             case 59 -> {
-                home();check(!feed.returnToHome(),"ordinary tab click intercepted");tap("完整推荐");
-                System.out.println("PASS glass plate inset, solid background at the edge, no content below player, native inset restore");
+                check(home().getGlass()==null && home().getClipToPadding(),"native clipping not restored");
+                check(!feed.returnToHome(),"ordinary tab click intercepted");tap("完整推荐");
+                System.out.println("PASS aligned glass viewport, scroll, one traversal, no taps below player, end inset and native clipping");
             }
             case 60 -> {
                 nativePage();list.scrollBy(0,dp(1750));
@@ -525,6 +585,9 @@ public final class RecyclerHome {
             }
             case 70 -> {
                 home();check(profile==4,"delayed duplicate");
+                // The previous step kept the simulated library centered for a real visible
+                // target. On returning home the pager would move it off-screen again.
+                main.getChildAt(1).setTranslationX(dp(480));
                 System.out.println("PASS cold library shortcut, interruption, late profile inflation and single dispatch");
                 feed.close();feed.start();
             }
@@ -533,11 +596,12 @@ public final class RecyclerHome {
                 check(holder(2).getHeight()==0 && holder(3).getTop()==dp(46),"native header altered");
                 System.out.println("PASS bottom sampler and frost, blocked in home, no retained bitmap, other windows and restoration");
                 System.out.println("PASS unsafe frame, host invisibility, removal, reattach and terminal close");
-                // Report attachment only for the warm-up branch. There is no system window here.
-                startWithoutCovers();
+                // Report an attached root only for startup. This fixture has no system window.
+                coldStart(true);
             }
             case 72 -> {
-                nativePage();check(!HomeRendering.INSTANCE.active(host),"hidden before first cover");
+                check(home()==firstPanel && list.draws==0,"waited for artwork");sample(false);
+                capture("home-no-art");prior=button("将夏天收进口袋，山谷计划");
                 var delivered=HomeSmoke.art(0);delivered.eraseColor(0xff268371);lateCover.setImageBitmap(delivered);
             }
             case 73 -> {
@@ -545,17 +609,181 @@ public final class RecyclerHome {
                 var body=(ViewGroup)p.getChildAt(0);var first=(ViewGroup)body.getChildAt(body.getChildCount()-6);
                 var art=first.getChildAt(0);var box=new Rect();art.getDrawingRect(box);host.offsetDescendantRectToMyCoords(art,box);
                 check(scratch.getPixel(box.centerX(),box.centerY())==0xff268371,"late native cover missing");
-                feed.close();startWithoutCovers();
+                check(p==firstPanel && button("将夏天收进口袋，山谷计划")==prior && list.draws==0,"rebuilt for artwork");
+                System.out.println("PASS first eligible pre-draw, no native frame, late cover swaps in place");
+                feed.close();coldStart(true);
             }
-            case 74 -> { nativePage();draw(); }
-            case 75 -> { nativePage(); }
+            case 74 -> { home();draw();sample(false); }
+            case 75 -> { check(home()==firstPanel,"lost home without artwork"); }
             case 76 -> {
-                home();check(lateCover.getDrawable()==null,"created host artwork");
-                feed.close();reportAttached=false;
-                System.out.println("PASS initial cover grace period, delivered pixels and timeout without a second list");
+                home();check(lateCover.getDrawable()==null && list.draws==0,"created host artwork or exposed original");
+                System.out.println("PASS unavailable cover stays local, single home, zero native draws");
+                feed.close();coldStart(false);
             }
             case 77 -> {
-                nativePage();check(!HomeRendering.INSTANCE.active(host),"leaked home window");
+                loading();sample(false);
+                try(var out=new FileOutputStream(new File(dir,"home-loading.png"))){check(scratch.compress(Bitmap.CompressFormat.PNG,100,out),"loading PNG");}
+                // Invisible RecyclerView must still perform layout when QQ delivers its rows.
+                list.resetCounters();holder(5).setAlpha(1f);list.requestLayout();
+            }
+            case 78 -> {
+                check(home()==firstPanel && list.draws==0 && list.layouts>0,"incorrect transition from loading");
+                button("每日推荐");button("将夏天收进口袋，山谷计划");sample(false);draw();
+                System.out.println("PASS loading frame, QQ layout without drawing, same panel filled when data arrives");
+                feed.close();coldStart(false);HomeSmoke.action(firstPanel,"完整推荐").callOnClick();
+            }
+            case 79 -> {
+                nativePage();sample(true);draw();check(list.draws>0,"loading exit blocked original");
+                feed.close();coldStart(false);tab(1);
+            }
+            case 80 -> {
+                nativePage();sample(true);feed.close();
+                feed=new HomeFeed(host,()->desktop && HostNavigation.INSTANCE.homeSelected(nav)?nav:null);
+                feed.start();check(!host.getViewTreeObserver().dispatchOnPreDraw(),"blocked other startup tab");nativePage();
+                feed.close();tab(0);coldStart(false);
+                System.out.println("PASS loading exit, tab interruption and non-home launch untouched");
+            }
+            case 81,82 -> { loading();sample(false); }
+            case 83,84 -> { if(panel()!=null)loading(); }
+            case 85 -> {
+                nativePage();sample(true);draw();check(list.draws>0,"failure to restore after deadline");
+                feed.close();coldStart(false);feed.pause();nativePage();
+                check(!HomeRendering.INSTANCE.active(host),"loading registry leaked on pause");
+                holder(5).setAlpha(1f);feed.close();reportAttached=false;
+            }
+            case 86 -> {
+                nativePage();check(!HomeRendering.INSTANCE.active(host) && songs==1 && profile==4 && daily==2,"startup side effect");
+                System.out.println("PASS no-data timeout, pause and close restore native rendering with no dispatch");
+                feed=new HomeFeed(host,()->desktop && HostNavigation.INSTANCE.homeSelected(nav)?nav:null);feed.start();
+            }
+            case 87 -> {
+                firstPanel=home();firstPanel.scrollTo(0,dp(60));previous=firstPanel.getScrollY();
+                check(previous>0,"no scroll before player");prior=button("将夏天收进口袋，山谷计划");list.resetCounters();
+                feed.hold();feed.hold();desktop(false);prior.callOnClick();
+                draw();sample(false);list.setVisibility(View.VISIBLE);draw();
+                check(list.draws==0 && songs==1 && panel()==firstPanel,"outgoing animation exposed original or dispatched tap");
+            }
+            case 88 -> {
+                draw();check(home()==firstPanel && list.draws==0,"Activity pause exposed QQ");
+                desktop(true);feed.start();draw();check(home()==firstPanel && home().getScrollY()==previous,"return frame not retained");
+                feed.hold();page.setVisibility(View.GONE);int count=probe.draws;
+                for(int i=0;i<4;i++){HomeSmoke.layout(host,i%2==0?height:width,i%2==0?width:height);draw();}
+                check(list.draws==0 && list.measures==0 && probe.draws==count,"inline player drew its hidden desktop");
+                page.setVisibility(View.VISIBLE);feed.start();HomeSmoke.layout(host,width,height);draw();
+                check(home()==firstPanel && list.draws==0 && home().getScrollY()==previous,"inline exit exposed original");
+                System.out.println("PASS Activity pause, host reveal and resume, inline player hidden desktop, zero QQ draws and retained scroll");
+                feed.hold();list.getAdapter().notifyDataSetChanged();width=374;host.requestLayout();
+            }
+            case 89 -> {
+                check(list.draws==0 && panel()==firstPanel,"original surfaced while player active");
+                feed.start();draw();check(list.draws==0,"first frame after resize");
+            }
+            case 90 -> {
+                draw();sample(false);check(home()==firstPanel && list.draws==0 && list.layouts>0 && list.getWidth()==dp(width),"resize or adapter update exposed QQ");
+                feed.hold();feed.close();nativePage();sample(true);
+                System.out.println("PASS player return with resize and adapter rebind, invisible relayout, zero QQ draws and close while held");
+                feed=new HomeFeed(host,()->desktop && HostNavigation.INSTANCE.homeSelected(nav)?nav:null);feed.start();
+            }
+            case 91 -> {
+                firstPanel=home();firstPanel.scrollTo(0,dp(36));previous=firstPanel.getScrollY();
+                shelf().scrollTo(dp(48),0);shelfX=shelf().getScrollX();steadyHeader=button("完整推荐");
+                steadyAlbum=button("海岸线以北");prior=button("将夏天收进口袋，山谷计划");
+                list.resetCounters();nativeTitle(5,1,1).setText("换一批歌曲");
+                // No click, nav callback or explicit root traversal. QQ reused the same row.
+            }
+            case 92 -> {
+                steadySong=button("换一批歌曲，山谷计划");prior.callOnClick();draw();sample(false);
+                check(songs==1 && button("海岸线以北")==steadyAlbum && shelf().getScrollX()==shelfX &&
+                    home()==firstPanel && home().getScrollY()==previous && button("完整推荐")==steadyHeader && list.draws==0,"changed unrelated home section");
+                nativeTitle(7,0,2).setText("新的歌单");
+            }
+            case 93 -> {
+                steadyAlbum.callOnClick();draw();sample(false);
+                check(albums==1 && button("换一批歌曲，山谷计划")==steadySong && button("完整推荐")==steadyHeader &&
+                    home()==firstPanel && list.draws==0,"playlist touched song or stale target");
+                steadyAlbum=button("新的歌单");
+                System.out.println("PASS in-place song and playlist titles with no tap, preserved opposite section, stale targets rejected");
+                var deck=(HomeSmoke.BlockRoomRecyclerView)holder(7);
+                deck.adapterWork=()->{check(list.getVisibility()==View.INVISIBLE,"nested adapter became visible");nativeTitle(7,0,2).setText("晚到的歌单");};
+            }
+            case 94 -> {
+                draw();check(button("晚到的歌单")!=steadyAlbum && button("换一批歌曲，山谷计划")==steadySong && list.draws==0 && list.layouts>0,"nested update missing");
+                steadyAlbum=button("晚到的歌单");
+                System.out.println("PASS nested playlist adapter relaid out invisibly, same home and no original draw");
+                config.put("homeShelfCount",2).put("homeSongCount",3);feed.navigationChanged();
+            }
+            case 95 -> {
+                check(home()==firstPanel && button("完整推荐")==steadyHeader && HomeSmoke.action(home(),"入夜之后")==null &&
+                    HomeSmoke.action(home(),"水面，南岸")==null,"live count limits");
+                config.remove("homeShelfCount");config.remove("homeSongCount");feed.navigationChanged();
+            }
+            case 96 -> {
+                button("水面，南岸");button("入夜之后");steadySong=button("换一批歌曲，山谷计划");steadyAlbum=button("晚到的歌单");
+                check(list.draws==0 && home()==firstPanel && button("完整推荐")==steadyHeader,"settings recreated page");
+                firstPanel.scrollTo(0,0);shelf().scrollTo(0,0);
+                System.out.println("PASS settings counts shrink and expand existing sections without rebuilding banner or desktop");
+                for(int section:new int[]{5,7}) {
+                    var item=(ViewGroup)((ViewGroup)holder(section)).getChildAt(section==5?1:0);
+                    var changed=HomeSmoke.art(0);changed.eraseColor(section==5?0xff237646:0xff256c91);
+                    ((ImageView)item.getChildAt(0)).setImageBitmap(changed);
+                }
+            }
+            case 97 -> {
+                draw();check(steadySong==button("换一批歌曲，山谷计划") && steadyAlbum==button("晚到的歌单"),"art replaced controls");
+                for(View item:List.of(steadySong,steadyAlbum)) {
+                    var art=((ViewGroup)item).getChildAt(0);var rect=new Rect();art.getDrawingRect(rect);host.offsetDescendantRectToMyCoords(art,rect);
+                    int color=scratch.getPixel(rect.centerX(),rect.top+rect.height()/4);
+                    check(color==(item==steadySong?0xff237646:0xff256c91),"late cover not updated "+Integer.toHexString(color));
+                }
+                System.out.println("PASS song and playlist covers changed beyond initial loading period with identical click targets");
+                feed.hold();nativeTitle(5,1,1).setText("播放期间更新");
+            }
+            case 98 -> {
+                check(button("换一批歌曲，山谷计划")==steadySong,"updated while held");feed.start();
+            }
+            case 99 -> {
+                button("播放期间更新，山谷计划");check(home()==firstPanel && list.draws==0,"resume lost update");
+                System.out.println("PASS no refresh behind player, resume reads latest data");
+                nativeTitle(5,1,1).setText("");nativeTitle(7,0,2).setText("");
+            }
+            case 100 -> {
+                check(HomeSmoke.action(home(),"播放期间更新，山谷计划")==null && HomeSmoke.action(home(),"晚到的歌单")==null,"stale titles after clear");
+                // The next fill must be observable even after a read with empty labels.
+                nativeTitle(5,1,1).setText("回填歌曲");nativeTitle(7,0,2).setText("回填歌单");
+            }
+            case 101 -> {
+                button("回填歌曲，山谷计划");button("回填歌单");
+                check(home()==firstPanel && button("完整推荐")==steadyHeader && list.draws==0,"refill rebuilt home or exposed QQ");
+                System.out.println("PASS empty song and playlist labels refilled without a tap or adapter change");
+                firstPanel.scrollTo(0,dp(32));previous=firstPanel.getScrollY();shelf().scrollTo(dp(36),0);shelfX=shelf().getScrollX();
+                var hall=new FrameLayout(c);hall.setBackgroundColor(0xffb1dbd7);hall.setTranslationX(pager.getWidth());pager.addView(hall,-1,-1);
+                list.resetCounters();pager.scrollTo(pager.getWidth()/2,0);
+            }
+            case 102 -> {
+                list.setVisibility(View.VISIBLE);draw();sample(false);
+                check(home()==firstPanel && scratch.getPixel(dp(320),dp(240))==0xffb1dbd7 && list.draws==0,"adjacent page hidden or original exposed");
+                pager.scrollTo(pager.getWidth(),0);
+            }
+            case 103 -> {
+                draw();sample(true);check(HomeRendering.INSTANCE.panel(page)==null && panel()==firstPanel && list.draws==0,"glass used offscreen home");
+                nativeTitle(5,1,1).setText("乐馆返回");pager.scrollTo(pager.getWidth()/3,0);
+            }
+            case 104 -> {
+                draw();sample(false);check(home()==firstPanel && list.draws==0,"original on return");pager.scrollTo(0,0);
+            }
+            case 105 -> {
+                button("乐馆返回，山谷计划");check(firstPanel.getScrollY()==previous && shelf().getScrollX()==shelfX,"lost scroll");
+                System.out.println("PASS category drag and return, adjacent page pixels, glass handoff, retained scroll and fresh data");
+                frame.setTranslationX(-dp(95));draw();
+            }
+            case 106 -> {
+                draw();check(home()==firstPanel && list.draws==0,"translation exposed QQ");
+                button("完整推荐").callOnClick();frame.setTranslationX(0);draw();
+            }
+            case 107 -> {
+                draw();check(home()==firstPanel && list.draws==0,"translation cancelled or stale action");
+                pager.scrollTo(pager.getWidth(),0);draw();feed.close();nativePage();sample(true);
+                System.out.println("PASS translation-only cancellation, blocked action and offscreen teardown");
                 System.exit(0);return;
             }
             default -> throw new AssertionError("unexpected step");

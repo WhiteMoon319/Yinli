@@ -22,11 +22,11 @@ J=build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
 OUT=$(mktemp -d build/lyrics-test-XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/$PKG"
-cp "$K/$PKG/"{ListeningSlot,HomeSource,HomePanel,HomeFeed,HomeRendering,Frost,HostShell,ArtworkRing,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,WordTimeline}*.class "$OUT/$PKG/"
+cp "$K/$PKG/"{SettingsPage,YinliUi,HomeUpdates,ListeningSlot,HomeSource,HomePanel,HomeFeed,HomeRendering,PlayerBars,Frost,HostShell,ArtworkRing,PlayerArtworkKt,ArtworkSource,FavoriteState,ArtworkRetry,PlayerCoverFrame,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,LyricProjection,WordTimeline}*.class "$OUT/$PKG/"
 mkdir -p "$OUT/$PKG/glass"
-cp "$K/$PKG/glass/"{MinibarInk,HostNavigation}*.class "$OUT/$PKG/glass/"
+cp "$K/$PKG/glass/"{MinibarInk,HostNavigation,MinibarAlignment}*.class "$OUT/$PKG/glass/"
 cp "$J/$PKG/"{FakeQrc,NeteaseClient,SuperLyricBridge,Targets,Songs}*.class "$OUT/$PKG/"
-javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/Yinli.java tests/GlassLog.java tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/HomeSmoke.java tests/WindowSmoke.java tests/StageDownloadSmoke.java
+javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/Yinli.java tests/GlassLog.java tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/HomeSmoke.java tests/WindowSmoke.java tests/MinibarSmoke.java tests/StageDownloadSmoke.java
 java -Xmx384m -XX:ActiveProcessorCount=1 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 --lib "$ANDROID_JAR" --output "$OUT/smoke.jar" "$OUT/$PKG/"*.class "$OUT/$PKG/glass/"*.class "$KOTLIN_JAR" libs/SuperLyricApi-4.0.jar
 mv "$OUT/smoke.jar" build/lyrics-smoke.jar
 

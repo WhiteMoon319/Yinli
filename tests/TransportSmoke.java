@@ -24,7 +24,7 @@ final class TransportSmoke {
     private final LinkedBlockingQueue<String> commands = new LinkedBlockingQueue<>();
     private static final long SEEK = ACTION_SEEK_TO | ACTION_PAUSE;
     private final Track song = new Track("fixture", "Display title", "Display artist", "", 90000L,
-            "", null, 0, Collections.emptyList(), "", "Test title", "Test artist");
+            "", null, 0, Collections.emptyList(), "", "Test title", "Test artist", ArtworkSource.SONG);
 
     // Deliberately different names and a non-ordinal reason exercise the discovered
     // members. No IPC, host class loader or service is used by the fixture.
@@ -152,7 +152,7 @@ final class TransportSmoke {
 
     private static Track track(String key, String title) {
         return new Track(key,title,"Test artist","",90000L,"",null,0,
-                Collections.emptyList(),"",title,"Test artist");
+                Collections.emptyList(),"",title,"Test artist",ArtworkSource.SONG);
     }
 
     private void limits(Playback player) throws Exception {
@@ -205,9 +205,36 @@ final class TransportSmoke {
         return state.build();
     }
     private void extras(MediaSession session,HostTransport transport,Method bind) throws Exception {
+        // Reproduce the paused restore: the session advertises an old action while QQ's
+        // per-song interactor returns the current collection state every two seconds.
+        var heart=new FavoriteState();
+        session.setPlaybackState(custom("收藏"));
+        transport.stop();transport.start();bind.invoke(transport,session.getController());
+        var older=transport.sample(song);
+        check(older!=null && !older.getPlaying() && Boolean.FALSE.equals(older.getLiked()),"paused fixture");
+        for(int i=0;i<36;i++) {
+            Boolean direct=i%4==0?Boolean.TRUE:null;
+            check(Boolean.TRUE.equals(heart.resolve(song.getKey(),direct,older.getLiked())),"stale paused action cleared heart");
+        }
+        check(Boolean.TRUE.equals(heart.resolve(song.getKey(),null,null)),"transient read cleared heart");
+        check(!FavoriteState.Companion.canToggle(false,true) && !FavoriteState.Companion.canToggle(true,false),"inverted stale heart");
+        check(FavoriteState.Companion.canToggle(true,true) && FavoriteState.Companion.canToggle(false,false),"valid toggle rejected");
+        System.out.println("PASS paused restore, 36 old notification samples, direct favorite preserved and stale toggle blocked");
         session.setPlaybackState(custom("已收藏","显示桌面歌词"));
         // Rebind synchronously. This fixture has no UI looper dispatching the callback.
         transport.stop();transport.start();bind.invoke(transport,session.getController());
+        var newer=transport.sample(song);
+        check(newer!=null && Boolean.TRUE.equals(newer.getLiked()),"session changed");
+        check(Boolean.FALSE.equals(heart.resolve(song.getKey(),false,newer.getLiked())),"direct removal ignored");
+        for(int i=0;i<12;i++) check(Boolean.FALSE.equals(heart.resolve(song.getKey(),null,true)),"stale red heart after removal");
+        check(heart.resolve("next",null,null)==null,"previous song leaked");
+        check(Boolean.TRUE.equals(heart.resolve("next",null,true)),"session fallback missing");
+        check(Boolean.FALSE.equals(heart.resolve("next",null,false)),"fallback stopped updating");
+        heart.reset();check(heart.resolve(song.getKey(),null,null)==null,"reopen leaked prior state");
+        check(Boolean.TRUE.equals(heart.resolve(song.getKey(),true,false)),"paused reopen");
+        check(heart.resolve("",true,true)==null,"empty track accepted a stale value");
+        check(commands.poll(120,TimeUnit.MILLISECONDS)==null,"reading a heart sent a command");
+        System.out.println("PASS real removal beats stale heart, fallback, song switch, reopen and no write from reads");
         check("显示桌面歌词".equals(transport.desktopLyrics(song)),"desktop action lookup");
         check(transport.send("显示桌面歌词",song,null,null)==SENT,"display lyrics");expect("fixture.1=85");
         check(transport.send("收藏",song,null,true)==SENT,"favorite");expect("fixture.0=84");

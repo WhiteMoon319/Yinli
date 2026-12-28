@@ -83,7 +83,7 @@ internal object HostUi : Application.ActivityLifecycleCallbacks {
         application.registerActivityLifecycleCallbacks(this)
     }
     @JvmStatic fun bind(act: Activity) {
-        if (Yinli.stopped || act.isFinishing || act.isDestroyed || act.javaClass.name !in listOf("$QQ.activity.AppStarterActivity", "$QQ.business.playernew.view.NewPlayerActivity")) return
+        if (Yinli.stopped || act.isFinishing || act.isDestroyed || act.javaClass.name !in listOf("$QQ.activity.AppStarterActivity", "$QQ.business.playernew.view.NewPlayerActivity", GlassNavOverlay.DETAIL_ACTIVITY)) return
         runCatching { pages.getOrPut(act) { Page(act) }.resume() }.onFailure { GlassLog.w("page attach $it") }
     }
     override fun onActivityResumed(act:Activity) {
@@ -99,6 +99,9 @@ internal object HostUi : Application.ActivityLifecycleCallbacks {
     fun applyOptions() {
         pages.values.toList().forEach { runCatching { it.reconfigure() }.onFailure { e -> GlassLog.w("refresh $e") } }
         if (!Yinli.enabled("queue")) { sheet?.close(); sheet = null }
+    }
+    fun applyHomeOptions() {
+        pages.values.toList().forEach { page -> runCatching { page.applyHomeOptions() }.onFailure { GlassLog.w("home settings $it") } }
     }
     fun navigationChanged() { pages.values.forEach { it.homeChanged() } }
     fun returnToHome(act:Activity)=pages[act]?.returnToHome()==true
@@ -142,6 +145,8 @@ internal object HostUi : Application.ActivityLifecycleCallbacks {
 private class Page(private val act: Activity) {
     val root = act.window.decorView
     private val desktop = act.javaClass.name.endsWith(".AppStarterActivity")
+    private val detail=if (act.javaClass.name==GlassNavOverlay.DETAIL_ACTIVITY) GlassNavOverlay.Detail(act) else null
+    private val withMinibar=desktop || detail!=null
     private var edge:GestureNavigation? = null
     private var hiddenNav = false
     private var previousBehavior = 0
@@ -151,7 +156,7 @@ private class Page(private val act: Activity) {
     private var shell:HostShell?=null
     private var home:HomeFeed?=null
     private var configured = false
-    private var bypass = !desktop && HostUi.consumeNative()
+    private var bypass = !withMinibar && HostUi.consumeNative()
     var active = false
         private set
     private fun original(node:View):View? {
@@ -161,12 +166,12 @@ private class Page(private val act: Activity) {
         return child.takeIf { it.isShown && it.width>=content.width*.85f && it.height>=content.height*.8f }
     }
     private val attachPlayer = Runnable {
-        if (active && !desktop && !bypass && !Yinli.stopped && Yinli.enabled("player") && player == null && !act.isFinishing) runCatching {
+        if (active && !withMinibar && !bypass && !Yinli.stopped && Yinli.enabled("player") && player == null && !act.isFinishing) runCatching {
             val native=root.playerPageRoot() ?: return@runCatching
             val controls=native.playerControls() ?: return@runCatching
             if (!controls.play.isShown || !controls.play.isInside(native)) return@runCatching
             val under=original(native) ?: return@runCatching
-            if (Yinli.track.cover==null) root.playerCoverBitmap()?.let { Yinli.nativeCover(it) }
+            if (!Yinli.track.hasArtwork) root.playerCoverBitmap()?.let { Yinli.nativeCover(it) }
             showPlayer(under,NativePlayer(native,controls),null)
         }.onFailure { removePlayer(); GlassLog.e("using QQ player",it) }
     }
@@ -181,12 +186,12 @@ private class Page(private val act: Activity) {
                     Toast.makeText(act,"当前播放模式下无法打开队列",Toast.LENGTH_SHORT).show()
             }
         },{
-            if (desktop) removePlayer()
+            if (withMinibar) removePlayer()
             else if (native?.collapse?.takeIf { native.available(it) }?.performClick()!=true) act.finish()
         },{
-            if (!desktop) bypass=true
+            if (!withMinibar) bypass=true
             removePlayer()
-            if (desktop && opener!=null) root.postOnAnimation {
+            if (withMinibar && opener!=null) root.postOnAnimation {
                 if (!active || shell!=null || act.isFinishing || act.isDestroyed) return@postOnAnimation
                 val destination=swipe?.opener() ?: opener
                 if (destination.isShown && destination.isEnabled) {
@@ -198,22 +203,29 @@ private class Page(private val act: Activity) {
             }
         })
         player=panel
-        decorations?.stop();home?.pause()
+        decorations?.stop();home?.hold()
         shell=HostShell(act,under,panel,::removePlayer) { player?.back() }
         shell?.show()
         panel.resumePanel()
         android.util.Log.i("YinliPlayer","attached desktop=$desktop hostHidden=${under.visibility==View.GONE}")
     }
     private fun openInline(opener:View):Boolean {
-        if (!desktop || !active || !Yinli.enabled("player") || !Yinli.enabled("directPlayer") || Yinli.stopped || Yinli.track.key.isEmpty()) return false
+        if (!withMinibar || !active || !Yinli.enabled("player") || !Yinli.enabled("directPlayer") || Yinli.stopped || Yinli.track.key.isEmpty()) return false
         if (player!=null) return true
-        if (Yinli.track.cover==null) root.minibarCoverBitmap()?.let { Yinli.nativeCover(it) }
+        if (!Yinli.track.hasArtwork) root.minibarCoverBitmap()?.let { Yinli.nativeCover(it) }
         val under=original(opener) ?: return false
         return runCatching { showPlayer(under,null,opener);true }.getOrElse {
             removePlayer();GlassLog.e("inline player",it);false
         }
     }
     fun homeChanged() { home?.navigationChanged() }
+    fun applyHomeOptions() {
+        if (!desktop) return
+        if (!Yinli.enabled("homePanel")) { home?.close();home=null }
+        if (!active) return
+        syncSwipe()
+        if (shell==null) { startHome();homeChanged() }
+    }
     fun returnToHome()=active && shell==null && home?.returnToHome()==true
     private fun startHome() {
         if (!desktop || !active || shell!=null || !Yinli.enabled("homePanel") || Yinli.stopped) return
@@ -238,9 +250,9 @@ private class Page(private val act: Activity) {
         if (active && !Yinli.stopped && (Yinli.enabled("dynamic") || Yinli.enabled("player"))) runCatching {
             // Structurally locate the native artwork; never overwrite a cover we
             // already resolved ourselves (only fills a missing one).
-            if (shell!=null || Yinli.track.cover!=null) return@runCatching
-            val image = if (desktop) root.minibarCoverBitmap() else root.playerCoverBitmap(exclude=player)
-            if (image != null && Yinli.track.cover == null) Yinli.nativeCover(image)
+            if (shell!=null || Yinli.track.hasArtwork) return@runCatching
+            val image = if (withMinibar) root.minibarCoverBitmap() else root.playerCoverBitmap(exclude=player)
+            if (image != null && !Yinli.track.hasArtwork) Yinli.nativeCover(image)
         }
     }
     fun newSong() {
@@ -253,6 +265,7 @@ private class Page(private val act: Activity) {
         if (active) return
         active = true
         if (!configured) reconfigure() else {
+            syncSwipe();detail?.start()
             if (hiddenNav) act.window.insetsController?.hide(WindowInsets.Type.navigationBars())
             if (shell==null) decorations?.start()
             if (player != null) player?.resumePanel() else schedulePlayer()
@@ -261,14 +274,14 @@ private class Page(private val act: Activity) {
     }
     private fun schedulePlayer() {
         startHome()
-        if (!desktop && !bypass && Yinli.enabled("player")) {
+        if (!withMinibar && !bypass && Yinli.enabled("player")) {
             root.postDelayed(attachPlayer, 180); root.postDelayed(attachPlayer, 850); root.postDelayed(attachPlayer, 1750)
         }
     }
     fun pause() {
         active = false
         root.removeCallbacks(coverRead); root.removeCallbacks(attachPlayer)
-        home?.pause();decorations?.stop();player?.pausePanel()
+        home?.hold();decorations?.stop();detail?.pause();player?.pausePanel()
     }
     private fun removePlayer() {
         val p = player ?: return
@@ -285,22 +298,31 @@ private class Page(private val act: Activity) {
             ctl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             ctl.hide(WindowInsets.Type.navigationBars()); hiddenNav = true
         }
-        if (!desktop && Yinli.enabled("player") || desktop && (Yinli.enabled("homePanel") || Yinli.enabled("swipeUp") || (Yinli.enabled("player") && Yinli.enabled("directPlayer")))) {
-            act.window.callback?.let { original ->
-                swipe = MinibarSwipe(original,root,desktop,::openInline,::back,{ home?.cancelShortcut() }) { shell!=null }.also { act.window.callback = it }
-            }
-        }
+        syncSwipe()
+        detail?.start()
         if (desktop) decorations = Decorations(root).also { it.start() }
         schedulePlayer()
         newSong()
     }
+    private fun syncSwipe() {
+        if (!withMinibar && Yinli.enabled("player") || withMinibar && (desktop && Yinli.enabled("homePanel") || Yinli.enabled("swipeUp") || (Yinli.enabled("player") && Yinli.enabled("directPlayer")))) {
+            if (swipe!=null) return
+            act.window.callback?.let { original ->
+                swipe = MinibarSwipe(original,root,withMinibar,::openInline,::back,{ home?.cancelShortcut() }) { shell!=null }.also { act.window.callback = it }
+            }
+        } else removeSwipe()
+    }
+    private fun removeSwipe() {
+        swipe?.let { it.enabled=false; if (act.window.callback===it) act.window.callback=it.native }
+        swipe=null
+    }
     private fun reset() {
         configured=false
         home?.close();home=null
+        detail?.close()
         edge?.close(); edge=null
         root.removeCallbacks(attachPlayer); root.removeCallbacks(coverRead)
-        swipe?.let { it.enabled = false; if (act.window.callback === it) act.window.callback = it.native }
-        swipe = null
+        removeSwipe()
         decorations?.close(); decorations=null
         removePlayer()
         if (hiddenNav) act.window.insetsController?.let { it.systemBarsBehavior = previousBehavior; it.show(WindowInsets.Type.navigationBars()) }
@@ -310,7 +332,7 @@ private class Page(private val act: Activity) {
 }
 
 /** Leave the original dispatch chain intact until a deliberate vertical drag wins. */
-private class MinibarSwipe(val native: Window.Callback, val root: View, val desktop:Boolean,
+private class MinibarSwipe(val native: Window.Callback, val root: View, val withMinibar:Boolean,
                            val openInline:(View)->Boolean, val back:()->Boolean, val cancelShortcut:()->Unit,
                            val showing:()->Boolean) : Window.Callback by native {
     override fun onWindowFocusChanged(hasFocus:Boolean) {
@@ -334,7 +356,7 @@ private class MinibarSwipe(val native: Window.Callback, val root: View, val desk
     private var claimed = false
     private val hit = Rect()
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!enabled || !desktop || Yinli.stopped || showing()) return native.dispatchTouchEvent(event)
+        if (!enabled || !withMinibar || Yinli.stopped || showing()) return native.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             cancelShortcut()
             if (!Yinli.enabled("swipeUp") && !(Yinli.enabled("player") && Yinli.enabled("directPlayer")))

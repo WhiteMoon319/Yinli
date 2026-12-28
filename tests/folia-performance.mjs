@@ -41,9 +41,9 @@ const style=matches.map(m=>new URL(m[1],entry)).find(url=>readFileSync(url,'utf8
 assert.ok(style);
 let now=0;
 globalThis.performance={now:()=>now};
-const log=[];
+const log=[], themes=[];
 globalThis.testMount=(host,track,clock,theme,speed,ready)=>{
-    log.push(['start',track.style,track.lines]);
+    log.push(['start',track.style,track.lines]);themes.push(theme);
     ready();
     return {destroy:()=>log.push(['destroy',track.style]),
         setPaused:paused=>log.push(['paused',paused,clock.get()]),
@@ -83,5 +83,17 @@ stage.stop();
 message({source:null,data:'bad'});
 assert.equal(stage.state,'failed');
 stage.stop();
+const palette={base:'#0c263b',text:'#e9f5ff',sub:'#c3e1fa',light:'#7ac4ff'};
+await stage.load({style:'classic',lines,palette});
+await stage.select('partita');
+for(const theme of themes.slice(-2))assert.deepEqual([theme.backgroundColor,theme.primaryColor,theme.secondaryColor,theme.accentColor],Object.values(palette));
+await stage.load({style:'classic',lines,palette:{...palette,base:'red'}});
+assert.equal(themes.at(-1).backgroundColor,'#101523');
+await stage.load({style:'classic',lines,tone:'ice'});
+assert.equal(themes.at(-1).backgroundColor,'#0c1626');
+await stage.load({style:'classic',lines});
+assert.equal(themes.at(-1).backgroundColor,'#101523');
+stage.stop();
 hooks.deregister();
+console.log('PASS stage palette, style reuse, invalid input, fixed tone and reset');
 console.log('PASS Folia frame limits 60 → 30 → 60 on 120 Hz, cancellation, style reuse, pause, seek and timeline messages');

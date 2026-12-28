@@ -100,10 +100,9 @@ internal class Glyph(ctx:Context,private val idName:String) : View(ctx) {
 }
 
 /** Text layout is rebuilt only when the lyrics or available width changes. Only nearby lines are drawn. */
-internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private val menu:(String)->Unit):View(ctx) {
+internal class LyricsCanvas @JvmOverloads constructor(ctx:Context,private val seek:(Long)->Unit,private val menu:(String)->Unit,private val options:org.json.JSONObject=Yinli.config):View(ctx) {
     var status="正在读取歌词…"
         set(value) { if (field!=value) { field=value;invalidate() } }
-    private val options = Yinli.config
     private val size = options.optInt("lyricSize",24).coerceIn(16,38)
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize=dp(size).toFloat(); typeface=Typeface.create(Typeface.DEFAULT,700,false);color=Color.WHITE
@@ -134,6 +133,28 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
         var hitTop=0f
         var hitBottom=0f
         val clock=WordTimeline(line,edge)
+        // Only an active line needs glyph metrics. Never shape a whole song during a frame.
+        private val glyphs by lazy(LazyThreadSafetyMode.NONE) {
+            val boundaries=LyricProjection.clusters(layout.text.toString())
+            val widths=FloatArray(boundaries.size)
+            for(i in boundaries.indices) widths[i]=max(if(i>0) widths[i-1] else 0f,distance(boundaries[i]))
+            boundaries to widths
+        }
+        fun progress(ms:Long,estimate:Boolean):Float? {
+            val plain=clock.distance(ms)
+            if(layout.text.length !in 1..600)return plain
+            if (plain==null) {
+                if (!estimate || line.end<=line.start) return null
+                val points=glyphs.second
+                return LyricProjection.sweep(points,0,points.lastIndex,(ms-line.start).toFloat()/(line.end-line.start))
+            }
+            val i=clock.sounding(ms)
+            if(i<0 || offsets[i+1]-offsets[i]<=1)return plain
+            val (clusters,widths)=glyphs
+            val start=clusters.binarySearch(offsets[i]);val end=clusters.binarySearch(offsets[i+1])
+            if(start<0 || end<=start)return plain
+            return LyricProjection.sweep(widths,start,end,(ms-clock.start(i)).toFloat()/(clock.end(i)-clock.start(i)))
+        }
         private fun margin(block:StaticLayout,left:Boolean):Float {
             var space=block.width.toFloat()
             for (n in 0 until block.lineCount) {
@@ -326,17 +347,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     fun stop() { removeCallbacks(release); dragging=false; browsing=false; reading=false; scrubbing=false; dragUntil=0L; cueBounds.setEmpty() }
     fun suspendDrawing() { stop();nodes.evictAll() }
     override fun onDetachedFromWindow() { suspendDrawing();super.onDetachedFromWindow() }
-    private fun subText(line:Line):String {
-        val parts=ArrayList<String>(2)
-        val main=line.text.orEmpty().trim()
-        fun add(value:String?) {
-            val text=value?.trim().orEmpty()
-            if (text.isNotEmpty() && text!=main && text !in parts) parts.add(text)
-        }
-        if (options.enabled("trans")) add(line.translation)
-        if (options.enabled("roma")) add(line.phonetic)
-        return parts.joinToString("\n")
-    }
+    private fun subText(line:Line)=LyricProjection.secondary(line,options.enabled("trans"),options.enabled("roma"))
     private fun drawSub(c:Canvas,row:Row,a:Int,shift:Float=0f) {
         val sub=row.sub ?: return
         if (a<=0) return
@@ -356,7 +367,7 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             else -> Typeface.create(Typeface.DEFAULT,700,false)
         }
         paint.letterSpacing=if (poster) .035f else 0f
-        rows=original.asSequence().filter { !it.text.isNullOrBlank() }.sortedBy { it.start }.mapIndexed { index,line ->
+        rows=LyricProjection.rows(original).mapIndexed { index,line ->
             val text=line.text.orEmpty().trimEnd()
             val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,width-dp(28)).setAlignment(alignment(index)).setIncludePad(false).setLineSpacing(dp(4).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
             val secondary=subText(line)
@@ -372,16 +383,14 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
             }
             indices[tokens.size]=text.length
             val row=Row(line,layout,sub,y,indices,total);y+=total+gap;row
-        }.toList()
+        }
         active=-1;previous=-1
     }
     fun update(lines:List<Line>,ms:Long,playing:Boolean) {
         pos=ms
         if (visibility!=VISIBLE || width<=0) return
         if (lines !== original || width!=lastWidth) { original=lines;layoutRows() }
-        var lo=0;var hi=rows.size
-        while (lo<hi) { val m=(lo+hi) ushr 1; if (rows[m].line.start<=pos) lo=m+1 else hi=m }
-        val index=(lo-1).coerceAtLeast(0)
+        val index=LyricProjection.index(rows.size,pos) { rows[it].line.start }.coerceAtLeast(0)
         if (active!=index) {
             previous=if (!browsing && initialized && abs(index-active)==1 && abs(ms-previousPos)<900) active else -1
             oldExtra=if (previous>=0) extra else 0f
@@ -417,8 +426,8 @@ internal class LyricsCanvas(ctx:Context,private val seek:(Long)->Unit,private va
     }
     private fun current(c:Canvas,row:Row,amount:Float) {
         val layout=row.layout
-        val position=row.clock.distance(pos)
-        if (position==null || !options.enabled("word")) {
+        val position=if(options.enabled("word")) row.progress(pos,motion>0f && options.enabled("fake")) else null
+        if (position==null) {
             paint.color=alpha(highlight,(170f+85f*amount).toInt());layout.draw(c);drawSub(c,row,(160f+52f*amount).toInt());return
         }
         val softness=(paint.textSize*.88f).coerceAtLeast(4f)

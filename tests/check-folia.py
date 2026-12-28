@@ -11,7 +11,9 @@ assets = repo/'build/folia/runtime'
 main = repo/'src/main/kotlin/io/github/whitemoon319/yinli'
 folia = repo/'folia'
 inputs = json.loads((folia/'upstream.json').read_text())['files']
-modes = (folia/'src/types/visualizerModes.ts').read_text().split('BUILTIN_VISUALIZER_MODES = [')[1].split(']')[0]
+sys.path.insert(0,str(folia/'tools'))
+from upstream import local
+modes = (folia/'vendor/src/types/visualizerModes.ts').read_text().split('BUILTIN_VISUALIZER_MODES = [')[1].split(']')[0]
 expected = set(re.findall(r"'([a-z]+)'", modes))
 android = re.findall(r'\("([a-z-]+)", "Folia · [^"]+", "[^"]+", "([a-z]+)"\)',(main/'LyricScene.kt').read_text())
 assert len(set(key for key, _ in android)) == len(android) == len(expected) == 19
@@ -20,9 +22,14 @@ assert {style for _,style in android} == expected
 js = (folia/'tools/styles.ts').read_text()+'\n'+(folia/'tools/stage.ts').read_text()
 assert set(re.findall(r"^  ([a-z]+):\(\)=>import",js,re.M)) | set(re.findall(r"style==='([a-z]+)'",js)) == expected
 with ZipFile(assets.parent/'Yinli-source.zip') as archive:
+    paths=archive.namelist()
+    assert len(paths)==len(set(paths)) and all('..' not in Path(n).parts and not Path(n).is_absolute() for n in paths)
+    assert not any(n.startswith(('folia/src/','folia/dev/','folia/tools/node_modules/','build/','.git/')) for n in paths)
+    for n in ['folia/SOURCES.md','folia/package.json','folia/tools/upstream.py','folia/tools/backgrounds.ts','folia/tools/package-lock.json','tests/folia-browser.js','docs/folia-memory.csv']:
+        assert n in paths,n
     for name, sha in inputs.items():
-        data=archive.read('folia/'+name)
-        assert data==(folia/name).read_bytes(), name
+        data=archive.read(local(name).relative_to(repo).as_posix())
+        assert data==local(name).read_bytes(), name
         assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==sha,name
     for name in archive.namelist():
         assert (repo/name).read_bytes()==archive.read(name),name
@@ -45,7 +52,7 @@ assert seen=={file.name for file in assets.glob('*.js')}
 scripts=[(assets/name).read_text() for name in seen]
 media={m for blob in scripts for m in re.findall(r'\./(media-[A-Z0-9]{8}\.(?:png|fpx))',blob)}
 assert media and media=={file.name for file in assets.glob('media-*')}
-originals=[folia/name for name in inputs if name.startswith('src/components/visualizer/') and name.endswith(('.png','.fpx'))]
+originals=[local(name) for name in inputs if name.startswith('src/components/visualizer/') and name.endswith(('.png','.fpx'))]
 assert {hashlib.sha256((assets/name).read_bytes()).digest() for name in media}=={hashlib.sha256(p.read_bytes()).digest() for p in originals}
 assert any('nebbia-strokes.bin' in blob for blob in scripts)
 spec=(main/'FoliaPackSpec.kt').read_text()
@@ -60,5 +67,6 @@ with ZipFile(pack) as z:
 if len(sys.argv)>1:
     with ZipFile(sys.argv[1]) as apk:
         assert not any(n.startswith('assets/folia/') or n.endswith('source.zip') or n.endswith(pack.name) for n in apk.namelist())
+        assert sha.encode() in apk.read('classes.dex') and pack.name.encode() in apk.read('classes.dex')
         for n in ['LICENSE','NOTICE.txt']: assert apk.read('assets/legal/'+n)==(folia/n).read_bytes()
 print('PASS',len(expected),'styles,',len(seen),'JS modules,',len(media),'media files,',len(inputs),'Folia files, local source archive', 'and APK' if len(sys.argv)>1 else '')

@@ -35,6 +35,12 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private var commandPending=false
     @Volatile private var uiSession=0
     private var wide=false
+    private val bars=PlayerBars()
+    private fun syncBars(refocus:Boolean=false) {
+        if (!active || !isAttachedToWindow || width<=0 || height<=0) return
+        val fullscreen=wide && !act.isInMultiWindowMode && !act.isInPictureInPictureMode
+        bars.update(act.window.insetsController,rootWindowInsets,fullscreen,options.enabled("immersive"),refocus)
+    }
     private var fullLyrics=false
     private var allowStage=true
     private val fullButton=Glyph(act,"全屏").apply { visibility=GONE;contentDescription="全屏歌词" }
@@ -46,7 +52,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private val wash = View(act)
     private val body = PlayerLayout(act)
     private val header = LinearLayout(act).apply { gravity=Gravity.CENTER_VERTICAL }
-    private val stage = FrameLayout(act).apply { clipChildren=false;clipToPadding=false }
+    private val artworkRetry=ArtworkRetry()
     private val details=LinearLayout(act).apply { gravity=Gravity.CENTER_VERTICAL;setPadding(dp(10),0,dp(3),0) }
     private val mini = LinearLayout(act).apply { gravity=Gravity.CENTER_VERTICAL;visibility=GONE }
     private val miniCover=ImageView(act).apply { scaleType=ImageView.ScaleType.CENTER_CROP;outlineProvider=rounded(dp(11).toFloat());clipToOutline=true;contentDescription="返回封面" }
@@ -54,6 +60,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private val miniArtist=label("",13,175)
     private val miniLike=Glyph(act,"收藏")
     private val selectedActions=options.order("actions",actionNames.joinToString(",")).filter { it in actionNames }.ifEmpty { actionNames }
+    private val favoriteState=FavoriteState()
     private var likedNow:Boolean?=null
     private var readLikeAt=0L
     private var startX=0f
@@ -71,6 +78,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         scaleType=ImageView.ScaleType.CENTER_CROP; elevation=dp(12).toFloat(); outlineProvider=rounded(dp(21).toFloat()); clipToOutline=true
         setBackgroundColor(0x26ffffff); contentDescription="封面，轻点查看歌词"; isClickable=true
     }
+    private val stage=PlayerCoverFrame(act,artwork)
     private val info = LinearLayout(act).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,dp(4),0) }
     private val title = label("",24,255,true)
     private val artist = label("",16,184)
@@ -132,6 +140,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private fun scene() {
         val stageOnly=wide && lyricPane.stageOnly
         val full=wide && (stageOnly || fullLyrics)
+        stage.landscape=wide
         body.display(wide,lyrics,fullLyrics,stageOnly)
         floating.visibility=if (full) VISIBLE else GONE
         // Both Folia renderers paint an opaque scene. Stop the full-size blur behind it.
@@ -141,10 +150,11 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     }
     private fun updateLayout() {
         val pad=rootWindowInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        val left=dp(19)+(pad?.left ?: 0)
-        val right=dp(19)+(pad?.right ?: 0)
+        val left=dp(YinliUi.margin)+(pad?.left ?: 0)
+        val right=dp(YinliUi.margin)+(pad?.right ?: 0)
         val wasWide=wide
         wide=width>height && width-left-right>=dp(300)
+        syncBars()
         if (wasWide!=wide) {
             allowStage=true;fullLyrics=false
             stage.animate().cancel();stage.alpha=1f;stage.translationX=0f
@@ -162,7 +172,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         mini.visibility=if (lyrics && !wide) VISIBLE else GONE
         mode.visibility=if (mini.visibility==VISIBLE) GONE else VISIBLE
         fullButton.visibility=if (wide) VISIBLE else GONE
-        card.background=if (lyrics && !wide) null else glass(32,0x2effffff,0x46ffffff)
+        card.background=if (lyrics && !wide) null else glass(YinliUi.playerRadius,0x2effffff,0x46ffffff)
         val x=dp(if (compact) 5 else 13);val y=dp(if (compact) 1 else 10)
         card.setPadding(x,y,x,y)
         row.layoutParams=row.layoutParams.apply { height=dp(if (wide) 54 else if (lyrics) 62 else 78) }
@@ -178,6 +188,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     }
     override fun onLayout(changed:Boolean,left:Int,top:Int,right:Int,bottom:Int) {
         super.onLayout(changed,left,top,right,bottom)
+        if (!lyricPane.stageOnly) lyricPane.subtitleInset(0)
         if (floating.visibility==VISIBLE) {
             val lp=floating.layoutParams as LayoutParams
             floating.fit(width-lp.leftMargin-lp.rightMargin,height-lp.topMargin-lp.bottomMargin)
@@ -218,11 +229,16 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private fun toast(text:String) = Toast.makeText(act,text,Toast.LENGTH_SHORT).show()
     private fun action(block:()->Unit) { runCatching(block).onFailure { GlassLog.w("player action $it"); toast("当前版本暂不支持该操作") } }
     init {
-        isClickable=true; setBackgroundColor(0xff0f141a.toInt())
+        isClickable=true; setBackgroundColor(YinliUi.page(true))
         addView(backdrop,-1,-1); addView(wash,-1,-1); addView(body,-1,-1)
         addView(floating,LayoutParams(-2,-2,Gravity.LEFT or Gravity.TOP))
         body.header=header;body.stage=stage;body.lyrics=lyricPane;body.details=details;body.controls=card
         lyricPane.onStageChanged=::scene
+        floating.onPosition={
+            val safe=body.paddingBottom+dp(4)
+            val gap=height-floating.y.toInt()+dp(4)
+            lyricPane.subtitleInset(if (lyricPane.stageOnly && gap in 1..height/2) maxOf(safe,gap) else safe)
+        }
         body.item(header,-1,dp(62))
         header.item(Glyph(act,"收起").apply { setOnClickListener { back() } },dp(43),dp(46))
         header.item(mode,0,-1,1f)
@@ -275,19 +291,14 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             }
         },dp(43),dp(46))
         body.item(stage,-1,0,1f)
-        stage.addView(label("♫",72,120,true).apply { gravity=Gravity.CENTER },-1,-1)
-        stage.addView(artwork,LayoutParams(0,0,Gravity.CENTER))
+        stage.addView(label("♫",72,120,true).apply { gravity=Gravity.CENTER },0,LayoutParams(-1,-1))
         body.item(lyricPane,-1,0,1f)
-        stage.addOnLayoutChangeListener { v,_,_,_,_,_,_,_,_ ->
-            val side = (minOf(v.width-dp(26),v.height-dp(if (wide) 8 else 34))).coerceAtLeast(0)
-            if (side != artwork.layoutParams.width) artwork.layoutParams = LayoutParams(side,side,Gravity.CENTER)
-        }
         body.item(details,-1,dp(103)); details.item(info,0,-1,1f)
         info.item(title,-1,-2);artist.setPadding(0,dp(6),0,0);info.item(artist,-1,-2)
         hint.setPadding(0,dp(6),0,0);info.item(hint,-1,-2)
         info.setOnLongClickListener { action { editSong() };true }
         if ("收藏" in selectedActions) { details.item(favorite,dp(51),dp(56));favorite.setOnClickListener { invoke("收藏") } }
-        body.item(card,-1,-2); card.background=glass(32,0x2effffff,0x46ffffff)
+        body.item(card,-1,-2); card.background=glass(YinliUi.playerRadius,0x2effffff,0x46ffffff)
         card.item(seek,-1,dp(32))
         val times = LinearLayout(act).apply { setPadding(dp(8),0,dp(8),0); gravity=Gravity.CENTER_VERTICAL }
         times.item(leading,dp(62),-2); times.item(tip,0,-1,1f); tip.gravity=Gravity.CENTER
@@ -319,11 +330,16 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             override fun onDoubleTap(e:MotionEvent):Boolean {
                 if (options.enabled("doubleLike")) {
                     val key=song.key
+                    val epoch=uiSession
+                    if (key.isEmpty() || !active || worker.isShutdown || commandPending) return true
                     worker.execute {
                         val value=Yinli.wasLiked(key)
-                        post { if (active && song.key==key) when(value) {
-                            true -> { updateLike(true); toast("已收藏") }
-                            false -> invoke("收藏")
+                        post { if (active && epoch==uiSession && song.key==key && Yinli.track.key==key) when(value) {
+                            true -> { updateLike(favoriteState.resolve(key,true,null)); toast("已收藏") }
+                            false -> {
+                                updateLike(favoriteState.resolve(key,false,null))
+                                invoke("收藏")
+                            }
                             null -> toast("无法确认收藏状态，请使用收藏按钮")
                         } }
                     }
@@ -394,15 +410,6 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             view.contentDescription=when(on) { true -> "已收藏，点按取消收藏";false -> "未收藏，点按收藏";null -> "正在读取收藏状态" }
         }
     }
-    private fun checkLike(now:Long) {
-        val key=song.key
-        if (key.isEmpty() || now < readLikeAt || worker.isShutdown) return
-        readLikeAt=now+if (likedNow==null) 650 else 2000
-        worker.execute {
-            val value=Yinli.wasLiked(key)
-            post { if (active && key==song.key && value!=null && value!=likedNow) updateLike(value) }
-        }
-    }
     private fun menu(title:String,names:List<String>,select:(Int)->Unit) {
         if (!active || act.isFinishing || act.isDestroyed) return
         sheet?.dismiss()
@@ -441,7 +448,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     }
     override fun onWindowFocusChanged(hasWindowFocus:Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (hasWindowFocus) modeCheck=0L
+        if (hasWindowFocus) { modeCheck=0L;syncBars(refocus=true) }
     }
     private fun nativeRepeat() {
         menu("在 QQ 音乐播放页长按循环按钮设置次数",listOf("打开原生播放页")) { nativePage() }
@@ -526,7 +533,10 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         worker.execute {
             transport.discover(SystemClock.uptimeMillis())
             if (epoch!=uiSession || !active) return@execute
-            val result=if (repeat!=null) remote.setRepeats(repeat.first,repeat.second) { active && epoch==uiSession }
+            // A stale heart must never invert the requested action, including double-tap to like.
+            val freshLike=if (name=="收藏") Yinli.wasLiked(track.key) else null
+            val result=if (name=="收藏" && !FavoriteState.canToggle(liked,freshLike)) HostTransport.Result.STALE
+            else if (repeat!=null) remote.setRepeats(repeat.first,repeat.second) { active && epoch==uiSession }
             else if (item!=null) remote.select(transport,track,item)
             else if (name=="循环") remote.changeMode(track.key).let {
                 if (it==HostTransport.Result.UNAVAILABLE) transport.send(name,track) else it
@@ -537,7 +547,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 if (!active || track.key!=song.key || song.key!=Yinli.track.key) return@post
                 action {
                     when(result) {
-                        HostTransport.Result.STALE -> { modeCheck=0L;Yinli.requestCurrent();toast("播放状态已变，请刷新后重试");return@action }
+                        HostTransport.Result.STALE -> { readLikeAt=0L;readAt=0L;modeCheck=0L;Yinli.requestCurrent();toast("播放状态已变，请刷新后重试");return@action }
                         HostTransport.Result.UNCERTAIN -> { readAt=0;toast("未收到播放服务确认");return@action }
                         HostTransport.Result.NEED_NATIVE_SEEK -> { offerNativeSeek();return@action }
                         HostTransport.Result.UNAVAILABLE -> if (repeat!=null) { nativeRepeat();return@action }
@@ -778,15 +788,15 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         if (changed) {
             sheet?.dismiss()
             duration=song.duration; current=0; lastPos=-1;lastClock=0;rate=1f;correction=0f; samples=0; readAt=0; previousSecond=-1; waitSeek=0
-            readLikeAt=0L;updateLike(null)
+            favoriteState.reset();readLikeAt=0L;updateLike(null)
             modeCheck=0L
             if ((currentMode?.limit ?: 0)>0) setMode(PlaybackMode.resolve("",null,null,null))
         }
         if (changedArt) {
             val bmp=song.cover?.takeUnless { it.isRecycled }
             artwork.setImageBitmap(bmp); backdrop.setImageBitmap(bmp); miniCover.setImageBitmap(bmp)
-            if (bmp!=null) GlassLog.i("player artwork ${bmp.width}×${bmp.height}")
-            val accent=if (options.enabled("dynamic")) song.accent else 0xff41c7aa.toInt()
+            if (bmp!=null) GlassLog.i("player artwork ${bmp.width}×${bmp.height} source=${song.artSource}")
+            val accent=if (options.enabled("dynamic")) song.accent else YinliUi.accent(true)
             words.setAccent(accent)
             val dark=mix(accent,0xff0c0e16.toInt(),.68f)
             wash.background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(alpha(dark,157),alpha(dark,185),0xf90d111a.toInt()))
@@ -805,6 +815,10 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         inFlight=true; readAt=now+if (options.enabled("eco")) 850 else 480
         val key=song.key
         val snapshot=song
+        val queryLike=key.isNotEmpty() && now>=readLikeAt
+        if (queryLike) readLikeAt=now+if (likedNow==null) 650L else 2000L
+        val retryArtwork=artworkRetry.due(snapshot,now)
+        if (retryArtwork) Yinli.requestArtwork(key)
         val epoch=uiSession
         val needDuration=duration<=0
         val bar=nativeSeek
@@ -812,7 +826,9 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         worker.execute {
             transport.discover(now)
             val session=transport.sample(snapshot)
-            if (snapshot.cover==null) runCatching { transport.supplyCover(snapshot) }
+            // Resolve the heart once per sample. The session action can lag after a paused restore.
+            val directLike=if (queryLike) Yinli.wasLiked(key) else null
+            if (snapshot.acceptsArtwork(ArtworkSource.SESSION)) runCatching { transport.supplyCover(snapshot,retryArtwork) }
             val reading=runCatching { remote.position(needDuration) }.getOrNull()
             val speed=if (samples++ % 6==0) runCatching { remote.speed() }.getOrNull() else null
             val stamp=SystemClock.uptimeMillis()
@@ -825,7 +841,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 if (speed!=null && speed in .25f..4f) rate=speed else if (reading==null && session!=null) rate=session.speed
                 val wasPlaying=playing
                 playing=session?.playing ?: (lastPos>=0 && value!=lastPos)
-                if (session?.liked!=null && session.liked!=likedNow) updateLike(session.liked)
+                val liked=favoriteState.resolve(key,directLike,session?.liked)
+                if (liked!=likedNow) updateLike(liked)
                 if (playing!=wasPlaying || lastPos<0) {
                     playingButton.setStatus(playing);floating.play.setStatus(playing)
                 }
@@ -844,7 +861,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             if (!active || !isAttachedToWindow || Yinli.stopped) return
             try {
                 val now=SystemClock.uptimeMillis()
-                refresh(); sync(now); checkLike(now); checkMode(now)
+                refresh(); sync(now); checkMode(now)
                 if (playing && lastPos>=0 && now-lastTick<1700 && lastClock>0) {
                     val elapsed=(now-lastClock).coerceIn(0L,240L)
                     val adjust=(correction*(elapsed/310f)).coerceIn(-.22f*elapsed,.22f*elapsed)
@@ -877,12 +894,14 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         if (active || worker.isShutdown) return
         // A resumed panel may have missed a track change or a seek. Never project the old clock.
         active=true;readAt=0;readLikeAt=0;modeCheck=0;lastClock=0;lastPos=-1;correction=0f
+        artworkRetry.reset()
         Yinli.requestCurrent()
         transport.start()
         if (lastOrientation==null) orient(options.optInt("playerOrientation"))
+        syncBars(refocus=true)
         requestApplyInsets(); post(tick)
     }
-    fun pausePanel() { uiSession++;commandPending=false;active=false; transport.stop(); removeCallbacks(holdSeek); removeCallbacks(tick);words.stop();lyricPane.reset() }
+    fun pausePanel() { uiSession++;commandPending=false;active=false;bars.close();transport.stop(); removeCallbacks(holdSeek); removeCallbacks(tick);words.stop();lyricPane.reset() }
     override fun onDetachedFromWindow() {
         lyricPane.onStageChanged=null;pausePanel();lyricPane.dispose();sheet?.dismiss();sheet=null;worker.shutdownNow()
         priorOrientation?.let { old -> runCatching {

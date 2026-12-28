@@ -14,7 +14,10 @@ import java.util.concurrent.Executors
 import java.util.zip.ZipFile
 import javax.net.ssl.HttpsURLConnection
 
-internal const val stageRelease = "https://github.com/WhiteMoon319/Yinli/releases/download/v2.3/"
+// Set the tag only when matching assets have been published. Dev builds import the signed spec's ZIP.
+internal const val stageTag = "v2.4"
+internal const val stageRelease = "https://github.com/WhiteMoon319/Yinli/releases/download/$stageTag/"
+internal const val foliaSource = "https://github.com/chthollyphile/folia-major/tree/54040f9426840de18c9a64cc859864bccc552a27/src/components/visualizer"
 
 /** A single content-addressed zip per release. Nothing from the network is extracted or
  * passed to the WebView until the entire archive matches the digest built into this module. */

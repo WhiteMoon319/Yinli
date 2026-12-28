@@ -77,13 +77,18 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
         }
     }
 
-    fun supplyCover(song:Track) {
+    // An unchanged placeholder must not trigger image copies on every playback sample.
+    private var checkedArtwork=java.lang.ref.WeakReference<MediaMetadata>(null)
+    fun supplyCover(song:Track, retry:Boolean) {
         val c=current ?: return
-        if (song.cover!=null || !matches(c,song)) return
-        val image=metadata?.description?.iconBitmap ?: return
+        val source=metadata ?: return
+        if (!song.acceptsArtwork(ArtworkSource.SESSION) || !matches(c,song) || source!==metadata) return
+        if (!retry && checkedArtwork.get()===source) return
+        checkedArtwork=java.lang.ref.WeakReference(source)
+        val image=source.artworkCandidate() ?: return
         main.post {
-            if (active && c===current && Yinli.track.key==song.key && Yinli.track.cover==null && !image.isRecycled)
-                Yinli.nativeCover(image)
+            if (active && c===current && source===metadata && Yinli.track.key==song.key && Yinli.track.acceptsArtwork(ArtworkSource.SESSION) && !image.isRecycled)
+                Yinli.nativeCover(image,ArtworkSource.SESSION)
         }
     }
     private fun matches(c: MediaController, song: Track, fresh:Boolean=false): Boolean {

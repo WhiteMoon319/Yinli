@@ -13,20 +13,27 @@ function log(...fields) {
   const seconds = Math.floor((performance.now() - start) / 1000);
   output.textContent += `${seconds}s ${fields.join(' ')}\n`;
 }
+// Native fixture colours from LyricsSmoke's two synthetic album covers.
+const blue = {base:'#0c263b',text:'#e9f5ff',sub:'#c3e1fa',light:'#7ac4ff'};
+const warm = {base:'#3c1d1a',text:'#fff0ef',sub:'#fad5d2',light:'#ffa79f'};
 function fixture(style, index) {
   const lines = Array.from({length: 120}, (_, i) => {
     const text = `测试行 ${i + 1}`;
     const startTime = i * 2, endTime = startTime + 1.9;
     return {id: String(i), fullText: text, startTime, endTime, sentenceTimed: true,
+            translation:`Translation ${i}`,romanization:`Phonetic ${i}`,
             words: [{text, startTime, endTime}]};
   });
-  return {style, seed: `trial${index}`, title: `Test ${index}`, artist: 'Test', duration: 240, lines};
+  const art=document.createElement('canvas');art.width=art.height=180;
+  const g=art.getContext('2d');g.fillStyle='#25446a';g.fillRect(0,0,180,180);
+  g.fillStyle='#f1a565';g.fillRect(40,50,70,70);
+  return {style, palette:index%2?warm:blue, background:'auto',coverUrl:art.toDataURL(),seed: `trial${index}`, title: `Test ${index}`, artist: 'Test', duration: 240, lines};
 }
 let frame, api;
 function release() {
   if (api) {
     api.stop();
-    if (api.state !== 'idle' || frame.contentDocument.getElementById('stage').childNodes.length) {
+    if (api.state !== 'idle' || frame.contentDocument.querySelector('#stage > *,#backdrop > *') || frame.contentDocument.getElementById('captions').textContent) {
       throw Error('The old stage still has content');
     }
   }
@@ -57,9 +64,30 @@ async function ready() {
   if (!host.children.length || !host.clientWidth || !host.clientHeight) throw Error('Empty stage');
   return `${Math.round(performance.now() - begin)}ms ${host.clientWidth}x${host.clientHeight}`;
 }
+async function paletteTest() {
+  await fresh();
+  api.clock(7400,0);
+  for (const [colors, expected] of [[blue,'rgb(12, 38, 59)'], [warm,'rgb(60, 29, 26)'], [undefined,'rgb(16, 21, 35)']]) {
+    const input = {...fixture('classic', 0), palette:colors, background:'solid'};
+    if (!colors) delete input.coverUrl;
+    await api.load(input);
+    await ready();
+    const doc=frame.contentDocument;
+    if (frame.contentWindow.getComputedStyle(doc.body).backgroundColor!==expected || doc.getElementById('backdrop').childElementCount) throw Error('stale or wrong cover theme');
+  }
+  const missing={...fixture('classic',0),background:'monet'};
+  delete missing.coverUrl;
+  delete missing.palette;
+  await api.load(missing);await ready();
+  for (let i=0;i<50 && !frame.contentDocument.getElementById('backdrop').childElementCount;i++) await wait(60);
+  if (frame.contentDocument.getElementById('backdrop').dataset.mode!=='fluid') throw Error('missing cover fallback');
+  release();
+  log('Checked warm, cool and missing artwork');
+}
 async function run() {
   let failures = 0;
   log('Starting');
+  await paletteTest();
   for (const [i, style] of modes.entries()) {
     try {
       const reload = !api || i % 4 === 0 || i >= 16;
@@ -68,8 +96,23 @@ async function run() {
       if (reload) void api.load(fixture(style, i));
       else void api.select(style);
       const stats = await ready();
+      api.inset(54);
       api.clock(3800, 0); await wait(200);
-      api.clock(7200, 0); await wait(230);
+      api.clock(7200, 0); await wait(350);
+      const doc=frame.contentDocument;
+      if (style==='classic' || style==='cappella') {
+        const subs=Array.from(doc.querySelectorAll('[data-subtitle-track]')).map(node=>node.textContent);
+        if (!subs.includes('Phonetic 3') || !subs.includes('Translation 3')) throw Error('missing secondary rows '+JSON.stringify(subs));
+      }
+      if (style==='partita') {
+        await wait(350);
+        const visible=[...doc.querySelectorAll('#stage .inline-flex[dir]')].find(el=>
+          el.textContent.includes('4') && parseFloat(frame.contentWindow.getComputedStyle(el).opacity)>.2);
+        if (!visible) throw Error('hidden Partita after paused seek');
+      }
+      if (['lumiere','sonnet','nebbia'].includes(style) && !frame.contentDocument.getElementById('captions').textContent.includes('Phonetic 3\nTranslation 3')) throw Error('paused caption seek');
+      if(style==='monet' && !frame.contentDocument.querySelector('[data-monet-portrait-image]')?.getBoundingClientRect().width) throw Error('hidden cover');
+      api.inset(12);
       frame.width = '376'; frame.height = '192';
       api.clock(7200, 1); await wait(450);
       checkState();

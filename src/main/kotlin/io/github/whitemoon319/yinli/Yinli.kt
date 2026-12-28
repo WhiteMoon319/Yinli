@@ -27,7 +27,8 @@ import kotlin.math.max
 internal data class Track(val key: String = "", val title: String = "", val artist: String = "", val album: String = "",
                           val duration: Long = 0, val audio: String = "", val cover: Bitmap? = null,
                           val accent: Int = 0xff36c69b.toInt(), val lines: List<Line> = emptyList(), val lyricsStatus: String = "正在读取歌词…",
-                          val hostTitle: String = title, val hostArtist: String = artist)
+                          val hostTitle: String = title, val hostArtist: String = artist,
+                          val artSource: ArtworkSource = ArtworkSource.SONG)
 
 /** One instance per QQ Music process. The settings app owns edits, QQ Music owns its own cache. */
 internal object Yinli {
@@ -69,7 +70,7 @@ internal object Yinli {
     }
     fun wasLiked(id:String):Boolean? = runCatching {
         val song=songRef ?: return null
-        if (id!=activeId || id.isEmpty()) return null
+        if (id!=activeId || id.isEmpty() || identify(song)!=id) return null
         if (targets?.likeInteractorClass==null) return null
         val (instance,method)=likeQuery
         val value=method.invoke(instance,song) as Boolean
@@ -275,6 +276,7 @@ internal object Yinli {
         val newer = json(raw)
         val old = config
         if (connected && old.toString() == newer.toString()) return
+        val homeOnly=connected && homeOptionsOnly(old,newer)
         val displayOnly=connected && SongOverrides.onlyDisplayChanged(old,newer)
         if (!connected) recentReport=""
         connected = true
@@ -285,7 +287,8 @@ internal object Yinli {
         }
         val pref = c.getSharedPreferences("yinli_storage", Context.MODE_PRIVATE)
         val clear = newer.optLong("clear")
-        if (clear > pref.getLong("cleared", 0)) {
+        val cleared=clear > pref.getLong("cleared", 0)
+        if (cleared) {
             for (dir in listOf("lyrics", "art")) File(c.filesDir, "yinli/$dir").deleteRecursively()
             File(c.cacheDir, "yinli_cover").deleteRecursively()
             pref.edit().putLong("cleared", clear).apply()
@@ -306,6 +309,10 @@ internal object Yinli {
         }
         config = newer
         ready = true
+        if (homeOnly) {
+            if (primary) main.post { if (!stopped) { style=config;HostUi.applyHomeOptions() } }
+            return
+        }
         CoverInjector.reset()
         val coverChanged = newer.optLong("cover.$activeId") != old.optLong("cover.$activeId") || newer.enabled("covers") != old.enabled("covers")
         // A title, artist, album or offset edit refreshes the track in place. Rebuilding
@@ -316,7 +323,7 @@ internal object Yinli {
         if (!enabled("network")) currentJob?.cancel(true)
         if (primary) {
             if (coverChanged) main.post { MinibarCoverInjector.reloadCurrent() }
-            songRef?.let { loadTrack(it, true) }
+            songRef?.let { loadTrack(it, true,coverChanged || cleared || newer.enabled("offline")!=old.enabled("offline")) }
         }
         GlassLog.i("settings connected main=$primary entries=${newer.length()}")
         repeatReport()
@@ -353,7 +360,7 @@ internal object Yinli {
             }
         }
     }
-    private fun loadTrack(song: Any, force: Boolean) {
+    private fun loadTrack(song: Any, force: Boolean, invalidateArt:Boolean=false) {
         val c = context ?: return
         val id = identify(song)
         if (!force && id == activeId && track.key == id && track.title.isNotBlank() && json(lastInfo).txt("title")==Songs.title(song)) return
@@ -372,10 +379,9 @@ internal object Yinli {
             lastInfo = info.put("audio",audio).toString()
             report("song",lastInfo)
         }
-        val existing = if (!force && track.key == id) track else Track()
         val art = (overrideFile(id) ?: c.record("art", id).takeIf { enabled("covers") && enabled("offline") && it.isFile })?.let { decode(it) }
             ?: if (file != null && enabled("covers")) CoverInjector.coverUrlFor(song)?.takeIf { it.startsWith("file://") }?.let { decode(File(it.removePrefix("file://"))) } else null
-        val raw = art ?: runCatching { MinibarCoverInjector.rawBitmap(song) }.getOrNull()
+        val raw = art?.takeIf { it.hasArtPixels() } ?: cachedArtwork(song,id)
         var doc = document(id)?.takeUnless { it.txt("source") == "本地" && !enabled("local") }
         if (!config.has("manual.$id") && enabled("local") && file != null) {
             LyricResolver.localOnly(song)?.let { text ->
@@ -392,9 +398,15 @@ internal object Yinli {
         val state = if (lines.isEmpty()) "正在读取歌词…" else sourceText(id,doc!!,lines.size)
         reportState(id,state)
         val updated = Track(id, config.txt("title.$id", info.txt("title")), config.txt("artist.$id", info.txt("artist")),
-            config.txt("album.$id", info.txt("album")), info.optLong("duration"), audio, raw ?: existing.cover,
-            raw?.let(::color) ?: existing.accent, lines,state,info.txt("title"),info.txt("artist"))
-        main.post { if (!stopped && activeId == id) { track = updated; HostUi.trackChanged() } }
+            config.txt("album.$id", info.txt("album")), info.optLong("duration"), audio, raw,
+            raw?.let(::color) ?: 0xff36c69b.toInt(), lines,state,info.txt("title"),info.txt("artist"))
+        main.post {
+            if (!stopped && activeId == id) {
+                // A late image may have arrived after this store read started.
+                track=updated.keepArtwork(track,invalidateArt)
+                HostUi.trackChanged()
+            }
+        }
         if (lines.isEmpty() && ready) {
             main.removeCallbacks(checkCurrent)
             main.postDelayed(checkCurrent,1250L)
@@ -499,24 +511,54 @@ internal object Yinli {
         return file?.let { "file://${it.path}" }
     }
     private fun hasOverrides() = config.keys().asSequence().any { it.startsWith("cover.") }
-    fun nativeCover(b: Bitmap) {
-        val id = track.key
-        if (id.isBlank() || b.isRecycled || track.cover === b || config.has("cover.$id")) return
-        if (!enabled("dynamic") && !enabled("player")) return
-        val bmp = runCatching { if (b.config == Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888, false) else b }.getOrNull() ?: return
+    private fun wantsArt(id:String,source:ArtworkSource):Boolean {
+        val current=track
+        return !stopped && id.isNotEmpty() && id==activeId && id==current.key && current.acceptsArtwork(source)
+    }
+    private fun customArt(id:String)=enabled("covers") && config.has("cover.$id")
+
+    // The playback service and MiniBar sometimes hold distinct SongInfo objects for one key.
+    // Read-only fallback, with the same identity check as the playback observer.
+    private fun cachedArtwork(song:Any,id:String):Bitmap? {
+        fun read(key:Any)=MinibarCoverInjector.rawBitmap(key)?.takeIf { it.isHostArtwork() }
+        read(song)?.let { return it }
+        val bar=MinibarCoverInjector.currentSong() ?: return null
+        return if (bar!==song && identify(bar)==id) read(bar) else null
+    }
+    fun requestArtwork(id:String) {
+        if (!primary || !wantsArt(id,ArtworkSource.SONG)) return
         async {
-            if (bmp.isRecycled || id!=activeId) return@async
-            // Vinyl views often expose a pre-masked circle. Keep the original square artwork.
-            val cut = Color.alpha(bmp.getPixel(bmp.width/9,bmp.height/9)) < 80
-            if (cut && track.cover!=null) return@async
-            val raw = if (cut) MinibarCoverInjector.rawBitmap(songRef) ?: return@async else bmp
-            val owned = raw.copy(Bitmap.Config.ARGB_8888,false) ?: return@async
-            val accent = color(owned)
-            main.post {
-                if (!stopped && track.key == id && track.cover == null && !config.has("cover.$id")) {
-                    track=track.copy(cover=owned,accent=accent);HostUi.trackChanged()
-                }
+            if (!wantsArt(id,ArtworkSource.SONG)) return@async
+            val song=songRef ?: return@async
+            if (identify(song)!=id) return@async
+            val custom=customArt(id)
+            val owned=if (custom) overrideFile(id)?.let(::decode)?.takeIf { it.hasArtPixels() } else cachedArtwork(song,id)
+            if (owned!=null) publishArtwork(id,song,owned,custom,ArtworkSource.SONG)
+        }
+    }
+    private fun publishArtwork(id:String,song:Any,owned:Bitmap,custom:Boolean,source:ArtworkSource) {
+        if (!wantsArt(id,source)) return
+        val accent=color(owned)
+        main.post {
+            if (wantsArt(id,source) && songRef===song && customArt(id)==custom && !owned.isRecycled) {
+                track=track.copy(cover=owned,accent=accent,artSource=source)
+                HostUi.trackChanged()
             }
+        }
+    }
+    fun nativeCover(b: Bitmap, source:ArtworkSource=ArtworkSource.VIEW) {
+        val id=track.key
+        val song=songRef ?: return
+        if (!wantsArt(id,source) || b.isRecycled || customArt(id) || !enabled("dynamic") && !enabled("player")) return
+        async {
+            if (b.isRecycled || !wantsArt(id,source) || songRef!==song || identify(song)!=id) return@async
+            val raw=cachedArtwork(song,id)
+            if (raw!=null) {
+                publishArtwork(id,song,raw,false,ArtworkSource.SONG)
+                return@async
+            }
+            val owned=runCatching { b.copy(Bitmap.Config.ARGB_8888,false) }.getOrNull() ?: return@async
+            if (owned.isHostArtwork()) publishArtwork(id,song,owned,false,source)
         }
     }
     private fun displayLines(doc: JSONObject, duration: Long, id: String): List<Line> {

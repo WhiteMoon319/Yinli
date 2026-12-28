@@ -15,5 +15,5 @@ public final class Yinli {
     public String identify(Object item) { return ((Track)item).getKey(); }
     Track current = new Track();
     public Track getTrack() { return current; }
-    public void nativeCover(Bitmap bitmap) { throw new AssertionError("No artwork in the test session"); }
+    public void nativeCover(Bitmap bitmap, ArtworkSource source) { throw new AssertionError("No artwork in the test session"); }
 }

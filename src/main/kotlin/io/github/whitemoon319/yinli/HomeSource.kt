@@ -30,6 +30,12 @@ internal object HomeSource {
     private fun View.ready()=isEnabled && alpha>.5f && visibility==View.VISIBLE && width>0 && height>0
     private fun ViewGroup.children():List<View> = (0 until minOf(64,childCount)).map { getChildAt(it) }.filter { it.ready() }
     private fun View.labels()=nodes(4).filterIsInstance<TextView>().filter { it.ready() && it.title().isNotEmpty() }
+    // QQ can clear a title and fill the same TextView later, without a layout pass.
+    // Keep the observation independent of the non-empty labels used for display.
+    private fun ViewGroup.watchLabels(updates:HomeUpdates?) {
+        if (updates==null) return
+        for (i in 0 until minOf(childCount,64)) updates.label(getChildAt(i) as? TextView)
+    }
     private fun View.action(until:ViewGroup):View? {
         var v=this
         var action:View?=null
@@ -62,8 +68,9 @@ internal object HomeSource {
         return matches.singleOrNull()
     }
     /** QQ's song cells have two left-aligned lines beside a square cover. The trailing icon is a separate action. */
-    private fun song(row:View):Entry? {
+    private fun song(row:View,updates:HomeUpdates?):Entry? {
         if (row !is ViewGroup || !row.isClickable || row.width<row.height*2 || row.height !in row.dp(32)..row.dp(112)) return null
+        row.watchLabels(updates)
         val children=row.children()
         val cover=children.filterIsInstance<ImageView>().singleOrNull {
             it.left<row.width*.2f && it.width>=row.height*.58f && abs(it.width-it.height)<=row.dp(6)
@@ -78,13 +85,14 @@ internal object HomeSource {
     private fun View.cover():ImageView? = nodes(5).filterIsInstance<ImageView>().filter {
         it.ready() && it.width>=dp(32) && abs(it.width-it.height)<dp(9)
     }.maxByOrNull { it.width }
-    private fun album(cell:View,mine:Boolean):Entry? {
+    private fun album(cell:View,mine:Boolean,updates:HomeUpdates?):Entry? {
         if (!cell.isClickable || cell.height<cell.width || cell.height<cell.dp(78)) return null
+        (cell as? ViewGroup)?.watchLabels(updates)
         val image=cell.cover() ?: return null
-        val labels=cell.labels().filter { it.parent===cell && it.top>=minOf(cell.width,image.width)*.95f && it.left<cell.width*.25f }.sortedBy { it.top }.toList()
-        val name=labels.firstOrNull()?.title() ?: return null
+        val labels=cell.nodes(1).filterIsInstance<TextView>().filter { it.ready() && it.parent===cell && it.top>=minOf(cell.width,image.width)*.95f && it.left<cell.width*.25f }.sortedBy { it.top }.toList()
+        val name=labels.firstOrNull()?.title()?.takeIf { it.isNotEmpty() } ?: return null
         val type=labels.getOrNull(1)?.title().orEmpty()
-        if (mine && !type.contains("歌单") && name !in likes) return null
+        if (type.excludedSection() || (mine && !type.contains("歌单") && name !in likes)) return null
         return Entry(name,type,cell,image)
     }
     /** The profile pager can be offscreen. Scope discovery to its own entrance strip, not arbitrary song titles. */
@@ -112,17 +120,16 @@ internal object HomeSource {
         return match?.takeIf { budget>0 }
     }
     // Different from a playlist or a song: QQ's program grid has a separate source/duration strip.
-    private fun program(row:View):Entry? {
-        if (row !is ViewGroup || !row.isClickable || row.width<row.height*2 || row.height !in row.dp(55)..row.dp(100)) return null
+    private fun isProgram(row:View):Boolean {
+        if (row !is ViewGroup || row.height<row.dp(55)) return false
         val parts=row.children()
         val cover=parts.filterIsInstance<ImageView>().singleOrNull {
             it.left<row.width*.15f && it.width>=row.height*.8f && abs(it.width-it.height)<row.dp(6)
-        } ?: return null
-        val meta=parts.filterIsInstance<ViewGroup>().singleOrNull { it.left>=cover.right && it.top>=row.height*.6f } ?: return null
-        val title=parts.filterIsInstance<TextView>().filter { it.left>=cover.right && it.top<meta.top &&
-            it.left<row.width*.5f && it.title().isNotEmpty() }.minByOrNull { it.top } ?: return null
-        return Entry(title.title(),"",row,cover)
+        } ?: return false
+        return parts.any { it is ViewGroup && it.left>=cover.right && it.top>=row.height*.6f }
     }
+    private fun String.excludedSection()=contains("广告") || contains("节目") || contains("播客") ||
+        startsWith("想听点有内容的")
     private fun shortcuts(rows:List<View>,entries:MutableMap<String,Entry>) {
         val strip=rows.asSequence().flatMap { it.nodes(2) }.filterIsInstance<ViewGroup>()
             .singleOrNull { it.kind=="EntranceScrollView" }
@@ -148,49 +155,41 @@ internal object HomeSource {
         shortcuts(list.children(),entries)
         return entries[name]?.target?.takeIf { it.isShown && it.isInside(list) }
     }
-    @JvmOverloads fun read(slot:ListeningSlot.Slot,config:JSONObject,nav:ViewGroup?=null):Model {
+    @JvmOverloads fun read(slot:ListeningSlot.Slot,config:JSONObject,nav:ViewGroup?=null,updates:HomeUpdates?=null):Model {
+        updates?.begin(slot.feed)
         val order=config.selected("homeSections",sections)
         val songs=ArrayList<Entry>()
         val albums=ArrayList<Entry>()
-        val programs=ArrayList<Entry>()
         val entries=linkedMapOf<String,Entry>()
         val first=slot.feed.indexOfChild(slot.header)+1
         val rows=(first until minOf(slot.feed.childCount,first+24)).map { slot.feed.getChildAt(it) }.filter { it.ready() }
         val limit=config.optInt("homeSongCount",6).coerceIn(1,12)
         val covers=config.optInt("homeShelfCount",5).coerceIn(1,10)
         for (block in rows.filterIsInstance<ViewGroup>()) {
-            when (block.kind) {
-                "BlockGridRecyclerView" -> {
-                    val previous=slot.feed.getChildAt(slot.feed.indexOfChild(block)-1)
-                    val title=previous?.labels()?.firstOrNull()?.title().orEmpty()
-                    val cells=block.children().sortedWith(compareBy<View> { it.left }.thenBy { it.top })
-                    // On 21.0.7.8 the heading can omit both 节目 and 播客. A program still has
-                    // a distinct third line with its source and duration next to a 70 dp cover.
-                    if (title.contains("广告")) continue
-                    val programSection=title.contains("节目") || title.contains("播客") ||
-                        title.startsWith("想听点有内容的")
-                    if (programSection) {
-                        if (SHELF in order) programs.addAll(cells.mapNotNull(::program))
-                        continue
-                    }
-                    if (SONGS !in order || songs.size>=limit) continue
-                    for (row in cells) {
-                        // Unknown captions never promote a program to a song.
-                        if (row.height>=row.dp(55) && program(row)!=null) continue
-                        val item=song(row) ?: continue
-                        if (songs.none { it.title==item.title && it.detail==item.detail }) songs.add(item)
-                        if (songs.size==limit) break
-                    }
+            if (block.kind!="BlockGridRecyclerView" && block.kind!="BlockRoomRecyclerView") continue
+            val previous=slot.feed.getChildAt(slot.feed.indexOfChild(block)-1)
+            val label=previous?.labels()?.firstOrNull()
+            val heading=label?.title().orEmpty()
+            updates?.label(previous as? TextView ?: label)
+            updates?.block(block)
+            if (heading.excludedSection()) continue
+            if (block.kind=="BlockRoomRecyclerView" && block===rows.firstOrNull()) {
+                block.daily()?.let { entries["每日推荐"]=it }
+            }
+            // Only a playlist heading and an actual playlist card can populate this shelf.
+            // In particular a program has a channel and a duration, not a song count.
+            if (heading.contains("歌单")) {
+                if (SHELF in order) for (cell in block.children()) {
+                    if (!isProgram(cell)) album(cell,false,updates)?.let(albums::add)
                 }
-                "BlockRoomRecyclerView" -> if (block===rows.firstOrNull()) {
-                    block.daily()?.let { entries["每日推荐"]=it }
-                } else if (SHELF in order) {
-                    val previous=slot.feed.getChildAt(slot.feed.indexOfChild(block)-1)
-                    val title=previous?.labels()?.firstOrNull()?.title().orEmpty()
-                    if (title.contains("歌单") && !title.contains("广告")) {
-                        albums.addAll(block.children().mapNotNull { album(it,false) })
-                    }
-                }
+                continue
+            }
+            if (block.kind!="BlockGridRecyclerView" || SONGS !in order || songs.size>=limit) continue
+            for (row in block.children().sortedWith(compareBy<View> { it.left }.thenBy { it.top })) {
+                if (isProgram(row)) continue
+                val item=song(row,updates) ?: continue
+                if (songs.none { it.title==item.title && it.detail==item.detail }) songs.add(item)
+                if (songs.size==limit) break
             }
         }
         val personal=ArrayList<Entry>()
@@ -203,13 +202,14 @@ internal object HomeSource {
             var history=false
             for (row in mineRows) {
                 if (row.kind=="BlockRoomRecyclerView" && row is ViewGroup) {
-                    if (history && !lists) for (card in row.children()) album(card,true)?.let { recentLists.add(it) }
+                    if (history && !lists) for (card in row.children()) album(card,true,updates)?.let { recentLists.add(it) }
                     history=false
                     continue
                 }
                 if (row !is ViewGroup || row.kind=="BlockGridRecyclerView") continue
                 val labels=row.labels().toList()
-                if (labels.any { it.title()=="自建歌单" || it.title()=="收藏歌单" }) { lists=true;continue }
+                if (updates!=null) labels.take(3).forEach(updates::label)
+                if (labels.any { it.title() in setOf("自建歌单","收藏歌单","创建的歌单","收藏的歌单","我的歌单") }) { lists=true;continue }
                 if (row.height<=row.dp(90)) {
                     val heading=labels.singleOrNull { it.title() in recent }
                     history=heading!=null && !lists
@@ -217,7 +217,7 @@ internal object HomeSource {
                         val image=row.cover() ?: continue
                         val title=labels.firstOrNull()?.title() ?: continue
                         val detail=labels.drop(1).lastOrNull()?.title().orEmpty()
-                        if (title in likes || detail.contains("首")) personal.add(Entry(title,detail,row,image))
+                        if (!detail.excludedSection() && (title in likes || detail.contains("首"))) personal.add(Entry(title,detail,row,image))
                     }
                 }
             }
@@ -231,11 +231,10 @@ internal object HomeSource {
             }
         }
         val quick=if (SHORTCUTS in order) config.selected("homeShortcuts",shortcuts).mapNotNull { entries[it] } else emptyList()
-        val shelf=if (SHELF in order) (recentLists+personal).ifEmpty { albums }.ifEmpty { programs }.distinctBy { it.title }.take(covers) else emptyList()
+        val shelf=if (SHELF in order) personal.ifEmpty { albums }.ifEmpty { recentLists }.distinctBy { it.title }.take(covers) else emptyList()
         val title=when {
             personal.isNotEmpty() -> "我的歌单"
-            recentLists.isNotEmpty() -> "最近听的歌单"
-            albums.isEmpty() && programs.isNotEmpty() -> "精选节目"
+            albums.isEmpty() && recentLists.isNotEmpty() -> "最近听的歌单"
             else -> "推荐歌单"
         }
         return Model(order,quick,shelf,songs,title)

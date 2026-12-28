@@ -26,3 +26,7 @@ libs/kotlin-stdlib-*.jar
 
 /folia/tools/dist/
 /folia/tools/theme.css
+
+# Pinned Folia inputs restored from upstream.json
+/folia/vendor/
+/folia/tools/__pycache__/

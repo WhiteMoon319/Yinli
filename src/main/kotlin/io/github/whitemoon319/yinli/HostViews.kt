@@ -364,7 +364,7 @@ internal fun minibarArtLayer(ring: View): ImageView? {
 
 internal fun View.minibarCoverBitmap(): Bitmap? {
     val bar = visibleNodes().singleOrNull { it.kind=="MinibarRootLayout" && it.isShown } ?: return null
-    val ringType=Yinli.targets()?.ringClass ?: return null
+    val ringType=ArtworkRing.typeName() ?: return null
     val ring = bar.visibleNodes().singleOrNull { it.javaClass.name==ringType && it.rectIn(bar)!=null } ?: return null
     val image = minibarArtLayer(ring) ?: return null
     return runCatching { image.bitmapFromImage() }.getOrNull()?.takeIf { it.width>=48 && it.height>=48 }

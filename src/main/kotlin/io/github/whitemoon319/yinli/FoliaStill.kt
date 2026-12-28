@@ -14,8 +14,8 @@ import android.widget.TextView
 import com.hchen.superlyricapi.model.Line
 
 /** Folia Still in portrait. Layout only changes on a line boundary or resize. */
-internal class FoliaStill(ctx:Context, source:List<Line>, private val translations:Boolean):LinearLayout(ctx) {
-    private val lines=source.filterNot { it.text.isNullOrBlank() }.sortedBy { it.start }
+internal class FoliaStill(ctx:Context, source:List<Line>, private val translations:Boolean, private val phonetics:Boolean):LinearLayout(ctx) {
+    private val lines=LyricProjection.rows(source)
     private var index=-1
     private val slots=List(3) { slot ->
         val row=LinearLayout(ctx).apply { orientation=VERTICAL;gravity=Gravity.CENTER }
@@ -23,7 +23,7 @@ internal class FoliaStill(ctx:Context, source:List<Line>, private val translatio
         fun label(sub:Boolean)=TextView(ctx).apply {
             typeface=Typeface.create(Typeface.SERIF,(if (sub) 400 else 600)+(if (current) 100 else 0),false)
             gravity=Gravity.CENTER;includeFontPadding=true;ellipsize=TextUtils.TruncateAt.END
-            maxLines=if (current && !sub) 2 else 1
+            maxLines=if (!sub && current || sub && translations && phonetics) 2 else 1
             letterSpacing=if(sub) .05f else .02f
             alpha=if (!current) .3f else if(sub) .8f else 1f
             setTextColor(if(sub) 0xffb9c6f5.toInt() else 0xfffff0d6.toInt())
@@ -42,6 +42,10 @@ internal class FoliaStill(ctx:Context, source:List<Line>, private val translatio
             colors=intArrayOf(Color.TRANSPARENT,0xa6000000.toInt())
         }
     }
+    fun colors(palette:FoliaInput.Palette) {
+        setBackgroundColor(palette.base)
+        slots.forEach { (main,sub) -> main.setTextColor(palette.text);sub.setTextColor(palette.sub) }
+    }
     private var measuredForWidth=0
     private var measuredForHeight=0
     override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
@@ -55,7 +59,7 @@ internal class FoliaStill(ctx:Context, source:List<Line>, private val translatio
     }
     private fun fit(w:Int,h:Int) {
         (foreground as GradientDrawable).gradientRadius=kotlin.math.hypot(w.toFloat(),h.toFloat())*.5f
-        val unit=minOf(resources.displayMetrics.density,w/450f,h/(if(translations) 380f else 310f))
+        val unit=minOf(resources.displayMetrics.density,w/450f,h/(if(translations && phonetics) 458f else if(translations || phonetics) 380f else 310f))
         setPadding((32*unit).toInt(),0,(32*unit).toInt(),(42*unit).toInt())
         slots.forEachIndexed { n,(main,sub) ->
             main.setTextSize(TypedValue.COMPLEX_UNIT_PX,unit*(if (n==1) 40 else 30))
@@ -63,20 +67,15 @@ internal class FoliaStill(ctx:Context, source:List<Line>, private val translatio
         }
     }
     fun showAt(time:Long) {
-        var lo=0;var hi=lines.size
-        while (lo<hi) {
-            val mid=(lo+hi) ushr 1
-            if(lines[mid].start<=time)lo=mid+1 else hi=mid
-        }
-        val next=(lo-1).coerceAtLeast(0)
+        val next=LyricProjection.index(lines.size,time) { lines[it].start }.coerceAtLeast(0)
         if(next==index)return
         index=next
         slots.forEachIndexed { n,(main,sub) ->
             val line=lines.getOrNull(index+n-1)
             main.text=line?.text.orEmpty()
-            val translation=line?.translation.orEmpty()
+            val translation=line?.let { LyricProjection.secondary(it,translations,phonetics) }.orEmpty()
             sub.text=translation
-            sub.visibility=if (translations && translation.isNotBlank() && translation!=main.text.toString()) VISIBLE else GONE
+            sub.visibility=if (translation.isNotBlank()) VISIBLE else GONE
         }
     }
 }

@@ -1,6 +1,7 @@
 package io.github.whitemoon319.yinli.glass
 
 import io.github.whitemoon319.yinli.Yinli
+import io.github.whitemoon319.yinli.HomePanel
 import io.github.whitemoon319.yinli.glassColor
 import io.github.whitemoon319.yinli.enabled
 
@@ -56,6 +57,7 @@ import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
+internal data class HomeLayer(val source:HomePanel.Glass,val dx:Int,val dy:Int)
 internal data class GlassTab(val key: Int, val title: String)
 internal data class Bars(val nav: Boolean, val player: Boolean, val expandedPx: Int = 0, val hostDark:Boolean? = null)
 
@@ -78,13 +80,13 @@ internal object BarSize {
 @Composable
 internal fun GlassBarScreen(
     tabs: List<GlassTab>, selectedKey: Int, bars: Bars, capture: State<Bitmap?>,
-    onSelect: (Int) -> Unit, onBarBounds: (Rect) -> Unit,
+    home: HomeLayer?, onSelect: (Int) -> Unit, onBarBounds: (Rect) -> Unit,
 ) {
     val controller = remember { ThemeController() }
-    // No sample is available on Home. A translucent lens over an empty texture exposes
-    // the page edges through the native controls. Switch only when sample availability changes.
+    // A live home display list replaces the quarter-size bitmap. Keep the opaque fallback
+    // for windows without either source, including the interval during a page swap.
     val available = remember(capture) { derivedStateOf { capture.value != null } }
-    val effects = remember { isRuntimeShaderSupported() } && available.value
+    val effects = remember { isRuntimeShaderSupported() } && (home!=null || available.value)
     MiuixTheme(controller = controller) {
         if (!bars.nav && !bars.player) return@MiuixTheme
         val backdrop = rememberLayerBackdrop()
@@ -99,6 +101,20 @@ internal fun GlassBarScreen(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             // Only this layer reads the changing bitmap. The original controls are siblings above us.
             if (effects) Box(Modifier.matchParentSize().alpha(0f).layerBackdrop(backdrop).drawBehind {
+                if (home!=null) {
+                    // Include a fully opaque page color even beyond the viewport. Transparent
+                    // texels would let the lower edge of the page shine through the MiniBar.
+                    drawRect(Color(home.source.paper))
+                    drawIntoCanvas {
+                        val canvas=it.nativeCanvas
+                        val node=home.source.node
+                        if (canvas.isHardwareAccelerated && node.hasDisplayList()) {
+                            val save=canvas.save();canvas.translate(home.dx.toFloat(),home.dy.toFloat())
+                            canvas.drawRenderNode(node);canvas.restoreToCount(save)
+                        }
+                    }
+                    return@drawBehind
+                }
                 val bmp = capture.value ?: return@drawBehind
                 dst.set(0, 0, size.width.toInt(), size.height.toInt())
                 drawIntoCanvas { it.nativeCanvas.drawBitmap(bmp, null, dst, paint) }
@@ -150,7 +166,7 @@ private fun PlayerGlass(backdrop: Backdrop, enabled: Boolean, expanded: Boolean,
     val shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = if (dark) 0.22f else 0.1f)
     val base = modifier.dropShadow(shape, shadow)
     if (!enabled) {
-        Box(base.background(surface, shape))
+        Box(base.background(solidBar(surface,custom!=null,dark), shape))
         return
     }
     val wash = remember(dark) {
@@ -171,4 +187,10 @@ private fun PlayerGlass(backdrop: Backdrop, enabled: Boolean, expanded: Boolean,
             drawRect(wash)
         },
     ))
+}
+
+/** Keep custom colors and dynamic tints. Lift the unsampled player and navigation off the page. */
+internal fun solidBar(surface:Color,custom:Boolean,dark:Boolean):Color {
+    if (custom) return surface
+    return lerp(surface,if (dark) Color(0xff253136) else Color.White,if (dark) .47f else .6f)
 }

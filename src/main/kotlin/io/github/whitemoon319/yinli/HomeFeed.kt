@@ -13,9 +13,20 @@ import java.util.WeakHashMap
 
 /** Main thread only. Do not replay a desktop into a glass bitmap while it owns the home panel. */
 internal object HomeRendering {
-    private val windows=WeakHashMap<View,Boolean>()
-    fun active(view:View)=windows.isNotEmpty() && windows.containsKey(view.rootView)
-    fun begin(root:View) { windows[root.rootView]=true }
+    // A retained recommendation outside the viewport still owns its frame, but
+    // the neighbouring page must be free to supply the glass background.
+    private class Window(panel:HomePanel,slot:ListeningSlot.Slot) {
+        val panel=WeakReference(panel)
+        private val slot=WeakReference(slot)
+        fun visible()=slot.get()?.offscreen()==false
+    }
+    private val windows=WeakHashMap<View,Window>()
+    fun owns(view:View)=windows.containsKey(view.rootView)
+    fun active(view:View)=windows.isNotEmpty() && windows[view.rootView]?.visible()==true
+    fun begin(root:View,panel:HomePanel,slot:ListeningSlot.Slot) { windows[root.rootView]=Window(panel,slot) }
+    fun panel(view:View):HomePanel?=windows[view.rootView]?.takeIf { it.visible() }?.panel?.get()?.takeIf {
+        it.isShown && it.rootView===view.rootView && it.width>0 && it.height>0
+    }
     fun end(root:View) { windows.remove(root.rootView) }
 }
 
@@ -29,8 +40,19 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
     private var owned:ListeningSlot.Slot?=null
     private var browsing:ListeningSlot.Slot?=null
     private var savedFeed=WeakReference<View>(null)
-    private var warming=WeakReference<View>(null)
-    private var artDeadline=0L
+    // Only the first confirmed recommendation page may wait for rows. Never hold a draw
+    // while QQ populates its adapter, and never claim an unknown page or hide a refresh.
+    private var firstHome=true
+    private var checkFirstFrame=true
+    private var loadingUntil=0L
+    private val loading get()=loadingUntil!=0L
+    // Rotating the player or updating the adapter can invalidate a GONE list. Let QQ
+    // lay out the new cells while the existing panel remains the only visible surface.
+    private var refreshingUntil=0L
+    private val refreshing get()=refreshingUntil!=0L
+    private val nativeVisibility get()=if (loading || refreshing) View.INVISIBLE else View.GONE
+    private var held=false
+    private var categoryAway=false
     private var savedPosition:HomePanel.Position?=null
     private var covered=false
     private var waiting:ListeningSlot.Slot?=null
@@ -96,9 +118,35 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
             runCatching { pause() };GlassLog.e("home panel",it)
         }
     }
-    private val refreshArt=Runnable { if (owned!=null && !covered) panel.refreshArt(redraw=true) }
-    private fun validOwner(slot:ListeningSlot.Slot)=slot.safeParent() && slot.feed.visibility==View.GONE && panel.parent===slot.frame
-    private fun canAct(slot:ListeningSlot.Slot)=active && !covered && validOwner(slot) && !slot.moved() &&
+    private val sources=HomeUpdates()
+    // Image replacement and notifyItemChanged on a hidden adapter need not schedule
+    // a window traversal. Only inspect already-bound sources, never walk the desktop here.
+    private var warmup=0
+    private val probe=object:Runnable {
+        override fun run() {
+            val slot=owned ?: return
+            if (!active) return
+            if (!categoryAway && !slot.shifted() && !covered && !loading && !refreshing && panel.isShown && root.windowVisibility==View.VISIBLE) {
+                runCatching {
+                    if (slot.pending() || sources.pending() || sources.changedRows() || sources.textChanged()) schedule(0)
+                    else panel.refreshArt(redraw=warmup>0)
+                }.onFailure { schedule() }
+            }
+            val delay=when {
+                warmup>0 -> { warmup--;260L }
+                Yinli.enabled("eco") -> 1800L
+                else -> 850L
+            }
+            main.postDelayed(this,delay)
+        }
+    }
+    private fun watch() {
+        main.removeCallbacks(probe)
+        warmup=3
+        main.postDelayed(probe,150L)
+    }
+    private fun validOwner(slot:ListeningSlot.Slot)=slot.safeParent() && slot.feed.visibility==nativeVisibility && panel.parent===slot.frame
+    private fun canAct(slot:ListeningSlot.Slot)=active && !categoryAway && !refreshing && !covered && validOwner(slot) && !slot.moved() &&
         panel.isShown && root.windowVisibility==View.VISIBLE && !slot.covered(panel)
 
     private fun yieldToSibling() {
@@ -106,7 +154,32 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
         panel.visibility=View.GONE
     }
     private val guard=ViewTreeObserver.OnPreDrawListener {
+        // Some skins set VISIBLE during Activity transitions. Keep suppressing exactly
+        // our original list, never an animation, replacement, or newly selected page.
         val slot=owned
+        if (slot!=null && slot.feed.visibility==View.VISIBLE && panel.parent===slot.frame &&
+            slot.safeParent() && slot.sameCategory() && !slot.covered(panel) &&
+            (held || nav()?.let(ListeningSlot::page)?.let { slot.feed.isInside(it) }==true)) {
+            slot.feed.visibility=nativeVisibility
+            schedule(0)
+        }
+        if (held) {
+            // A paused desktop may still be visible in the outgoing Activity animation.
+            // Do not scan it, or expose QQ by tearing down its replacement mid-frame.
+            if (slot==null) return@OnPreDrawListener true
+            if (slot.frame.isShown) {
+                if (!validOwner(slot) || slot.covered(panel)) yieldToSibling()
+                else if (covered) { covered=false;panel.visibility=View.VISIBLE }
+            }
+            return@OnPreDrawListener true
+        }
+        if (active && checkFirstFrame && owned==null && browsing==null && root.isAttachedToWindow) {
+            checkFirstFrame=false
+            // Global layout has finished. A successful insertion needs exactly one new layout
+            // before the window can draw. A failed match never cancels the host frame.
+            update.run()
+            if (owned!=null) return@OnPreDrawListener false
+        }
         // Visibility or an animation can change after layout. Do not wait for a delayed tree scan.
         if (slot!=null) {
             when {
@@ -117,6 +190,8 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
                 }
                 slot.covered(panel) -> if (!covered) yieldToSibling()
                 covered -> schedule(0)
+                // A page transformer may only set translationX, without scroll or layout.
+                categoryAway!=slot.shifted() -> schedule(0)
             }
         } else {
             // VISIBLE -> INVISIBLE does not require layout. A temporary QQ page can vanish this way.
@@ -129,14 +204,22 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
         if (delay==0L) main.removeCallbacks(update)
         if (!main.hasCallbacks(update)) main.postDelayed(update,delay)
     }
-    override fun onGlobalLayout() { schedule() }
+    override fun onGlobalLayout() {
+        if (firstHome) checkFirstFrame=true
+        schedule()
+    }
     override fun onScrollChanged() {
         // No tree traversal or rebind on vertical home scrolling or horizontal shelf gestures.
         val slot=owned ?: browsing
-        if (slot==null || slot.moved()) { schedule();if (slot?.moved()==true) afterTransition() }
+        if (slot!=null && slot===owned && slot.shifted() && slot.sameCategory()) {
+            if (!categoryAway) schedule(0)
+            return
+        }
+        if (categoryAway || slot==null || slot.moved()) { schedule();if (slot?.moved()==true) afterTransition() }
     }
     fun navigationChanged() {
         if (!active) return
+        if (firstHome) checkFirstFrame=true
         schedule(0);afterTransition()
     }
     /** Reselecting the current Home tab exits the explicit full-feed mode. */
@@ -154,38 +237,56 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
     }
     fun start() {
         if (active || closed) return
-        active=true
+        active=true;checkFirstFrame=owned==null
+        if (held) {
+            held=false
+            if (loading) loadingUntil=SystemClock.uptimeMillis()+1200
+            if (refreshing) refreshingUntil=SystemClock.uptimeMillis()+1200
+            watch()
+        }
         root.viewTreeObserver.apply {
+            removeOnPreDrawListener(guard)
             addOnGlobalLayoutListener(this@HomeFeed);addOnScrollChangedListener(this@HomeFeed)
             addOnPreDrawListener(guard)
         }
         schedule();afterTransition()
     }
-    fun pause() {
-        active=false;browsing=null;waiting=null;cancelShortcut()
-        main.removeCallbacks(settled);main.removeCallbacks(update)
+    // Keep the same panel, scroll offsets and sampling guard across both player paths.
+    // HostShell hides the entire desktop when inline. A separate Activity can leave it
+    // visible briefly. Neither transition grants ownership to the underlying feed.
+    fun hold() {
+        if (!active) return
+        active=false;held=owned!=null;waiting=null;cancelShortcut()
+        main.removeCallbacks(settled);main.removeCallbacks(update);main.removeCallbacks(probe);sources.clear()
         root.viewTreeObserver.takeIf { it.isAlive }?.apply {
             removeOnGlobalLayoutListener(this@HomeFeed);removeOnScrollChangedListener(this@HomeFeed)
-            removeOnPreDrawListener(guard)
+            if (!held) removeOnPreDrawListener(guard)
         }
+    }
+    fun pause() {
+        hold()
+        held=false;browsing=null
+        root.viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(guard)
         release()
     }
     fun close() { closed=true;pause();savedFeed.clear();savedPosition=null }
 
     private fun release() {
         val slot=owned ?: return
-        owned=null;covered=false
+        owned=null;covered=false;categoryAway=false
         if (active && browsing==null) afterTransition()
-        main.removeCallbacks(refreshArt)
-        savedFeed=WeakReference(slot.feed);savedPosition=panel.position()
+        main.removeCallbacks(probe);sources.clear()
+        val hidden=nativeVisibility
+        if (!loading) { savedFeed=WeakReference(slot.feed);savedPosition=panel.position() }
+        loadingUntil=0L;refreshingUntil=0L
         try {
             panel.visibility=View.GONE
             (panel.parent as? ViewGroup)?.removeView(panel)
             panel.clear()
         } finally {
             HomeRendering.end(root)
-            // Claim only VISIBLE lists. Preserve any subsequent host choice of INVISIBLE.
-            if (slot.feed.visibility==View.GONE) slot.feed.visibility=View.VISIBLE
+            // Restore only the state we set. QQ may have hidden or removed its own list.
+            if (slot.feed.visibility==hidden) slot.feed.visibility=View.VISIBLE
         }
     }
     private fun showOriginal() {
@@ -196,6 +297,7 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
     }
     private fun reconcile() {
         waiting=null
+        if (root.windowVisibility!=View.VISIBLE && owned!=null) return
         val n=if (root.windowVisibility==View.VISIBLE) nav() else null
         val page=n?.let { ListeningSlot.page(it) }
         if (n==null || page==null || !page.isShown) {
@@ -206,15 +308,44 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
             browsing=null
         }
         val old=owned
-        if (old==null && HomeRendering.active(root)) return
+        if (old==null && HomeRendering.owns(root)) return
         if (old!=null) {
             if (!validOwner(old) || (!covered && panel.visibility!=View.VISIBLE)) { release();return }
+            // Never use the centred-page discovery rule to tear down an already
+            // identified child. Its parent clips and moves the panel with the page.
+            if (old.shifted() && old.sameCategory() && old.feed.isInside(page)) {
+                if (!categoryAway) {
+                    categoryAway=true
+                    main.removeCallbacks(probe)
+                    cancelShortcut()
+                }
+                if (old.covered(panel)) yieldToSibling()
+                else if (covered) { covered=false;panel.visibility=View.VISIBLE }
+                return
+            }
+            if (categoryAway) {
+                categoryAway=false
+                val now=SystemClock.uptimeMillis()
+                if (loading) loadingUntil=now+1200
+                if (refreshing) refreshingUntil=now+1200
+            }
             // During a full-size native replacement keep both music surfaces hidden. Never change the sibling.
             if (old.covered(panel) && !old.moved() && old.feed.isInside(page)) { yieldToSibling();return }
-            if (old.frame.width!=old.feed.width || old.frame.height!=old.feed.height || old.pending()) { release();return }
+            if (!loading && !old.moved() && old.feed.isInside(page) &&
+                (old.frame.width!=old.feed.width || old.frame.height!=old.feed.height || old.pending() || sources.pending() || (!refreshing && sources.changedRows()))) {
+                val now=SystemClock.uptimeMillis()
+                if (!refreshing) {
+                    refreshingUntil=now+1200
+                    old.feed.visibility=View.INVISIBLE
+                    sources.requestLayout()
+                    old.feed.requestLayout()
+                }
+                if (now>=refreshingUntil) release() else schedule(minOf(70L,refreshingUntil-now))
+                return
+            }
         }
         val slot=ListeningSlot.find(page,old?.feed)
-        if (slot==null || (old==null && slot.pending()) || (old!=null && (slot.feed!==old.feed || slot.frame!==old.frame))) {
+        if (slot==null || (old!=null && (slot.feed!==old.feed || slot.frame!==old.frame))) {
             release();return
         }
         val frame=slot.frame
@@ -226,50 +357,69 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
         // QQ lays the category bar over a spacer at the start of the list. The bottom bar can
         // also overlap the frame. Use the untransformed parent, even with glass navigation.
         val top=slot.header.bottom.coerceAtLeast(0)
-        val bottom=overlap(frame,n)
+        val topOfGlass=glassTop?.invoke()
+        val bottom=overlap(frame,n,topOfGlass)
         if (frame.height-top-bottom<frame.dp(100)) { release();return }
-        val data=HomeSource.read(slot,Yinli.config,n)
-        if (!data.populated() || (HomeSource.SONGS in data.order && data.songs.isEmpty())) {
-            release();return
-        }
-        // QQ defers image requests until the first visible layout. Let that one native list load
-        // briefly before hiding it, without ever showing a second list during this wait.
-        if (old==null && root.isAttachedToWindow && data.songs.isNotEmpty()) {
-            val now=SystemClock.uptimeMillis()
-            if (warming.get()!==slot.feed) { warming=WeakReference(slot.feed);artDeadline=now+750 }
-            if (now<artDeadline && data.songs.take(3).none { HomePanel.hasArt(it.image) }) {
-                schedule(100);return
+        val now=SystemClock.uptimeMillis()
+        val canWait=(firstHome && root.isAttachedToWindow) || (loading && now<loadingUntil)
+        val pending=(old==null || loading) && slot.pending()
+        if (pending && !canWait) { release();return }
+        val data=HomeSource.read(slot,Yinli.config,n,sources)
+        val incomplete=pending || !data.populated() || (HomeSource.SONGS in data.order && data.songs.isEmpty())
+        if (incomplete && !canWait) {
+            // A replacement adapter often sends clear and fill separately. Retain the
+            // last frame but lock its actions until the same page has rebound.
+            if (old!=null && !loading) {
+                if (!refreshing) {
+                    refreshingUntil=now+1200L
+                    old.feed.visibility=View.INVISIBLE
+                    old.feed.requestLayout()
+                }
+                if (now<refreshingUntil) { schedule(minOf(100L,refreshingUntil-now));return }
             }
+            sources.clear();release();return
         }
         val dark=HostNavigation.dark(HostNavigation.read(n),n.background) ?: root.dark()
-        panel.bind(data,dark,frame.width)
-        // Continue the same opaque surface behind the rounded corners. Clip only the scroll content.
-        if (panel.paddingBottom!=bottom) panel.setPadding(0,0,0,bottom)
+        if (refreshing) {
+            slot.feed.visibility=View.GONE
+            refreshingUntil=0L
+        }
+        panel.bind(data,dark,frame.width,incomplete)
+        if (incomplete) {
+            // INVISIBLE still measures and lays out incoming RecyclerView rows, without
+            // painting them or exposing their touch targets. The header stays usable.
+            if (!loading) loadingUntil=now+1200L
+            schedule(minOf(100L,loadingUntil-now))
+        } else {
+            if (old==null || loading || !main.hasCallbacks(probe)) watch()
+            loadingUntil=0L
+        }
+        // The last row can scroll fully clear of the controls even when painting under glass.
+        panel.setInsets(bottom,topOfGlass!=null)
         if (old==null) {
             val lp=FrameLayout.LayoutParams(-1,-1).apply { topMargin=top }
-            owned=slot
-            HomeRendering.begin(root)
-            slot.feed.visibility=View.GONE
+            firstHome=false;checkFirstFrame=false;owned=slot
+            HomeRendering.begin(root,panel,slot)
+            slot.feed.visibility=nativeVisibility
             panel.visibility=View.VISIBLE
             if (savedFeed.get()===slot.feed) savedPosition?.let(panel::restore)
             savedPosition=null;savedFeed.clear()
             frame.addView(panel,frame.indexOfChild(slot.feed)+1,lp)
-            // Image loaders can fill an existing ImageView without requesting a layout.
-            main.postDelayed(refreshArt,380);main.postDelayed(refreshArt,1600);main.postDelayed(refreshArt,4500)
         } else {
+            if (slot.feed.visibility!=nativeVisibility) slot.feed.visibility=nativeVisibility
             if (covered) { covered=false;panel.visibility=View.VISIBLE }
             val lp=panel.layoutParams as FrameLayout.LayoutParams
             if (lp.topMargin!=top) { lp.topMargin=top;panel.layoutParams=lp }
         }
     }
-    private fun overlap(frame:FrameLayout,nav:ViewGroup):Int {
+    private fun overlap(frame:FrameLayout,nav:ViewGroup,topOfGlass:Int?):Int {
         val clip=nav.parent as? View ?: return 0
         val bar=clip.parent as? View ?: return 0
         if (bar.height<=0 || bar.height>frame.height*.5f) return 0
         frame.getLocationInWindow(location);val end=location[1]+frame.height
         bar.getLocationInWindow(location)
         val nativeTop=location[1]
-        val top=glassTop?.invoke()?.let { minOf(nativeTop,it) } ?: nativeTop
+        val top=topOfGlass?.let { minOf(nativeTop,it) } ?: nativeTop
         return (end-top).coerceIn(0,frame.height)
     }
     private fun select(entry:HomeSource.Entry) {
@@ -280,7 +430,7 @@ internal class HomeFeed(private val root:View,private val nav:()->ViewGroup?):
             val row=nav()
             val page=row?.let { ListeningSlot.page(it) }
             val current=page?.let { ListeningSlot.find(it,slot.feed) }
-            if (current==null || current.feed!==slot.feed || slot.feed.visibility!=View.GONE || slot.pending() ||
+            if (current==null || current.feed!==slot.feed || slot.feed.visibility!=View.GONE || slot.pending() || sources.pending() || sources.changedRows() ||
                 !HomeSource.read(current,Yinli.config,row).contains(entry)) {
                 schedule(0);return
             }
