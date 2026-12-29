@@ -122,6 +122,40 @@ final class Targets {
     long cacheKey;
     boolean scanIncomplete;
 
+    // Each optional capability is committed, cached and restored as one complete group.
+    enum Part {
+        SETTINGS("settingsOwner settingsBase settingsContext settingsList"),
+        MODERN("modernFragment modernLoad modernClear modernList modernController modernInstance modernQuery"),
+        CLASSIC("classicFragment classicLoad classicClear classicController classicInstance classicQuery"),
+        LIST("listBase listField"), ROW_NEW("modernRow modernData"), ROW_OLD("classicRow classicData"),
+        LABELS("rowTitle rowDetail"), HEADER("headerType headerField headerAdd"),
+        FAVORITE("favoriteManager favoriteGet"), STREAM("fileFactory filePath"),
+        STREAM_SUB("subFactory"), STREAM_INNER("innerFactory1 innerPath1 innerFactory2 innerPath2"),
+        SONG("localKey localCheck localPathSet id3Get titleSet durationSet"),
+        FILE_CHECK("fileCheck"),
+        ID3("albumSet artistSet"), LIST_ORDER("listType actualRows specialFirst specialSecond"),
+        QUEUE("queueApi queueExtra");
+        final String[] keys;
+        Part(String names) { keys=names.split(" "); }
+    }
+    private final HashMap<String,String> catalog = new HashMap<>();
+    String catalog(String key) { return catalog.get(key); }
+    boolean has(Part part) { return catalog.containsKey(part.keys[0]); }
+    boolean putGroup(Part part, String... values) {
+        if (values.length!=part.keys.length) return false;
+        for (String value:values) if (value==null || value.isEmpty() || value.length()>320 || !value.matches("[a-zA-Z0-9_$.]+")) return false;
+        for(int i=0;i<values.length;i++) catalog.put(part.keys[i],values[i]);
+        return true;
+    }
+    boolean searchReady(boolean modern) {
+        return has(Part.LABELS) && (modern ? has(Part.MODERN) && has(Part.ROW_NEW)
+                : has(Part.CLASSIC) && has(Part.ROW_OLD) && has(Part.LIST));
+    }
+    boolean queueReady() {
+        return has(Part.QUEUE) && has(Part.SONG) && has(Part.ID3) && has(Part.LIST_ORDER)
+                && playApiClass!=null && playApiClass.equals(catalog("queueApi")) && queueListMethod!=null
+                && songPathMethod!=null && seekSourceClass!=null && seekValueField!=null;
+    }
     Targets() {}
 
     /** 20.7.5.8 硬编码兜底。 */
@@ -175,6 +209,7 @@ final class Targets {
     /** 以 legacy 为底，覆盖 scanned 中非空的部分。 */
     static Targets merge(Targets legacy, Targets scanned) {
         if (scanned == null) return legacy;
+        if (!scanned.scanIncomplete) legacy.catalog.putAll(scanned.catalog);
         if (notEmpty(scanned.loaderBase)) legacy.loaderBase = scanned.loaderBase;
         if (notEmpty(scanned.taskClass)) legacy.taskClass = scanned.taskClass;
         if (notEmpty(scanned.helperClass)) legacy.helperClass = scanned.helperClass;
@@ -431,6 +466,11 @@ final class Targets {
                 put(w, "songAlbumMethod", songAlbumMethod);
                 put(w, "songDurMethod", songDurMethod);
                 put(w, "songIdMethod", songIdMethod);
+                for (Part group:Part.values()) if (has(group)) {
+                    ArrayList<String> values=new ArrayList<>();
+                    for(String key:group.keys) values.add(catalog.get(key));
+                    put(w,"catalog."+group.name(),join(values));
+                }
                 w.flush();
             }
             // Atomic replace so the other QQ Music process never reads a half-written cache.
@@ -537,6 +577,10 @@ final class Targets {
             t.songAlbumMethod = emptyToNull(m.get("songAlbumMethod"));
             t.songDurMethod = emptyToNull(m.get("songDurMethod"));
             t.songIdMethod = emptyToNull(m.get("songIdMethod"));
+            for (Part group:Part.values()) {
+                String entry=m.get("catalog."+group.name());
+                if (entry!=null && !t.putGroup(group,entry.split(",",-1))) return null;
+            }
             return t.completeReaders() ? t : null;
         } catch (Throwable t) {
             return null;

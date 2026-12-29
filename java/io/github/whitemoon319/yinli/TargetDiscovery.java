@@ -58,6 +58,7 @@ final class TargetDiscovery {
             A_BOTTOM_PLAY, A_QUEUE
     };
 
+    private final CatalogDiscovery catalog = new CatalogDiscovery();
     private final Targets out = new Targets();
     private final StringBuilder log = new StringBuilder();
     private final Found st = new Found();
@@ -105,6 +106,7 @@ final class TargetDiscovery {
             td.out.ringClass = td.out.ringCornerMethod = td.out.ringPaintField = null;
             td.out.ringRadiusField = td.out.ringWidthField = null;
         }
+        if (!td.incompletePlayback) td.catalog.finish(td.out, td.log);
         if (logOut != null) logOut.append(td.log);
         return td.out;
     }
@@ -188,6 +190,11 @@ final class TargetDiscovery {
                 } catch (Throwable ignored) {
                     ringAmbiguous = true;
                     log("cannot verify progress ring");
+                }
+                try { catalog.visit(d); }
+                catch (RuntimeException ex) {
+                    catalog.failed=true;
+                    log("catalog scan failed in " + de.entry.getName() + ": " + ex.getClass().getSimpleName());
                 }
                 if (done()) continue;
                 Map<String, List<Integer>> anchors;

@@ -177,6 +177,11 @@ internal object Yinli {
         installLogSink(targets)
         capabilities = "歌词定位 ${if (targets.isCoreDiscovered) "完成" else "回退"} · 封面 ${targets.coverOuterMethods.size} 个入口" +
             " · 播放页 ${if (targets.playEnvClass != null && targets.likeInteractorClass != null && targets.serviceHolderClass != null) "发现" else "回退"}" +
+            " · 设置 ${if(targets.has(Targets.Part.SETTINGS)) "发现" else "缺失"}" +
+            " · 搜索 ${listOf(true,false).count { targets.searchReady(it) }}/2" +
+            " · 队列 ${if(targets.queueReady()) "发现" else "缺失"}" +
+            " · 文件源 ${if(targets.has(Targets.Part.STREAM)) "发现" else "缺失"}" +
+            " · 收藏 ${if(targets.has(Targets.Part.FAVORITE)) "发现" else "缺失"}" +
             if (primary) " · 导航 ${targets.deskNavSelectMethod ?: "未找到"} · 控制器 ${targets.bottomPlayMainMethod ?: "未找到"}" else ""
         main.post { attach(0) }
     }

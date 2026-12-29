@@ -12,7 +12,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
-/** Main-process bridge for the two QQ Music 21.0.7.8 single-song layouts. */
+/** Main-process bridge for the two QQ Music single-song layouts. */
 internal object CloudSearch {
     private val ui=Handler(Looper.getMainLooper())
     private val workers=Executors.newFixedThreadPool(2) { Thread(it,"YinliCatalog").apply { isDaemon=true } }
@@ -22,37 +22,21 @@ internal object CloudSearch {
     private fun safely(block:()->Unit) {
         try { block() } catch(t:Throwable) { GlassLog.w("search UI ${t.javaClass.simpleName}") }
     }
-    private fun query(loader:ClassLoader):String {
-        val type=loader.loadClass("com.tencent.qqmusic.fragment.search.h6")
-        val controller=type.getMethod("K0").invoke(null)
-        return (type.getMethod("w0").invoke(controller) as? String).orEmpty().trim()
-    }
-    private fun list(owner:Any,modern:Boolean):ViewGroup? {
-        val type=owner.javaClass
-        if(modern) return type.getMethod("O3").invoke(owner) as? ViewGroup
-        val base=type.classLoader!!.loadClass("com.tencent.qqmusic.fragment.SearchBaseListFragment")
-        return base.getDeclaredField("b").apply { isAccessible=true }.get(owner) as? android.widget.ListView
-    }
-    private fun model(loader:ClassLoader)=SearchModel(
-        loader.loadClass("com.tencent.qqmusic.business.online.response.gson.SearchResultItemSongGson"),
-        loader.loadClass("com.tencent.qqmusic.business.song.gson.k"),loader.loadClass("com.tencent.qqmusic.business.song.gson.c"))
-    @JvmStatic fun response(owner:Any,response:Any,page:Int,modern:Boolean) {
+    @JvmStatic fun response(owner:Any,response:Any,page:Int,access:SearchAccess) {
         if(!enabled() || page !in 0..19) return
-        val loader=owner.javaClass.classLoader ?: return
-        val term=query(loader)
+        val term=access.query()
         if(term.isEmpty() || term.length>150) { reset(owner);return }
         val body=response.javaClass.getField("body").get(response) ?: run { reset(owner);return }
         val items=(body.javaClass.getField("itemSong").get(body) as? List<*>)?.take(60).orEmpty()
         ui.post { safely {
-            if(!enabled() || query(loader)!=term) return@safely
-            val host=list(owner,modern) ?: return@safely
-            if(host.context.packageManager.getPackageInfo(QQ,0).versionName!=ServiceProbe.VERSION) return@safely
+            if(!enabled() || access.query()!=term) return@safely
+            val host=access.list(owner) ?: return@safely
             var session=sessions[owner]
             if(session==null || session.closed || session.term!=term || session.list.get()!==host || page==0) {
                 session?.close()
                 if(items.isEmpty()) { sessions.remove(owner);return@safely }
                 if(Yinli.enabled(CatalogPlayer.ALLOW)) CatalogPlayer.warm(host.context.applicationContext)
-                session=Session(host,loader,term,model(loader),WeakReference(owner));sessions[owner]=session;session.watch()
+                session=Session(host,access,term,access.model,WeakReference(owner));sessions[owner]=session;session.watch()
             }
             val native=session.model
             val converted=items.filterNotNull().mapNotNull { runCatching { native.read(it) }.getOrNull() }
@@ -79,7 +63,7 @@ internal object CloudSearch {
         CatalogPlayer.stop(shutdown)
         if(shutdown) workers.shutdownNow()
     }
-    private class Session(host:ViewGroup,val loader:ClassLoader,val term:String,val model:SearchModel,val owner:WeakReference<Any>):
+    private class Session(host:ViewGroup,val access:SearchAccess,val term:String,val model:SearchModel,val owner:WeakReference<Any>):
         ViewTreeObserver.OnGlobalLayoutListener,View.OnAttachStateChangeListener,ViewTreeObserver.OnScrollChangedListener {
         val list=WeakReference(host)
         var closed=false
@@ -108,7 +92,7 @@ internal object CloudSearch {
             SearchRows.options(row,song,variants,act) { active() && rev==changes && row.isInside(list.get()) }
         }
         private val lane=SearchLane(model,select)
-        private fun active()=!closed && enabled() && runCatching { query(loader)==term }.getOrDefault(false)
+        private fun active()=!closed && enabled() && runCatching { access.query()==term }.getOrDefault(false)
         private val later=Runnable { schedule() }
         fun rebound(row:LinearLayout) { lane.unbind(row) }
 
@@ -119,7 +103,7 @@ internal object CloudSearch {
             safely {
                 val host=list.get() ?: return@safely
                 if(closed || !enabled()) return@safely
-                if(query(loader)!=term) { close();return@safely }
+                if(access.query()!=term) { close();return@safely }
                 if(!host.isAttachedToWindow || !host.isShown || !host.getGlobalVisibleRect(visibleBounds)) return@safely
                 for(index in originals.keys) if(index<10 && index !in requests && originals[index]?.isNotEmpty()==true) request(index)
                 firstChild=WeakReference(host.getChildAt(0));tailChild=WeakReference(host.getChildAt(host.childCount-1))
@@ -144,7 +128,7 @@ internal object CloudSearch {
                 if(!enabled() || Thread.currentThread().isInterrupted) return@submit
                 val result=runCatching { CatalogSearch.fetch(term,page) }
                 ui.post { safely {
-                    if(closed || generation!=version || !enabled() || query(loader)!=term) return@safely
+                    if(closed || generation!=version || !enabled() || access.query()!=term) return@safely
                     val rows=result.getOrNull()
                     if(rows==null) { GlassLog.w("search unavailable page=$page ${result.exceptionOrNull()?.javaClass?.simpleName}");return@safely }
                     cloud[page]=rows

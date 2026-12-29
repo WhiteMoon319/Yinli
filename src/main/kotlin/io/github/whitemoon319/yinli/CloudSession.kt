@@ -99,6 +99,7 @@ internal object CloudSession {
         handle=null
         pinned(c).listFiles()?.filter { it.name.startsWith("ne-stream-") }?.forEach { it.delete() }
         dir(c).listFiles()?.filter { it.name.startsWith("ne-stream-") }?.forEach { it.delete() }
+        CloudStream.clearCache(c)
         KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(ALIAS) }
     }
     private fun pinned(c:Context)=File(c.noBackupFilesDir,"yinli-liked")
@@ -156,6 +157,18 @@ internal object CloudSession {
         check(marker.length()==TICKET_SIZE.toLong())
         GlassLog.i("catalog ticket ready bytes=$TICKET_SIZE type=${link.format}")
         return marker.path
+    }
+    class StreamInfo(val size:Long,val key:String)
+    /** Read size and cache identity from the local ticket; no network refresh. */
+    fun streamInfo(c:Context,f:File):StreamInfo {
+        require(f.parentFile==dir(c))
+        val j=read(f)
+        val a=requireNotNull(get(c));check(a.tag==j.getString("tag"))
+        val id=j.getString("id");val ext=f.extension
+        require(f.name=="ne-stream-"+keyFor(a.tag+":"+id)+"."+ext)
+        val size=j.getLong("size");require(size>0)
+        val quality=j.txt("quality","high")
+        return StreamInfo(size,keyFor("stream:"+a.tag+":"+id+":"+quality+":"+size+":"+ext))
     }
     fun ticket(c:Context,f:File):CloudApi.Link {
         require(f.parentFile==dir(c))

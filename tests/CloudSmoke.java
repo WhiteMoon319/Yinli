@@ -315,7 +315,7 @@ public final class CloudSmoke {
         File marker=preflight(cl,cache,ext);
         var stream=CloudStream.INSTANCE;
         var ctx=new android.content.ContextWrapper(null){@Override public File getCacheDir(){return cache;}};
-        var maker=cl.loadClass(p+"upstream."+(ext.equals("mp3")?"m":"n")).getConstructor(String.class,int.class);
+        var maker=cl.loadClass(Yinli.discovered.catalog(ext.equals("mp3")?"fileFactory":"subFactory")).getConstructor(String.class,int.class);
         var original=maker.newInstance(marker.getPath(),0);
         var replacement=CloudStream.replaceLocal(ctx,cl,original);
         check(replacement!=null,"local factory replaced");
@@ -387,12 +387,13 @@ public final class CloudSmoke {
         try {
             check(android.os.Process.myUid()==2000,"shell only");
             var cl=new PathClassLoader(args[0],args[1],CloudSmoke.class.getClassLoader());
+            var targets=CatalogHostSmoke.discover(args);
             if(args[3].equals("cloud-model")) {
                 var ctx=LyricsSmoke.testContext();
                 String path="com.tencent.qqmusic.fragment.morefeatures.settings.";
-                var pkg=cl.loadClass(path+"packages.f");var base=cl.loadClass(path+"base.BaseSettingPackage");
+                var pkg=cl.loadClass(targets.catalog("settingsOwner"));var base=cl.loadClass(targets.catalog("settingsBase"));
                 check(pkg.getSuperclass()==base,"settings base");base.getDeclaredMethod("onCreate");base.getDeclaredMethod("rebuildSetting");
-                base.getDeclaredField("settings");base.getDeclaredField("context");
+                base.getDeclaredField(targets.catalog("settingsList"));base.getDeclaredField(targets.catalog("settingsContext"));
                 var model=cl.loadClass(path+"base.Setting");
                 var rows=new ArrayList<Object>();
                 for(int rebuild=0;rebuild<2;rebuild++) {

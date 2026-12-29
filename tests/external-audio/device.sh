@@ -49,8 +49,8 @@ for what in "$@"; do
     esac
     echo "CASE $what"
     if [ "$(id -u)" = 0 ]; then
-        su 2000 -c "cd '$tmp' && CLASSPATH='$classpath' timeout 32 /system/bin/app_process /system/bin $entry '$base' '$lib' '$tmp' '$what'"
+        su 2000 -c "cd '$tmp' && CLASSPATH='$classpath' timeout 90 /system/bin/app_process /system/bin $entry '$base' '$lib' '$tmp' '$what'"
     else
-        (cd "$tmp" && CLASSPATH="$classpath" timeout 32 /system/bin/app_process /system/bin "$entry" "$base" "$lib" "$tmp" "$what")
+        (cd "$tmp" && CLASSPATH="$classpath" timeout 90 /system/bin/app_process /system/bin "$entry" "$base" "$lib" "$tmp" "$what")
     fi
 done

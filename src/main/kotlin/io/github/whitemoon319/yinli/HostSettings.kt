@@ -19,7 +19,7 @@ internal object HostOptions {
     val quality=linkedMapOf("standard" to "标准","high" to "高品质","lossless" to "无损","hires" to "Hi-Res")
     val orientation=listOf("跟随 QQ 音乐","自动旋转","横屏","竖屏")
     val flags=mapOf(
-        SettingsPage.SOURCE to linkedMapOf(CatalogSearch.OPT to "网易云单曲混排",CatalogPlayer.ALLOW to "QQ 内播放","network" to "联网补全歌词","local" to "读取本地歌词","covers" to "封面增强","offline" to "缓存歌词与封面"),
+        SettingsPage.SOURCE to linkedMapOf(CatalogSearch.OPT to "网易云单曲混排",CatalogPlayer.ALLOW to "QQ 内播放","network" to "联网补全歌词","local" to "读取本地歌词","covers" to "封面增强","offline" to "缓存歌词、封面与音频"),
         SettingsPage.HOME to mapOf("homePanel" to "音璃首页"),
         SettingsPage.PLAYER to linkedMapOf("player" to "音璃播放页","directPlayer" to "从迷你播放器直达","breathing" to "封面呼吸","audio" to "显示音频参数"),
         SettingsPage.LYRICS to linkedMapOf("glow" to "逐字发光","spring" to "弹簧滚动","trans" to "翻译歌词","roma" to "音译歌词"),
@@ -232,7 +232,7 @@ internal object HostSettings {
                 CatalogSearch.OPT -> "在单曲搜索结果中显示网易云版本"
                 CatalogPlayer.ALLOW -> "点按播放，长按选版本或加入我喜欢"
                 "network" -> "按音源优先级查询缺失的歌词"
-                "offline" -> "方便离线查看，不保存在线歌曲音频"
+                "offline" -> "缓存听过的歌曲分段，重听时直接读取本地缓存"
                 "eco" -> "降低采样和刷新频率，减少动态效果"
                 else -> ""
             }

@@ -77,7 +77,37 @@ internal object CatalogSearch {
 }
 
 /** QQ 21.0.7.8 search payload. This is a local display object, never a QQ song identifier. */
-internal class SearchModel(private val row:Class<*>,private val singer:Class<*>,private val album:Class<*>) {
+/** Resolve the whole tab before installing hooks. Keep only metadata, never a host instance. */
+internal class SearchAccess(t:Targets,loader:ClassLoader,modern:Boolean,fragment:Class<*>,view:Class<*>,row:Class<*>) {
+    private val key=if(modern) "modern" else "classic"
+    private val controller=loader.loadClass(t.catalog(key+"Controller"))
+    private val instance=controller.getMethod(t.catalog(key+"Instance"))
+    private val term=controller.getMethod(t.catalog(key+"Query"))
+    private val getter=if(modern) fragment.getMethod(t.catalog("modernList")) else null
+    private val field=if(modern) null else loader.loadClass(t.catalog("listBase")).getDeclaredField(t.catalog("listField")).apply { isAccessible=true }
+    val model=SearchModel(row)
+    init {
+        require(t.searchReady(modern) && instance.returnType==controller && java.lang.reflect.Modifier.isStatic(instance.modifiers))
+        require(term.returnType==String::class.java && !java.lang.reflect.Modifier.isStatic(term.modifiers))
+        require(if(getter!=null) android.view.ViewGroup::class.java.isAssignableFrom(getter.returnType)
+            else field!!.declaringClass.isAssignableFrom(fragment) && field.type==android.widget.ListView::class.java)
+        require(view.getDeclaredField(t.catalog(key+"Data")).type==row)
+        val holder=view.getMethod("getViewHolder").returnType
+        for(name in listOf("rowTitle","rowDetail")) require(holder.getMethod(t.catalog(name)).returnType==android.widget.TextView::class.java)
+    }
+    fun query()=(term.invoke(instance.invoke(null)) as? String).orEmpty().trim()
+    fun list(owner:Any)=(if(getter!=null) getter.invoke(owner) else field!!.get(owner)) as? android.view.ViewGroup
+}
+
+internal class SearchModel(private val row:Class<*>) {
+    // Both model classes follow the row's declared types. Gson's wire name survives obfuscation.
+    private fun nameField(type:Class<*>)=type.fields.single { field ->
+        field.type==String::class.java && !java.lang.reflect.Modifier.isStatic(field.modifiers) &&
+            (field.name=="name" || field.declaredAnnotations.any { a ->
+                val annotation=a.annotationClass.java
+                annotation.name.endsWith(".SerializedName") && annotation.getMethod("value").invoke(a)=="name"
+            })
+    }
     private val id=row.getField("id")
     private val mid=row.getField("mid")
     private val name=row.getField("name")
@@ -85,8 +115,10 @@ internal class SearchModel(private val row:Class<*>,private val singer:Class<*>,
     private val seconds=row.getField("interval")
     private val record=row.getField("album")
     private val artists=row.getField("singerList")
-    private val artistName=singer.getField("c")
-    private val albumName=album.getField("c")
+    private val singer=(artists.genericType as java.lang.reflect.ParameterizedType).actualTypeArguments.single() as Class<*>
+    private val album=record.type
+    private val artistName=nameField(singer)
+    private val albumName=nameField(album)
     private val fake=row.getMethod("isFakeSearchSong")
     fun key(item:Any):String? {
         if(!row.isInstance(item)) return null

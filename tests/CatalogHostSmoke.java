@@ -7,6 +7,13 @@ import static io.github.whitemoon319.yinli.CatalogSmoke.check;
 
 /** Inspect only the installed catalog models and methods. No connection to the host or its services. */
 public final class CatalogHostSmoke {
+    static Targets discover(String[] args) {
+        var file=new java.io.File(args[2],"targets.txt");
+        var result=file.exists()?Targets.load(file):TargetDiscovery.scanApks(new java.io.File[]{new java.io.File(args[0])},null);
+        check(result!=null && !result.scanIncomplete,"invalid host scan");
+        Yinli.discovered=Targets.merge(Targets.legacy(),result);
+        return Yinli.discovered;
+    }
     public static void main(String[] args){
         try{
             check(android.os.Process.myUid()==2000,"shell only");Looper.prepareMainLooper();
@@ -15,22 +22,23 @@ public final class CatalogHostSmoke {
             Class<?> row=loader.loadClass(gson+"SearchResultItemSongGson");
             var response=loader.loadClass(gson+"SearchResultRespGson");response.getField("body").getType().getField("itemSong");
             Class<?> item=loader.loadClass("com.tencent.qqmusicplayerprocess.songinfo.SongInfo");
-            Class<?> ctrl=loader.loadClass(pkg+"h6");ctrl.getMethod("K0");ctrl.getMethod("w0");
+            var t=discover(args);
             for(boolean modern:new boolean[]{true,false}) {
-                String suffix=modern?"New":"";Class<?> fragment=loader.loadClass(pkg+"SearchSongFragment"+suffix);
-                Class<?> view=loader.loadClass(pkg+"view.SearchSongView"+suffix);
-                fragment.getDeclaredMethod(modern?"a4":"G3",response,int.class);
-                fragment.getDeclaredMethod(modern?"q3":"o3");fragment.getDeclaredMethod("onDestroy");
-                if(modern){fragment.getMethod("O3");view.getDeclaredMethod("setData",row,int.class);}
-                else {loader.loadClass(base+"fragment.SearchBaseListFragment").getDeclaredField("b");view.getDeclaredMethod("setData",row,item,int.class);}
-                check(view.getDeclaredField("R").getType()==row,"metadata slot");
+                String key=modern?"modern":"classic";
+                check(t.searchReady(modern),"incomplete "+key);
+                Class<?> fragment=loader.loadClass(t.catalog(key+"Fragment"));
+                Class<?> view=loader.loadClass(t.catalog(key+"Row"));
+                fragment.getDeclaredMethod(t.catalog(key+"Load"),response,int.class);
+                fragment.getDeclaredMethod(t.catalog(key+"Clear"));fragment.getDeclaredMethod("onDestroy");
+                if(modern) view.getDeclaredMethod("setData",row,int.class);
+                else view.getDeclaredMethod("setData",row,item,int.class);
                 view.getConstructor(android.content.Context.class);
                 check(view.getMethod("getResultInfoGson").getReturnType()==row,"late binding model");
                 check(view.getMethod("getMSongInfo").getReturnType()==item,"visible song getter");
-                var holder=view.getMethod("getViewHolder").getReturnType();holder.getMethod("a0");holder.getMethod("Z");
-                System.out.println("PASS search tab and row methods "+fragment.getSimpleName());
+                new SearchAccess(t,loader,modern,fragment,view,row);
+                System.out.println("PASS discovered search tab, query, row and labels "+fragment.getSimpleName());
             }
-            var model=new SearchModel(row,loader.loadClass(base+"business.song.gson.k"),loader.loadClass(base+"business.song.gson.c"));
+            var model=new SearchModel(row);
             var input=new CatalogSong("91827","测试项",List.of("甲","乙"),"示例专辑",211200,List.of());
             Object display=model.local(input);var pair=model.labels(display);
             check(pair.getFirst().equals("测试项") && pair.getSecond().equals("甲 / 乙 - 示例专辑"),"label binding");

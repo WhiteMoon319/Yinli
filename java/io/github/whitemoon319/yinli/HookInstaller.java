@@ -32,12 +32,13 @@ final class HookInstaller {
 
         try { Yinli.start(targets, isMainProcess()); } catch (Throwable error) { Utils.logE("settings init failed", error); }
         if (isMainProcess()) {
-            hookSettings(xp,cl);
+            hookSettings(xp,cl,targets);
             hookQueue(xp, cl, targets);
-            hookSongSearch(xp,cl,true);
-            hookSongSearch(xp,cl,false);
+            hookSongSearch(xp,cl,targets,true);
+            hookSongSearch(xp,cl,targets,false);
         }
         hookStream(xp,cl);
+        hookFileCheck(xp,cl,targets);
         hookLoaderCallback(xp, targets);
         hookParseHelper(xp, targets);
         hookMusicDiskPlaceholder(xp, cl, targets);
@@ -81,12 +82,40 @@ final class HookInstaller {
         } catch(Throwable ignored) { Utils.logW("catalog stream hook unavailable"); }
     }
 
-    private static void hookSettings(XposedModule xp,ClassLoader cl) {
+    private static void hookFileCheck(XposedModule xp,ClassLoader cl,Targets t) {
+        if(!t.has(Targets.Part.FILE_CHECK)) { Utils.logW("song file check targets unavailable"); return; }
         try {
-            String prefix="com.tencent.qqmusic.fragment.morefeatures.settings.";
-            Class<?> type=cl.loadClass(prefix+"packages.f");
-            Class<?> base=cl.loadClass(prefix+"base.BaseSettingPackage");
-            Field context=base.getDeclaredField("context"), list=base.getDeclaredField("settings");
+            Class<?> song=cl.loadClass(t.songInfoClass);
+            Method check=song.getMethod(t.catalog("fileCheck"));
+            xp.hook(check).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                Object result=chain.proceed();
+                if(Boolean.TRUE.equals(result)) return result;
+                try {
+                    Object self=chain.getThisObject();
+                    String path=self==null?null:Songs.path(self);
+                    android.content.Context ctx=Yinli.streamContext();
+                    if(ctx!=null && path!=null && path.contains("/yinli-library/ne-stream-")) {
+                        java.io.File f=CloudStream.INSTANCE.marker(ctx.getCacheDir(),path);
+                        if(f!=null && f.isFile() && f.length()>0) {
+                            Utils.log("catalog ticket accepted by song file check");
+                            return Boolean.TRUE;
+                        }
+                    }
+                } catch(Throwable ignored) {}
+                return result;
+            });
+            Utils.log("song file check hooked "+t.catalog("fileCheck"));
+        } catch(Throwable e) { Utils.logW("song file check unavailable "+e.getClass().getSimpleName()); }
+    }
+
+    private static void hookSettings(XposedModule xp,ClassLoader cl,Targets t) {
+        if(!t.has(Targets.Part.SETTINGS)) { Utils.logW("settings targets unavailable"); return; }
+        try {
+            Class<?> type=cl.loadClass(t.catalog("settingsOwner"));
+            Class<?> base=cl.loadClass(t.catalog("settingsBase"));
+            if(type.getSuperclass()!=base) return;
+            Field context=base.getDeclaredField(t.catalog("settingsContext")), list=base.getDeclaredField(t.catalog("settingsList"));
+            if(context.getType()!=android.content.Context.class || list.getType()!=java.util.List.class) return;
             context.setAccessible(true);list.setAccessible(true);
             for(String name:new String[]{"onCreate","rebuildSetting"}) {
                 xp.hook(base.getDeclaredMethod(name)).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
@@ -94,7 +123,7 @@ final class HookInstaller {
                     Object owner=chain.getThisObject();
                     if(owner!=null && owner.getClass()==type) try {
                         HostSettings.insert(cl,(android.content.Context)context.get(owner),(java.util.List)list.get(owner));
-                    } catch(Throwable t) { Utils.logW("settings row unavailable "+t.getClass().getSimpleName()); }
+                    } catch(Throwable error) { Utils.logW("settings row unavailable "+error.getClass().getSimpleName()); }
                     return result;
                 });
             }
@@ -102,19 +131,21 @@ final class HookInstaller {
     }
 
     // Limit the callbacks to actual song tabs, excluding ringtones and other subclasses.
-    private static void hookSongSearch(XposedModule xp,ClassLoader cl,boolean modern) {
+    private static void hookSongSearch(XposedModule xp,ClassLoader cl,Targets t,boolean modern) {
+        if(!t.searchReady(modern)) return;
         String suffix=modern?"New":"";
-        String pkg="com.tencent.qqmusic.fragment.search.";
+        String key=modern?"modern":"classic";
         String gson="com.tencent.qqmusic.business.online.response.gson.";
         try {
-            Class<?> fragment=Class.forName(pkg+"SearchSongFragment"+suffix,false,cl);
-            Class<?> view=Class.forName(pkg+"view.SearchSongView"+suffix,false,cl);
+            Class<?> fragment=Class.forName(t.catalog(key+"Fragment"),false,cl);
+            Class<?> view=Class.forName(t.catalog(key+"Row"),false,cl);
             Class<?> item=Class.forName(gson+"SearchResultItemSongGson",false,cl);
-            Method load=fragment.getDeclaredMethod(modern?"a4":"G3",Class.forName(gson+"SearchResultRespGson",false,cl),int.class);
+            Method load=fragment.getDeclaredMethod(t.catalog(key+"Load"),Class.forName(gson+"SearchResultRespGson",false,cl),int.class);
             Method bind=modern?view.getDeclaredMethod("setData",item,int.class):view.getDeclaredMethod("setData",item,
                 Class.forName("com.tencent.qqmusicplayerprocess.songinfo.SongInfo",false,cl),int.class);
-            Method clear=fragment.getDeclaredMethod(modern?"q3":"o3");
+            Method clear=fragment.getDeclaredMethod(t.catalog(key+"Clear"));
             Method destroy=fragment.getDeclaredMethod("onDestroy");
+            SearchAccess access=new SearchAccess(t,cl,modern,fragment,view,item);
             for (Method end:new Method[]{clear,destroy}) {
                 xp.hook(end).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     Object owner=chain.getThisObject();
@@ -135,7 +166,7 @@ final class HookInstaller {
                 Object result=chain.proceed();
                 Object owner=chain.getThisObject();
                 if(owner!=null && owner.getClass()==fragment && chain.getArg(0)!=null) {
-                    try { CloudSearch.response(owner,chain.getArg(0),(Integer)chain.getArg(1),modern); }
+                    try { CloudSearch.response(owner,chain.getArg(0),(Integer)chain.getArg(1),access); }
                     catch(Throwable e){Utils.logW("search response "+e.getClass().getSimpleName());}
                 }
                 return result;

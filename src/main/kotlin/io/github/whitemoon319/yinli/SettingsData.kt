@@ -57,7 +57,7 @@ internal fun SettingsActivity.sourceSettings() {
     }
     group("封面与本地数据") {
         toggle("covers", "封面增强")
-        toggle("offline", "持久缓存歌词与封面", "关闭后只可导出之前缓存或手动匹配的歌词")
+        toggle("offline", "持久缓存歌词、封面与音频", "关闭后不再写入或读取已缓存的歌曲分段")
         row("清理自动缓存", "保留手动匹配和自定义封面", ::confirmClear)
     }
 }

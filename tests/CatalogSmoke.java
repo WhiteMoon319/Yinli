@@ -14,7 +14,7 @@ final class CatalogSmoke {
     static final CatalogSearch catalog=CatalogSearch.INSTANCE;
     static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
     static CatalogSong song(String id,String name,int ms){return new CatalogSong(id,name,List.of("Ａ","B"),"Paper",ms,List.of());}
-    public static final class Credit { public String c; }
+    public static final class Credit { public String name; }
     public static final class Model {
         public String title,name,mid; public long id; public int interval; public Credit album; public List<Credit> singerList;
         public boolean isFakeSearchSong(){return false;}
@@ -46,7 +46,7 @@ final class CatalogSmoke {
         public TextView a0(){return title;}
         public TextView Z(){return artist;}
         public Model getResultInfoGson(){return R;}
-        void bindItem(Model value){R=value;title.setText(value.name);artist.setText(value.album.c);}
+        void bindItem(Model value){R=value;title.setText(value.name);artist.setText(value.album.name);}
     }
     static void layout(View root) {
         root.measure(View.MeasureSpec.makeMeasureSpec(980,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1440,View.MeasureSpec.EXACTLY));
@@ -87,16 +87,18 @@ final class CatalogSmoke {
         System.out.println("PASS detached QQ controller and plain labels, no pinned row or changed margin");
         var fallback=new RefreshableRecyclerViewNew(ctx);fallback.addView(new TextView(ctx));layout(fallback);
         var candidates=new ArrayList<CatalogSong>();for(int i=1;i<=12;i++) candidates.add(song(""+i,"同名曲 "+i,200000));
+        check(SearchRows.INSTANCE.fallback(fallback,candidates,(v,x)->Unit.INSTANCE)==null,"unknown header accepted");
+        check(Yinli.discovered.putGroup(Targets.Part.HEADER,RefreshableRecyclerViewNew.class.getName(),"headerSlot","addSlot"),"header metadata");
         var hit=new ArrayList<String>();var section=SearchRows.INSTANCE.fallback(fallback,candidates,(v,x)->{hit.add(x.getId());return Unit.INSTANCE;});
         check(section!=null && section.getGroup().getChildCount()==5,"four alternatives and expand control");
         section.getGroup().getChildAt(4).callOnClick();check(section.getGroup().getChildCount()==13,"all 12 visible");
         section.getGroup().getChildAt(10).callOnClick();check(hit.equals(List.of("11")),"wrong version");
-        section.getRemove().invoke();check(fallback.x.getChildCount()==0,"leftover fallback");
+        section.getRemove().invoke();check(fallback.headerSlot.getChildCount()==0,"leftover fallback");
         System.out.println("PASS in-list expansion to 12 and selection of result 11");
     }
     public static final class RefreshableRecyclerViewNew extends LinearLayout {
-        private final LinearLayout x;
-        public RefreshableRecyclerViewNew(Context ctx){super(ctx);x=new LinearLayout(ctx);x.setOrientation(VERTICAL);addView(x);}
+        private final LinearLayout headerSlot;
+        public RefreshableRecyclerViewNew(Context ctx){super(ctx);headerSlot=new LinearLayout(ctx);headerSlot.setOrientation(VERTICAL);addView(headerSlot);}
     }
     public static final class Liked {
         boolean on;int calls;
@@ -166,11 +168,13 @@ final class CatalogSmoke {
         var same=new Selection();same.before=focused;same.sample=new CatalogQueue.Playback(5,9,false,1060L);
         same.run();check(same.selects==0 && same.resumes==1,"explicit tap on paused item");
         for(var state:List.of(new CatalogQueue.Playback(4,7,false,-1L),new CatalogQueue.Playback(5,8,false,0L),
-                new CatalogQueue.Playback(5,7,true,0L),new CatalogQueue.Playback(5,7,false,82L),
+                new CatalogQueue.Playback(5,7,true,0L),
                 new CatalogQueue.Playback(501,7,false,-1L),new CatalogQueue.Playback(6,7,false,0L))) {
             var skip=new Selection();skip.sample=state;skip.run();check(skip.resumes==0,"unexpected playback "+state);
         }
-        System.out.println("PASS current tap, playing, changed action, focus loss, progress, unknown time and stopped state");
+        var restored=new Selection();restored.sample=new CatalogQueue.Playback(5,7,false,82L);
+        restored.run();check(restored.resumes==1,"pause at restored position must resume once");
+        System.out.println("PASS current tap, playing, changed action, focus loss, restored pause resume, unknown time and stopped state");
         var switched=new Selection();switched.after=new CatalogQueue.State(added.getRows(),2,102,0);
         switched.run();check(switched.resumes==0,"switched away");
         var moved=new Selection();moved.after=new CatalogQueue.State(List.of(b,t,a),1,102,0);
@@ -222,7 +226,12 @@ final class CatalogSmoke {
             check(box.getChildCount()==before && head.getChildCount()==1 && title.getText().equals("晴窗"),"recycle failed");
         }
         System.out.println("PASS native labels, same-song badge plus alternate row, 15 rebinds, click routing and restoration");
-        var template=new Shell(c);var model=new SearchModel(Model.class,Credit.class,Credit.class);
+        var savedTargets=Yinli.discovered;
+        Yinli.discovered=new Targets();
+        Yinli.discovered.putGroup(Targets.Part.ROW_NEW,SearchSongViewNew.class.getName(),"R");
+        Yinli.discovered.putGroup(Targets.Part.ROW_OLD,Shell.class.getName(),"R");
+        Yinli.discovered.putGroup(Targets.Part.LABELS,"a0","Z");
+        var template=new Shell(c);var model=new SearchModel(Model.class);
         var bound=SearchRows.INSTANCE.mount(box,title,sub,plan.get(a.getId()),s->{throw new AssertionError("unexpected fallback");},template,model,s->{clicks.add(s.getId());return Unit.INSTANCE;});
         var actual=(Shell)box.getChildAt(before);
         check(actual!=template && actual.R.id==0 && actual.R.mid.equals("") && actual.R.name.equals(live.getTitle()),"bad model");
@@ -230,7 +239,7 @@ final class CatalogSmoke {
         check(actual.favorite.getVisibility()==View.GONE && template.R==null && template.favorite.getVisibility()==View.VISIBLE,"host action leakage");
         actual.callOnClick();check(clicks.equals(List.of("201")),"native source mismatch");bound.remove();
         check(box.getChildCount()==before && head.getChildCount()==1,"native restore");
-        late(c,model,qq,plan);playback();
+        late(c,model,qq,plan);Yinli.discovered=savedTargets;playback();
         System.out.println("PASS QQ-shaped local display model, native holder, separated action and untouched original");
     }
 }

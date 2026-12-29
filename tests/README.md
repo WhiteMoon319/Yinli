@@ -152,3 +152,13 @@ CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 75 app_process 
 ### 2.5 内置设置与性能回归
 
 `HostScreenSmoke` 使用生产 View 和模拟状态，在 390 dp 日间、夜间、320 dp 大字体及横屏下检查布局、返回操作、开关局部更新、排序、保留播放按钮、扫码版面及离页回调。`HostOptions.refresh` 的测试覆盖单独修改音源、外观、混合导入和未知选项。`CloudSmoke` 检查取址请求的取消范围和分段缓存淘汰。`CatalogSmoke` 核实复用队列条目时只做两次切换前读取并保留状态读回。独立测试不执行真实账号登录或真实队列写入。
+
+### 2.5.1 动态发现
+
+`bash tests/check-playback.sh QQ-21.apk QQ-20.apk` 在 JVM 上将 APK 当作数据读取。覆盖两个设置页面目标、两种单曲页、歌曲模型、收藏、文件工厂、队列入口和缓存回读。把两版合并作为冲突样本，再模拟缺失 split 和截断缓存。旧版没有同一套文件工厂和特殊队列保护，相关操作应保持关闭。
+
+`catalog-model`、`cloud-model`、`cloud-player`、`service-model`、`service-alias` 在独立进程加载测试目标。默认从所给 APK 扫描。若测试环境预先生成了同一 APK 的 `targets.txt`，可放进该轮临时目录来测试缓存路径。测试程序不读取真实 QQ 账号或实际队列。服务写入使用代理，播放器使用本地静音样本。
+
+### 2.5.1 文件检查放行与续播
+
+`check-playback.sh` 另外验证在 `SongInfo` 上只按结构特征找到一个文件检查方法，两版安装包各一个。合并两版后还会检查冲突的文件检查入口是否已停用。Hook 只在 QQ 返回不可播放且路径指向音璃有效票据时改为可播放；其他文件仍走 QQ 自身判断。`CatalogSmoke` 覆盖：切歌后 QQ 暂停在非 0 进度时补发一次续播，未知进度不续播，焦点丢失与来源变化不续播。

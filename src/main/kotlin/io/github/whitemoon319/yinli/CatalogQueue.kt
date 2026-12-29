@@ -78,8 +78,8 @@ internal object CatalogQueue {
             if(!resumed && sample.paused()) {
                 if(inPlace) {
                     if(sample!=current) return SENT
-                } else if(sample.from!=port.normalSource() || sample.ms!=0L) {
-                    GlassLog.i("catalog autoplay skipped sourceChanged=${sample.from!=port.normalSource()} atStart=${sample.ms==0L}")
+                } else if(sample.from!=port.normalSource() || sample.ms<0L) {
+                    GlassLog.i("catalog autoplay skipped sourceChanged=${sample.from!=port.normalSource()} knownTime=${sample.ms>=0L}")
                     return SENT
                 }
                 // Re-read both playlist views, active SongInfo and QPlay routing before the only write.
@@ -131,11 +131,12 @@ internal object CatalogQueue {
     }
     fun play(loader:ClassLoader,location:String,item:CatalogSong,mark:(String)->Unit,valid:()->Boolean):String {
         val t=requireNotNull(Yinli.targets())
+        if(!t.queueReady()) return "未能核实 QQ 音乐的队列接口"
         val type=loader.loadClass(requireNotNull(t.playApiClass))
         val song=loader.loadClass(requireNotNull(t.songInfoClass))
-        val extra=loader.loadClass("com.tencent.qqmusiccommon.util.music.ExtraInfo")
-        val source=loader.loadClass("com.tencent.qqmusicplayerprocess.servicenew.FromInfo")
-        val normal=source.getField("value").getInt(source.getField("FROM_NORMAL").get(null))
+        val extra=loader.loadClass(t.catalog("queueExtra"))
+        val source=loader.loadClass(t.seekSourceClass)
+        val normal=source.getField(t.seekValueField).getInt(source.getField("FROM_NORMAL").get(null))
         val api=loader.loadClass(requireNotNull(t.playEnvClass)).getMethod(requireNotNull(t.playEnvMethod)).invoke(null)
         require(type.isInstance(api))
         return submit(Host(t,type,song,extra,requireNotNull(api),location,item,normal,mark),valid)
@@ -144,14 +145,15 @@ internal object CatalogQueue {
     fun localSong(song:Class<*>,item:CatalogSong,path:String):Any {
         val id=localId(item,path)
         val obj=song.getConstructor(Long::class.javaPrimitiveType,Int::class.javaPrimitiveType).newInstance(id,0)
-        fun put(method:String,text:String) {song.getMethod(method,String::class.java).invoke(obj,text)}
-        val artist=item.artists.joinToString(" / ")
-        put("f9",item.title);put("O9",artist);put("w7",item.album)
-        val id3=song.getMethod("H2").invoke(obj)!!
-        id3.javaClass.getMethod("k",String::class.java).invoke(id3,item.album)
-        id3.javaClass.getMethod("l",String::class.java).invoke(id3,artist)
-        song.getMethod("Y7",Long::class.javaPrimitiveType).invoke(obj,item.ms)
-        put("h8",path)
+        val t=requireNotNull(Yinli.targets())
+        require(t.has(Targets.Part.SONG) && t.has(Targets.Part.ID3) && t.songInfoClass==song.name)
+        song.getMethod(t.catalog("titleSet"),String::class.java).invoke(obj,item.title)
+        val id3=song.getMethod(t.catalog("id3Get")).invoke(obj)!!
+        id3.javaClass.getMethod(t.catalog("albumSet"),String::class.java).invoke(id3,item.album)
+        id3.javaClass.getMethod(t.catalog("artistSet"),String::class.java).invoke(id3,item.artists.joinToString(" / "))
+        song.getMethod(t.catalog("durationSet"),Long::class.javaPrimitiveType).invoke(obj,item.ms)
+        song.getMethod(t.catalog("localPathSet"),String::class.java).invoke(obj,path)
+        require(Songs.id(obj)==id && Songs.path(obj)==path && Songs.title(obj)==item.title && abs(Songs.duration(obj)-item.ms)<=1000)
         return obj
     }
     class Host(private val t:Targets,private val type:Class<*>,private val song:Class<*>,
@@ -160,18 +162,29 @@ internal object CatalogQueue {
         private val content=location.startsWith("content://")
         private val path=if(content) location else File(location).canonicalPath
         private val id=localId(item,path)
-        private val identity=song.getMethod("K2")
+        private val identity=song.getMethod(t.catalog("localKey"))
         private val append=type.getMethod("addNextPlaySong",song,extra)
         private val switch=type.getMethod("switchPos",Int::class.javaPrimitiveType,Int::class.javaPrimitiveType,Long::class.javaPrimitiveType)
         private val byPos=type.getMethod("getNormalSongByPos",Int::class.javaPrimitiveType)
-        private val local=song.getMethod("w6")
-        private val pathGetter=song.getMethod("m2")
+        private val local=song.getMethod(t.catalog("localCheck"))
+        private val pathGetter=song.getMethod(t.songPathMethod)
         private val marker=if(!content && path.contains("/yinli-library/ne-stream-")) {
             File(path).parentFile?.parentFile?.let { CloudStream.marker(it,path) }
         } else null
         private fun get(n:String?):Any {
             if(n==null) throw QueueIssue("api","QQ 队列接口尚未就绪")
             return type.getMethod(n).invoke(api) ?: unstable("missing-$n")
+        }
+        // QQ may report the same app-owned ticket through another directory alias or
+        // with a file:// prefix after a restore. Match the exact ticket file instead.
+        private fun ticket(obj:Any):Boolean {
+            val m=marker ?: return false
+            if(local.invoke(obj)!=true) return false
+            val text=pathGetter.invoke(obj) as? String ?: return false
+            val f=runCatching { File(text.removePrefix("file://")).canonicalFile }.getOrNull() ?: return false
+            if(f.name!=m.name) return false
+            val root=m.parentFile?.parentFile ?: return false
+            return CloudStream.marker(root,f.path)==m
         }
         private var marked=false
         private fun matched(obj:Any):Row {
@@ -183,15 +196,9 @@ internal object CatalogQueue {
             val key=identity.invoke(obj) as Long
             val raw=Songs.id(obj)
             val matchesId=key==id || raw==id
-            // Only an exact, app-owned stream ticket can survive QQ re-labelling a
-            // restored local item. Never match by display title or remote music ID.
-            if(marker!=null && local.invoke(obj)==true) {
-                val text=pathGetter.invoke(obj) as? String
-                if(text!=null && text.endsWith("/"+marker.name) &&
-                    CloudStream.marker(marker.parentFile!!.parentFile!!,text)==marker) {
-                    return matched(requireNotNull(obj))
-                }
-            }
+            // The app's own ticket file identifies our entry even when QQ relabels the
+            // restored local item or reports its path through another directory alias.
+            if(marker!=null && !content && obj!=null && ticket(obj)) return matched(obj)
             if(!matchesId) return Row(key,raw,false)
             if(key!=id || raw!=id) throw QueueIssue("id","QQ 队列中的歌曲标识冲突，已停止切歌")
             val actual=Songs.path(obj)?.let { if(content) it else File(it.removePrefix("file://")).canonicalPath }
@@ -211,10 +218,12 @@ internal object CatalogQueue {
             val mode=get(t.playModeMethod) as Int
             if(mode !in 102..103) throw QueueIssue("mode","请切换到顺序播放或列表循环后再点播")
             val original=get("getPlaylist")
-            if(original.javaClass.getMethod("o0").invoke(original)!=false || original.javaClass.getMethod("U0").invoke(original)!=false)
+            if(original.javaClass.name!=t.catalog("listType")) throw QueueIssue("api","QQ 队列类型未通过校验")
+            if(original.javaClass.getMethod(t.catalog("specialFirst")).invoke(original)!=false ||
+                original.javaClass.getMethod(t.catalog("specialSecond")).invoke(original)!=false)
                 throw QueueIssue("special","请退出推荐或离线专用队列，再从普通歌单点播")
-            // switchPos -> o7 -> q7 indexes H(), not the view sorted for display.
-            val all=original.javaClass.getMethod("H").invoke(original) as List<*>
+            // Use the guarded backing list selected by QQ, independently of the display order.
+            val all=original.javaClass.getMethod(t.catalog("actualRows")).invoke(original) as List<*>
             if(size!=all.size) unstable("size-mismatch")
             val rows=all.map(::row)
             val actual=(get(t.queueListMethod) as List<*>).map(::row)
@@ -238,8 +247,8 @@ internal object CatalogQueue {
         // The service's isPauseForFocusLoss is not exported on the IPC interface.
         // X6 records the interruption source in the same field read by getActionFrom.
         private val interruptions=run {
-            val source=type.classLoader!!.loadClass("com.tencent.qqmusicplayerprocess.servicenew.FromInfo")
-            val value=source.getField("value")
+            val source=type.classLoader!!.loadClass(t.seekSourceClass)
+            val value=source.getField(t.seekValueField)
             listOf("FROM_AUDIOFOCUS","FROM_BECOMING_NOISY","FROM_RING").map { value.getInt(source.getField(it).get(null)) }
         }
         override fun normalSource()=normal

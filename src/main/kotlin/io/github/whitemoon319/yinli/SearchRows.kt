@@ -44,14 +44,20 @@ internal object SearchRows {
                  refSub:TextView,select:()->Unit):View {
         val type=template.javaClass
         val native=type.getConstructor(Context::class.java).newInstance(template.context) as LinearLayout
-        val data=type.getDeclaredField("R").apply { isAccessible=true }
+        val t=requireNotNull(Yinli.targets())
+        val key=when(type.name) {
+            t.catalog("modernRow") -> "modernData"
+            t.catalog("classicRow") -> "classicData"
+            else -> error("unverified song row")
+        }
+        val data=type.getDeclaredField(t.catalog(key)).apply { isAccessible=true }
         val value=model.local(item)
         require(data.type==value.javaClass && data.get(native)==null)
         data.set(native,value)
         val labels=model.labels(requireNotNull(data.get(native)))
         val holder=type.getMethod("getViewHolder").invoke(native) ?: error("missing holder")
-        val name=holder.javaClass.getMethod("a0").invoke(holder) as TextView
-        val sub=holder.javaClass.getMethod("Z").invoke(holder) as TextView
+        val name=holder.javaClass.getMethod(t.catalog("rowTitle")).invoke(holder) as TextView
+        val sub=holder.javaClass.getMethod(t.catalog("rowDetail")).invoke(holder) as TextView
         val line=name.parent as LinearLayout
         require(line.orientation==LinearLayout.HORIZONTAL && name.isInside(native) && sub.isInside(native))
         // Do not expose an unbound QQ favourite, MV or more button. Retain the host text layout.
@@ -167,13 +173,14 @@ internal object SearchRows {
             host.addHeaderView(group,null,false)
             return Scrolling(group) { host.removeHeaderView(group) }
         }
-        if(host.kind!="RefreshableRecyclerViewNew") return null
-        val header=runCatching { host.javaClass.getDeclaredField("x").apply { isAccessible=true }.get(host) as? LinearLayout }.getOrNull()
+        val t=Yinli.targets() ?: return null
+        if(host.javaClass.name!=t.catalog("headerType")) return null
+        val header=runCatching { host.javaClass.getDeclaredField(t.catalog("headerField")).apply { isAccessible=true }.get(host) as? LinearLayout }.getOrNull()
         if(header!=null && header.orientation==LinearLayout.VERTICAL) {
             header.addView(group,-1,-2)
         } else {
             if(header!=null) return null
-            host.javaClass.getMethod("k",View::class.java).invoke(host,group)
+            host.javaClass.getMethod(t.catalog("headerAdd"),View::class.java).invoke(host,group)
         }
         return Scrolling(group) { (group.parent as? ViewGroup)?.removeView(group) }
     }

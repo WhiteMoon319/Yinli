@@ -4,8 +4,6 @@ import android.content.Context
 
 /** Use the same local SongInfo as the queue. QQ owns the folder and decides eligibility. */
 internal object CatalogFavorite {
-    const val MANAGER="com.tencent.qqmusic.business.userdata.UserDataManager"
-    const val SONG="com.tencent.qqmusicplayerprocess.songinfo.SongInfo"
     interface Port {
         fun liked():Boolean
         fun write(add:Boolean):Boolean
@@ -16,10 +14,12 @@ internal object CatalogFavorite {
             else type.getMethod("deleteFromILike",model).invoke(manager,song)==true
     }
     fun port(loader:ClassLoader,song:Any):Port {
-        val type=loader.loadClass(MANAGER)
-        val model=loader.loadClass(SONG)
+        val t=requireNotNull(Yinli.targets())
+        require(t.has(Targets.Part.FAVORITE))
+        val type=loader.loadClass(t.catalog("favoriteManager"))
+        val model=loader.loadClass(t.songInfoClass)
         require(model.isInstance(song))
-        return Native(type,requireNotNull(type.getMethod("get").invoke(null)),model,song)
+        return Native(type,requireNotNull(type.getMethod(t.catalog("favoriteGet")).invoke(null)),model,song)
     }
     enum class Result(val message:String) {
         ADDED("已加入 QQ 音乐「我喜欢」"), REMOVED("已从 QQ 音乐「我喜欢」移除"),

@@ -63,7 +63,7 @@ internal object CatalogPlayer {
             if(likeOnly) {
                 worker.execute {
                     val result=runCatching {
-                        val model=ctx.classLoader.loadClass(CatalogFavorite.SONG)
+                        val model=ctx.classLoader.loadClass(requireNotNull(Yinli.targets()?.songInfoClass))
                         val obj=CatalogQueue.localSong(model,song,location)
                         CatalogFavorite.submit(ctx,obj,null,true,::current)
                     }.getOrDefault(CatalogFavorite.Result.UNKNOWN)

@@ -101,7 +101,7 @@ public final class PlaybackDiscovery {
         System.out.println("PASS missing targets and incomplete member groups");
     }
 
-    private static void roundTrip(Targets t, File cache) {
+    private static void roundTrip(Targets t, File cache) throws java.io.IOException {
         t.cacheKey = 123L;
         t.save(cache);
         Targets copy = Targets.load(cache);
@@ -130,6 +130,10 @@ public final class PlaybackDiscovery {
                 && t.ringRadiusField.equals(copy.ringRadiusField), "Ring cache");
         check(copy.completeRepeatControl() && t.repeatSetMethod.equals(copy.repeatSetMethod)
                 && t.repeatResetMethod.equals(copy.repeatResetMethod), "Repeat command cache");
+        for(var part:Targets.Part.values()) for(String k:part.keys)
+            check(java.util.Objects.equals(t.catalog(k),copy.catalog(k)),"Catalog cache "+k);
+        Files.writeString(cache.toPath(),"catalog.MODERN=truncated\n",java.nio.file.StandardOpenOption.APPEND);
+        check(Targets.load(cache)==null,"Truncated tab should invalidate cache");
         copy.repeatResetMethod = null;
         copy.save(cache);
         check(Targets.load(cache) == null,"Truncated command pair accepted");
@@ -169,6 +173,13 @@ public final class PlaybackDiscovery {
                 Targets merged = Targets.merge(Targets.legacy(),found);
                 check(found.modeActionClass.equals(merged.modeActionClass) && found.modeActionMethod.equals(merged.modeActionMethod),
                         "Mode action lost in merge");
+                check(merged.has(Targets.Part.SETTINGS) && merged.searchReady(true) && merged.searchReady(false)
+                        && merged.has(Targets.Part.HEADER) && merged.has(Targets.Part.FAVORITE)
+                        && merged.has(Targets.Part.SONG) && merged.has(Targets.Part.ID3),"Missing catalog targets\n"+log);
+                check(merged.has(Targets.Part.FILE_CHECK) && merged.catalog("fileCheck")!=null,"Missing song file check\n"+log);
+                if(merged.has(Targets.Part.STREAM)) check(merged.has(Targets.Part.STREAM_SUB) && merged.has(Targets.Part.STREAM_INNER)
+                        && merged.queueReady(),"Partial local file adapter or queue");
+                System.out.println("PASS "+apk.getName()+" settings="+merged.catalog("settingsOwner")+" load="+merged.catalog("modernLoad")+"/"+merged.catalog("classicLoad")+" fileCheck="+merged.catalog("fileCheck")+" stream="+merged.has(Targets.Part.STREAM)+" queue="+merged.queueReady());
                 roundTrip(merged,cache);
                 System.out.println("PASS "+apk.getName()+" cache, env="+found.playEnvClass+"#"+found.playEnvMethod+
                         " mode="+found.modeActionClass+"#"+found.modeActionMethod+" seek="+found.playSeekMethod
@@ -178,6 +189,8 @@ public final class PlaybackDiscovery {
             File a = new File(args[0]), b = new File(args[args.length-1]);
             StringBuilder log = new StringBuilder();
             Targets conflict = TargetDiscovery.scanApks(new File[]{a,b},log);
+            check(!conflict.has(Targets.Part.SETTINGS) && !conflict.searchReady(true) && !conflict.searchReady(false)
+                    && !conflict.has(Targets.Part.FAVORITE) && !conflict.has(Targets.Part.FILE_CHECK) && !conflict.queueReady(),"Ambiguous catalog targets survived");
             check(conflict.repeatSetMethod == null && conflict.repeatResetMethod == null,"Conflicting repeat action");
             check(conflict.modeActionClass == null && conflict.modeActionMethod == null
                     && log.indexOf("ambiguous play mode action") >= 0, "Ambiguous mode action was accepted\n"+log);
@@ -186,6 +199,7 @@ public final class PlaybackDiscovery {
             check(conflict.ringClass == null && conflict.ringRadiusField == null && conflict.ringPaintField == null
                     && log.indexOf("ambiguous progress ring")>=0, "Ambiguous ring accepted");
             Targets missing = TargetDiscovery.scanApks(new File[]{a,dir.resolve("missing.apk").toFile()},null);
+            for(var part:Targets.Part.values()) check(!missing.has(part),"Partial dex accepted for "+part);
             check(missing.repeatSetMethod == null && missing.repeatResetMethod == null,"Incomplete repeat action");
             check(missing.scanIncomplete && missing.ringClass == null && missing.ringCornerMethod == null,
                     "Incomplete ring discovery accepted");

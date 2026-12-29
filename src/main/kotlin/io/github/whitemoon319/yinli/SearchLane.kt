@@ -49,7 +49,8 @@ internal class SearchLane(private val model:SearchModel,private val choose:(View
     }
     private fun pair(view:LinearLayout):Pair<TextView,TextView>? = runCatching {
         val h=view.javaClass.getMethod("getViewHolder").invoke(view) ?: return null
-        (h.javaClass.getMethod("a0").invoke(h) as TextView) to (h.javaClass.getMethod("Z").invoke(h) as TextView)
+        val t=Yinli.targets() ?: return null
+        (h.javaClass.getMethod(t.catalog("rowTitle")).invoke(h) as TextView) to (h.javaClass.getMethod(t.catalog("rowDetail")).invoke(h) as TextView)
     }.getOrNull()
     private fun rowKey(view:LinearLayout):String? = runCatching {
         val value=view.javaClass.getMethod("getResultInfoGson").invoke(view)
@@ -59,13 +60,22 @@ internal class SearchLane(private val model:SearchModel,private val choose:(View
     }.getOrNull()
     private fun controller(list:ViewGroup,root:ViewGroup):LinearLayout? {
         val holder=runCatching { list.javaClass.getMethod("getChildViewHolder",View::class.java).invoke(list,root) }.getOrNull() ?: return null
-        if(holder.javaClass.name !in listOf("com.tencent.qqmusic.fragment.search.view.holder.x0","com.tencent.qqmusic.fragment.search.view.holder.y0")) return null
-        return runCatching { holder.javaClass.getMethod("q").invoke(holder) as? LinearLayout }.getOrNull()
+        val t=Yinli.targets() ?: return null
+        // Only invoke a unique public no-arg accessor returning a verified song row.
+        return runCatching {
+            holder.javaClass.declaredMethods.single { m ->
+                m.parameterTypes.isEmpty() && java.lang.reflect.Modifier.isPublic(m.modifiers) &&
+                    !java.lang.reflect.Modifier.isStatic(m.modifiers) && !m.isBridge && !m.isSynthetic &&
+                    (m.returnType.name==t.catalog("modernRow") || m.returnType.name==t.catalog("classicRow"))
+            }.invoke(holder) as? LinearLayout
+        }.getOrNull()
     }
     private fun walk(v:View,level:Int,labels:MutableList<TextView>,views:MutableList<LinearLayout>) {
         if(level>12 || v.visibility!=View.VISIBLE || SearchRows.ours(v)) return
         if(v is TextView && v.text.isNotBlank()) labels.add(v)
-        if(v is LinearLayout && (v.kind=="SearchSongViewNew" || v.kind=="SearchSongView")) views.add(v)
+        if(v is LinearLayout) Yinli.targets()?.let { t ->
+            if(v.javaClass.name==t.catalog("modernRow") || v.javaClass.name==t.catalog("classicRow")) views.add(v)
+        }
         if(v is ViewGroup) for(i in 0 until v.childCount) walk(v.getChildAt(i),level+1,labels,views)
     }
     fun render(list:ViewGroup,plan:Map<String,SearchSlot>,hint:(LinearLayout)->String?):Seen =

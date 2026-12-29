@@ -6,9 +6,65 @@ import okhttp3.Request
 import java.io.File
 import java.lang.reflect.Proxy
 
-/** In-process readAt adapter for QQ's native decoder. No audio cache on disk. */
+/** In-process readAt adapter for QQ's native decoder with a bounded private block cache. */
 internal object CloudStream {
     private const val MP="com.tencent.qqmusic.mediaplayer.upstream."
+    private const val STREAM_CACHE="yinli-stream"
+    private const val CACHE_LIMIT=512L*1024*1024
+    private val cacheLock=Any()
+    private var cachedBytes=-1L
+    fun cacheDir(ctx:Context)=File(ctx.cacheDir,STREAM_CACHE)
+    private fun block(ctx:Context,key:String,start:Long,size:Int)=File(File(cacheDir(ctx),key),"$start-$size.bin")
+    fun cachedBlock(ctx:Context,key:String,start:Long,size:Int):ByteArray? {
+        if(!Yinli.enabled("offline")) return null
+        synchronized(cacheLock) {
+            val f=block(ctx,key,start,size)
+            if(!f.isFile || f.length()!=size.toLong()) { if(f.exists()) f.delete(); return null }
+            val data=runCatching { f.readBytes() }.getOrNull()
+            if(data==null || data.size!=size) { f.delete(); return null }
+            f.setLastModified(System.currentTimeMillis())
+            return data
+        }
+    }
+    fun storeBlock(ctx:Context,key:String,start:Long,size:Int,data:ByteArray) {
+        if(!Yinli.enabled("offline") || data.size!=size || size !in 1..262144) return
+        synchronized(cacheLock) {
+            try {
+                val dir=cacheDir(ctx)
+                if(!dir.isDirectory && !dir.mkdirs()) return
+                val folder=File(dir,key)
+                if(!folder.isDirectory && !folder.mkdirs()) return
+                val f=File(folder,"$start-$size.bin")
+                val existed=f.isFile && f.length()==size.toLong()
+                val tmp=File.createTempFile("block-",".part",folder)
+                try {
+                    tmp.writeBytes(data)
+                    if(!tmp.renameTo(f)) { f.delete(); if(!tmp.renameTo(f)) return }
+                } finally { tmp.delete() }
+                trimCache(ctx,if(existed) 0L else size.toLong())
+            } catch(_:Throwable) { }
+        }
+    }
+    private fun trimCache(ctx:Context,added:Long) {
+        val dir=cacheDir(ctx)
+        if(cachedBytes<0) cachedBytes=dir.walkTopDown().filter { it.isFile && it.name.endsWith(".bin") }.sumOf { it.length() }
+        else cachedBytes+=added
+        if(cachedBytes<=CACHE_LIMIT) return
+        var total=cachedBytes
+        val files=dir.walkTopDown().filter { it.isFile }.sortedBy { it.lastModified() }.toList()
+        for(f in files) {
+            if(total<=CACHE_LIMIT) break
+            val len=f.length()
+            if(f.delete()) total-=len
+        }
+        cachedBytes=total
+    }
+    fun clearCache(ctx:Context) {
+        synchronized(cacheLock) {
+            cacheDir(ctx).deleteRecursively()
+            cachedBytes=-1L
+        }
+    }
     fun enabled()=Yinli.enabled(CatalogSearch.OPT) && Yinli.enabled(CatalogPlayer.ALLOW)
     class Blocks(private val length:Long,private val fetch:(Long,Int)->ByteArray) {
         private val cache=LinkedHashMap<Long,ByteArray>(3,0.75f,true)
@@ -92,18 +148,24 @@ internal object CloudStream {
         }
         return adapter(factory)
     }
-    // QQ 21.0.7.8 LocalPlayer.r1 supplies m (or its subclass n) for ordinary files.
-    // Never stringify a factory or inspect arbitrary network or protected sources.
+    // Accept only verified local-file adapters. Do not enumerate arbitrary factory fields.
     fun localPath(input:Any?):String? {
         val type=input?.javaClass ?: return null
-        val owner=when(type.name) {
-            MP+"m" -> type
-            MP+"n" -> type.superclass?.takeIf { it.name==MP+"m" } ?: return null
-            "com.tencent.qqmusicplayerprocess.audio.playermanager.l1\$d",
-            "com.tencent.qqmusicplayerprocess.audio.playermanager.l1\$e" -> type
+        val t=Yinli.targets() ?: return null
+        if(!t.has(Targets.Part.STREAM)) return null
+        val owner=if(type.name==t.catalog("subFactory")) {
+            type.superclass?.takeIf { it.name==t.catalog("fileFactory") } ?: return null
+        } else type
+        val path=when(owner.name) {
+            t.catalog("fileFactory") -> t.catalog("filePath")
+            t.catalog("innerFactory1") -> t.catalog("innerPath1")
+            t.catalog("innerFactory2") -> t.catalog("innerPath2")
             else -> return null
         }
-        return owner.getDeclaredField("b").apply { isAccessible=true }.get(input) as? String
+        val field=owner.getDeclaredField(path)
+        if(field.type!=String::class.java || java.lang.reflect.Modifier.isStatic(field.modifiers)) return null
+        field.isAccessible=true
+        return field.get(input) as? String
     }
     private val markerName=Regex("ne-stream-[0-9a-f]{40}\\.(mp3|flac|m4a)")
     fun marker(cache:File,raw:String):File? {
@@ -120,14 +182,20 @@ internal object CloudStream {
         return factory(cl,f.path) {
             if(!enabled()) { GlassLog.w("catalog stream options disabled");error("disabled") }
             check(f.isFile)
-            val link=CloudSession.ticket(ctx,f)
-            GlassLog.i("catalog ticket opened")
+            val info=CloudSession.streamInfo(ctx,f)
+            var link:CloudApi.Link?=null
             var first=true
-            link.size to Blocks(link.size) { offset,count ->
+            info.size to Blocks(info.size) { offset,count ->
                 check(Looper.myLooper()!=Looper.getMainLooper() && enabled() && f.isFile)
                 val started=android.os.SystemClock.elapsedRealtime()
-                range(link,offset,count).also {
-                    if(first) { first=false;GlassLog.i("catalog range first bytes=${it.size} ms=${android.os.SystemClock.elapsedRealtime()-started}") }
+                val cached=cachedBlock(ctx,info.key,offset,count)
+                if(cached!=null) cached else {
+                    val l=link ?: CloudSession.ticket(ctx,f).also { link=it; GlassLog.i("catalog ticket opened") }
+                    require(l.size==info.size)
+                    range(l,offset,count).also {
+                        storeBlock(ctx,info.key,offset,count,it)
+                        if(first) { first=false;GlassLog.i("catalog range first bytes=${it.size} ms=${android.os.SystemClock.elapsedRealtime()-started}") }
+                    }
                 }
             }
         }
