@@ -38,6 +38,56 @@ public final class LyricsSmoke {
         reject(() -> LibraryKt.readLimited(new ByteArrayInputStream(new byte[11]),10));
         System.out.println("PASS timing, fallback and input limits");
     }
+    private static void fakeTiming() {
+        String lrc = "[00:01.00]你 好，世界！\n[00:10.00]strength\n[00:10.00]beautiful\n"
+                + "[00:20.00]A👩‍💻B\n[00:24.00]一 二\n[00:24.00]同刻高亮";
+        List<FakeQrc.Ln> rows = FakeQrc.fromLrc(lrc, 30000);
+        check(rows.size()==6,"fake row count");
+        FakeQrc.Ln mixed = rows.get(0);
+        check(mixed.start==1000 && mixed.end>mixed.start && mixed.end<10000,"fake mixed line bounds");
+        StringBuilder joined = new StringBuilder();
+        long cursor = mixed.start;
+        for (FakeQrc.Wt w : mixed.words) {
+            joined.append(w.text);
+            check(w.start>=cursor && w.dur>0 && w.start+w.dur<=mixed.end,"fake word ordering");
+            cursor = w.start + w.dur;
+        }
+        check(joined.toString().equals(mixed.text),"fake words preserve lyric text");
+        long space = mixed.words.get(1).dur, comma = mixed.words.get(3).dur, bang = mixed.words.get(6).dur;
+        long syllable = mixed.words.get(0).dur;
+        check(space<syllable/4 && comma<syllable/4 && bang<syllable/4,"fake punctuation stays brief");
+        FakeQrc.Ln strength = rows.get(1), beautiful = rows.get(2);
+        check(strength.start==beautiful.start && strength.end<=20000 && beautiful.end<=20000,
+                "simultaneous starts bounded by next line");
+        check(beautiful.end-beautiful.start > (strength.end-strength.start)*2,
+                "english syllables scale duration");
+        check(FakeQrc.tokenize("café").equals(Collections.singletonList("café")),"latin accent token");
+        check(FakeQrc.weight("beautiful") > FakeQrc.weight("strength")*2,"syllable weights");
+        FakeQrc.Ln emoji = rows.get(3);
+        check(emoji.words.size()==3 && "👩‍💻".equals(emoji.words.get(1).text)
+                && emoji.words.get(1).dur<emoji.words.get(0).dur/3 && emoji.words.get(2).dur>100,
+                "emoji sequence stays one short token");
+        check(FakeQrc.tokenize("🇨🇳").equals(Collections.singletonList("🇨🇳")),"flag grapheme token");
+        List<FakeQrc.Ln> tight = FakeQrc.fromLrc("[00:00.00]一二三四五六七八\n[00:01.00]下一句",8000);
+        FakeQrc.Ln packed = tight.get(0);
+        check(packed.end==1000 && packed.words.get(packed.words.size()-1).start+packed.words.get(packed.words.size()-1).dur==1000,
+                "fake line compressed to next timestamp");
+        List<FakeQrc.Ln> last = FakeQrc.fromLrc("[00:00.00]一二\n[00:10.00]一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十",60000);
+        FakeQrc.Ln capped = last.get(1);
+        check(capped.end-capped.start==8000,"last fake line cap");
+        List<FakeQrc.Ln> phrase = FakeQrc.fromLrc("[00:00.00]我的世界\n[00:04.00]下一句",20000);
+        FakeQrc.Ln held = phrase.get(0);
+        long wo = held.words.get(0).dur, de = held.words.get(1).dur;
+        long shi = held.words.get(2).dur, jie = held.words.get(3).dur;
+        check(de < wo*4/5 && jie > shi*6/5,"particles shorten and phrase-final word holds");
+        check(FakeQrc.weight("的") < FakeQrc.weight("我")*4/5,"short particle weight");
+        long tightGap = FakeQrc.fromLrc("[00:00.00]一二三四五\n[00:02.00]尾句",10000).get(0).end;
+        long looseGap = FakeQrc.fromLrc("[00:00.00]一二三四五\n[00:02.50]尾句",10000).get(0).end;
+        long restGap = FakeQrc.fromLrc("[00:00.00]一二三四五\n[00:20.00]尾句",30000).get(0).end;
+        check(looseGap > tightGap+250 && restGap < 4000,"line has limited gap-aware tempo stretch");
+        check(FakeQrc.toQrcContent(rows).contains("[1000,") && FakeQrc.toQrcContent(rows).contains("(1000,"),"fake qrc format");
+        System.out.println("PASS fake karaoke timing, punctuation, syllables and grapheme tokens");
+    }
     private static void backup(File root) throws Exception {
         String id = "0123456789012345678901234567890123456789";
         String name = "manual/" + id;
@@ -517,7 +567,7 @@ public final class LyricsSmoke {
     public static void main(String[] args) {
         try {
             File dir=new File(args[0]);
-            timing();backup(dir);folia();
+            timing();fakeTiming();backup(dir);folia();
             Context ctx=testContext();
             glass();layout(ctx);MinibarSmoke.run(ctx);QueueProbeSmoke.run(dir);CatalogSmoke.run(ctx);CloudSmoke.rules();HostUiSmoke.run(ctx);HostScreenSmoke.run(ctx,dir);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
             for(String arg:args) if(arg.startsWith("--art-apk=")) MinibarSmoke.records(arg.substring("--art-apk=".length()));
