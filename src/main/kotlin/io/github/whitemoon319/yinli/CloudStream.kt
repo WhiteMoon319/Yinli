@@ -1,0 +1,147 @@
+package io.github.whitemoon319.yinli
+
+import android.content.Context
+import android.os.Looper
+import okhttp3.Request
+import java.io.File
+import java.lang.reflect.Proxy
+
+/** In-process readAt adapter for QQ's native decoder. No audio cache on disk. */
+internal object CloudStream {
+    private const val MP="com.tencent.qqmusic.mediaplayer.upstream."
+    fun enabled()=Yinli.enabled(CatalogSearch.OPT) && Yinli.enabled(CatalogPlayer.ALLOW)
+    class Blocks(private val length:Long,private val fetch:(Long,Int)->ByteArray) {
+        private val cache=LinkedHashMap<Long,ByteArray>(3,0.75f,true)
+        private var cachedBytes=0
+        @Synchronized fun read(pos:Long,out:ByteArray,offset:Int,wanted:Int):Int {
+            require(pos>=0 && offset>=0 && wanted>=0 && offset<=out.size-wanted)
+            if(wanted==0) return 0
+            if(pos>=length) return -1
+            // Keep seeks aligned to 256 KiB. Split just the first window so playback
+            // can start after 64 KiB without downloading any overlapping bytes.
+            val block=262144L
+            val start=when { pos<65536L -> 0L;pos<block -> 65536L;else -> pos-pos%block }
+            val bytes=cache[start] ?: run {
+                val span=when(start) { 0L -> 65536L;65536L -> block-start;else -> block }
+                val size=minOf(span,length-start).toInt()
+                val data=fetch(start,size);require(data.size==size)
+                // The two startup ranges together only occupy one normal window.
+                while(cachedBytes+size>512*1024) {
+                    cachedBytes-=cache.remove(cache.keys.first())!!.size
+                }
+                cache[start]=data
+                cachedBytes+=size
+                data
+            }
+            val from=(pos-start).toInt()
+            val count=minOf(wanted,bytes.size-from)
+            bytes.copyInto(out,offset,from,from+count)
+            return count
+        }
+    }
+    fun range(link:CloudApi.Link,start:Long,size:Int,http:okhttp3.Call.Factory=CloudApi.client):ByteArray {
+        require(start>=0 && size in 1..262144 && start<=link.size-size)
+        val end=start+size-1
+        val req=Request.Builder().url(requireNotNull(CloudApi.cdn(link.url))).header("Range","bytes=$start-$end")
+            .header("Accept-Encoding","identity").build()
+        http.newCall(req).execute().use { r ->
+            if(r.code!=206 && r.code!=200) GlassLog.w("catalog range status=${r.code}")
+            require((r.code==206 && r.header("Content-Range")=="bytes $start-$end/${link.size}") ||
+                (r.code==200 && start==0L && size.toLong()==link.size))
+            val body=requireNotNull(r.body)
+            require(body.contentLength()==-1L || body.contentLength()==size.toLong())
+            return body.source().readByteArray(size.toLong())
+        }
+    }
+    fun factory(cl:ClassLoader,path:String,open:()->Pair<Long,Blocks>):Any {
+        val source=cl.loadClass(MP+"IDataSource")
+        val factory=cl.loadClass(MP+"IDataSourceFactory")
+        // The file holds an encrypted ticket. Sniffing its bytes cannot identify the stream.
+        val ext=File(path).extension.uppercase(java.util.Locale.ROOT)
+        require(ext in setOf("MP3","FLAC","M4A"))
+        val format=cl.loadClass("com.tencent.qqmusic.mediaplayer.AudioFormat\$AudioType").getField(ext).get(null)
+        fun adapter(type:Class<*>):Any {
+            var state:Pair<Long,Blocks>?=null
+            var closed=false
+            fun current():Pair<Long,Blocks> {
+                check(!closed)
+                return state ?: open().also { state=it }
+            }
+            return Proxy.newProxyInstance(cl,arrayOf(type)) { self,m,args ->
+                when(m.name) {
+                    "hashCode" -> System.identityHashCode(self)
+                    "equals" -> self===args[0]
+                    "toString" -> "YinliStream"
+                    "getAudioType" -> format
+                    "createDataSource" -> adapter(source)
+                    "createNativeDataSource","open" -> null
+                    "close" -> synchronized(self) { state=null;closed=true;null }
+                    "getSize" -> synchronized(self) {
+                        try { current().first } catch(e:Exception) {
+                            if(!closed) GlassLog.w("catalog stream size ${e.javaClass.simpleName}")
+                            -1L
+                        }
+                    }
+                    "readAt" -> synchronized(self) {
+                        try { current().second.read(args[0] as Long,args[1] as ByteArray,args[2] as Int,args[3] as Int) }
+                        catch(e:Exception) { if(!closed) GlassLog.w("catalog stream ${e.javaClass.simpleName}");closed=true;-1 }
+                    }
+                    else -> throw UnsupportedOperationException(m.name)
+                }
+            }
+        }
+        return adapter(factory)
+    }
+    // QQ 21.0.7.8 LocalPlayer.r1 supplies m (or its subclass n) for ordinary files.
+    // Never stringify a factory or inspect arbitrary network or protected sources.
+    fun localPath(input:Any?):String? {
+        val type=input?.javaClass ?: return null
+        val owner=when(type.name) {
+            MP+"m" -> type
+            MP+"n" -> type.superclass?.takeIf { it.name==MP+"m" } ?: return null
+            "com.tencent.qqmusicplayerprocess.audio.playermanager.l1\$d",
+            "com.tencent.qqmusicplayerprocess.audio.playermanager.l1\$e" -> type
+            else -> return null
+        }
+        return owner.getDeclaredField("b").apply { isAccessible=true }.get(input) as? String
+    }
+    private val markerName=Regex("ne-stream-[0-9a-f]{40}\\.(mp3|flac|m4a)")
+    fun marker(cache:File,raw:String):File? {
+        val f=File(raw.removePrefix("file://"))
+        if(!markerName.matches(f.name) || !f.isAbsolute) return null
+        val dir=File(cache,"yinli-library").canonicalFile
+        if(f.parentFile?.canonicalFile!=dir) return null
+        val exact=File(dir,f.name)
+        return exact.takeIf { it.canonicalFile==it && it.isFile }
+    }
+    private fun stream(ctx:Context,cl:ClassLoader,raw:String):Any? {
+        if(!raw.contains("/yinli-library/ne-stream-")) return null
+        val f=marker(ctx.cacheDir,raw) ?: run { GlassLog.w("catalog marker unavailable");return null }
+        return factory(cl,f.path) {
+            if(!enabled()) { GlassLog.w("catalog stream options disabled");error("disabled") }
+            check(f.isFile)
+            val link=CloudSession.ticket(ctx,f)
+            GlassLog.i("catalog ticket opened")
+            var first=true
+            link.size to Blocks(link.size) { offset,count ->
+                check(Looper.myLooper()!=Looper.getMainLooper() && enabled() && f.isFile)
+                val started=android.os.SystemClock.elapsedRealtime()
+                range(link,offset,count).also {
+                    if(first) { first=false;GlassLog.i("catalog range first bytes=${it.size} ms=${android.os.SystemClock.elapsedRealtime()-started}") }
+                }
+            }
+        }
+    }
+    @JvmStatic fun replaceLocal(ctx:Context?,cl:ClassLoader,input:Any?):Any? {
+        if(ctx==null) return null
+        val raw=localPath(input) ?: return null
+        return stream(ctx,cl,raw)?.also { GlassLog.i("catalog native stream factory") }
+    }
+    @JvmStatic fun bind(ctx:Context?,cl:ClassLoader,player:Any?,raw:String?):Boolean {
+        if(ctx==null || player==null || raw==null) return false
+        val proxy=stream(ctx,cl,raw) ?: return false
+        player.javaClass.getMethod("setDataSource",cl.loadClass(MP+"IDataSourceFactory")).invoke(player,proxy)
+        GlassLog.i("catalog native stream attached")
+        return true
+    }
+}

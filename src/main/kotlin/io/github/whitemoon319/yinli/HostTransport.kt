@@ -103,6 +103,12 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
             (artist.isNullOrBlank() || song.hostArtist.isBlank() || artist.trim()==song.hostArtist.trim()) &&
             (length<=0 || song.duration<=0 || abs(length-song.duration)<=2000)
     }
+    // A remembered playback flag cannot authorize a queue edit.
+    fun pausedForProbe(song:Track):Boolean = runCatching {
+        val c=current ?: return false
+        c.playbackInfo?.playbackType==MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL &&
+            matches(c,song,true) && c.playbackState?.state==PlaybackState.STATE_PAUSED && current===c && active
+    }.getOrDefault(false)
     data class Reading(val ms: Long?, val duration: Long, val playing: Boolean, val speed: Float, val liked: Boolean?)
     fun sample(song: Track): Reading? = runCatching {
         val c = current ?: return null

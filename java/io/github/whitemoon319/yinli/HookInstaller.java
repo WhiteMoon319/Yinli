@@ -31,13 +31,117 @@ final class HookInstaller {
         }
 
         try { Yinli.start(targets, isMainProcess()); } catch (Throwable error) { Utils.logE("settings init failed", error); }
-        if (isMainProcess()) hookQueue(xp, cl, targets);
+        if (isMainProcess()) {
+            hookSettings(xp,cl);
+            hookQueue(xp, cl, targets);
+            hookSongSearch(xp,cl,true);
+            hookSongSearch(xp,cl,false);
+        }
+        hookStream(xp,cl);
         hookLoaderCallback(xp, targets);
         hookParseHelper(xp, targets);
         hookMusicDiskPlaceholder(xp, cl, targets);
         hookCover(xp, cl, targets);
         hookMinibarCover(xp, cl, targets);
         hookGlassNav(xp, cl, targets);
+    }
+
+    private static void hookStream(XposedModule xp,ClassLoader cl) {
+        try {
+            String pkg="com.tencent.qqmusic.mediaplayer.";
+            Class<?> player=cl.loadClass(pkg+"CommonPlayer");
+            Method factory=player.getMethod("setDataSource",cl.loadClass(pkg+"upstream.IDataSourceFactory"));
+            xp.hook(factory).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                Object replacement=null;
+                try { replacement=CloudStream.replaceLocal(Yinli.streamContext(),cl,chain.getArg(0)); }
+                catch(Throwable t) { Utils.logW("catalog factory unavailable "+t.getClass().getSimpleName()); }
+                // Proceed exactly once, preserving the player's own preparation and error handling.
+                if(replacement==null) return chain.proceed();
+                Object result=chain.proceed(new Object[]{replacement});
+                Utils.log("catalog native stream attached");
+                return result;
+            });
+            for(Method method:player.getDeclaredMethods()) {
+                if(!method.getName().equals("setDataSource")) continue;
+                Class<?>[] args=method.getParameterTypes();
+                boolean path=args.length==1 && args[0]==String.class;
+                boolean track=args.length==1 && args[0].getName().equals(pkg+"audioplaylist.TrackInfo");
+                boolean uri=args.length>=2 && args[0]==android.content.Context.class && args[1]==android.net.Uri.class;
+                if(!path && !track && !uri) continue;
+                xp.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                    try {
+                        Object arg=chain.getArg(uri?1:0);
+                        if(track && arg!=null) arg=arg.getClass().getMethod("e").invoke(arg);
+                        String raw=String.valueOf(arg);
+                        if(raw.contains("/yinli-library/ne-stream-") && CloudStream.bind(Yinli.streamContext(),cl,chain.getThisObject(),raw)) return null;
+                    } catch(Throwable ignored) { Utils.logW("catalog stream unavailable"); }
+                    return chain.proceed();
+                });
+            }
+        } catch(Throwable ignored) { Utils.logW("catalog stream hook unavailable"); }
+    }
+
+    private static void hookSettings(XposedModule xp,ClassLoader cl) {
+        try {
+            String prefix="com.tencent.qqmusic.fragment.morefeatures.settings.";
+            Class<?> type=cl.loadClass(prefix+"packages.f");
+            Class<?> base=cl.loadClass(prefix+"base.BaseSettingPackage");
+            Field context=base.getDeclaredField("context"), list=base.getDeclaredField("settings");
+            context.setAccessible(true);list.setAccessible(true);
+            for(String name:new String[]{"onCreate","rebuildSetting"}) {
+                xp.hook(base.getDeclaredMethod(name)).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                    Object result=chain.proceed();
+                    Object owner=chain.getThisObject();
+                    if(owner!=null && owner.getClass()==type) try {
+                        HostSettings.insert(cl,(android.content.Context)context.get(owner),(java.util.List)list.get(owner));
+                    } catch(Throwable t) { Utils.logW("settings row unavailable "+t.getClass().getSimpleName()); }
+                    return result;
+                });
+            }
+        } catch(Throwable ignored) { Utils.logW("settings unavailable"); }
+    }
+
+    // Limit the callbacks to actual song tabs, excluding ringtones and other subclasses.
+    private static void hookSongSearch(XposedModule xp,ClassLoader cl,boolean modern) {
+        String suffix=modern?"New":"";
+        String pkg="com.tencent.qqmusic.fragment.search.";
+        String gson="com.tencent.qqmusic.business.online.response.gson.";
+        try {
+            Class<?> fragment=Class.forName(pkg+"SearchSongFragment"+suffix,false,cl);
+            Class<?> view=Class.forName(pkg+"view.SearchSongView"+suffix,false,cl);
+            Class<?> item=Class.forName(gson+"SearchResultItemSongGson",false,cl);
+            Method load=fragment.getDeclaredMethod(modern?"a4":"G3",Class.forName(gson+"SearchResultRespGson",false,cl),int.class);
+            Method bind=modern?view.getDeclaredMethod("setData",item,int.class):view.getDeclaredMethod("setData",item,
+                Class.forName("com.tencent.qqmusicplayerprocess.songinfo.SongInfo",false,cl),int.class);
+            Method clear=fragment.getDeclaredMethod(modern?"q3":"o3");
+            Method destroy=fragment.getDeclaredMethod("onDestroy");
+            for (Method end:new Method[]{clear,destroy}) {
+                xp.hook(end).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                    Object owner=chain.getThisObject();
+                    if(owner!=null && owner.getClass()==fragment) CloudSearch.reset(owner);
+                    return chain.proceed();
+                });
+            }
+            xp.hook(bind).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                Object result=chain.proceed();
+                Object row=chain.getThisObject();
+                if(row instanceof android.widget.LinearLayout && row.getClass()==view) {
+                    try { CloudSearch.bind((android.widget.LinearLayout)row,chain.getArg(0)); }
+                    catch(Throwable e){Utils.logW("search row "+e.getClass().getSimpleName());}
+                }
+                return result;
+            });
+            xp.hook(load).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                Object result=chain.proceed();
+                Object owner=chain.getThisObject();
+                if(owner!=null && owner.getClass()==fragment && chain.getArg(0)!=null) {
+                    try { CloudSearch.response(owner,chain.getArg(0),(Integer)chain.getArg(1),modern); }
+                    catch(Throwable e){Utils.logW("search response "+e.getClass().getSimpleName());}
+                }
+                return result;
+            });
+            Utils.log("search tab ready "+fragment.getSimpleName());
+        } catch(Throwable e) {Utils.logW("search tab unavailable "+suffix+" "+e.getClass().getSimpleName());}
     }
 
     /**

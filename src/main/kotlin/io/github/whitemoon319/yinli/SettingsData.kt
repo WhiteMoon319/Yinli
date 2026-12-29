@@ -8,8 +8,45 @@ import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.window.WindowDialog
 import org.json.JSONObject
 
+internal object AccountIndicator {
+    private var pending:String?=null
+    var text by mutableStateOf("等待 QQ 音乐响应")
+        private set
+    fun stop() { pending=null;text="等待 QQ 音乐响应" }
+    fun request(ctx:SettingsActivity) {
+        stop()
+        val id=java.util.UUID.randomUUID().toString()
+        pending=id
+        val uri=currentUri.buildUpon().appendPath("account").appendPath(id).build()
+        runCatching { ctx.contentResolver.notifyChange(uri,null,0) }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if(pending==id) text="暂未连接 QQ 音乐，点按刷新"
+        },3000)
+    }
+    fun receive(id:String?,value:String?) {
+        if(id==null) return
+        val state=CloudSession.Status.entries.firstOrNull { it.name==value } ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if(id==pending) { pending=null;text=state.label }
+        }
+    }
+}
+
 @Composable
 internal fun SettingsActivity.sourceSettings() {
+    group("网易云音乐 · QQ 音乐 21.0.7.8") {
+        row("网易云音乐账号", "${AccountIndicator.text} · 在 QQ 音乐的「音璃设置」中管理", { AccountIndicator.request(this@sourceSettings) })
+        toggle(CatalogSearch.OPT, "网易云单曲混排", "将 QQ 音乐搜索词发给网易云查询，结果带来源标识。长按查看其他版本。")
+        val linked=settings.enabled(CatalogPlayer.ALLOW)
+        val note="音璃与 QQ 音乐、网易云音乐无隶属关系。在 QQ 音乐的「设置 → 音璃设置 → 音源与缓存」扫码登录。点歌时在 QQ 内请求当前账号可播放的完整音频，必要时匹配授权媒体库或本机音乐。可读的完整音频由 QQ 播放，可能产生缓存、队列和历史记录。仅使用你有权播放的内容，不提供会员权益或解除限制。随时可以关闭。"
+        row("QQ 内播放与使用声明",if(linked) "已开启 · 点按播放，长按选版本或加入我喜欢" else "未开启 · 扫码登录在 QQ 音乐的音璃设置内",{
+            overlay={
+                WindowDialog(show=true,title="QQ 内播放",summary=note,onDismissRequest={overlay=null}) {
+                    Column { buttons(if(linked) "关闭播放接入" else "同意并开启") { change(CatalogPlayer.ALLOW,!linked) } }
+                }
+            }
+        })
+    }
     group("歌词") {
         toggle("local", "同名文件和内嵌歌词")
         toggle("network", "联网补全歌词", "缺词时会向所选来源发送歌名与歌手")

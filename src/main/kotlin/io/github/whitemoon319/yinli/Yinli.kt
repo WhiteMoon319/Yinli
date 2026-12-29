@@ -68,10 +68,19 @@ internal object Yinli {
         val name = requireNotNull(t.likeInteractorMethod)
         type.getDeclaredConstructor().newInstance() to type.getDeclaredMethod(name,loader.loadClass(requireNotNull(t.songInfoClass))).apply { isAccessible=true }
     }
+    fun streamTrack(id:String)=id.isNotEmpty() && activeId==id && songRef?.let { Songs.path(it)?.contains("/yinli-library/ne-stream-") }==true
+    fun favoriteStream(id:String,shown:Boolean?,onlyAdd:Boolean,active:()->Boolean):CatalogFavorite.Result {
+        val ctx=context ?: return CatalogFavorite.Result.STALE
+        val ref=songRef ?: return CatalogFavorite.Result.STALE
+        fun current()=!stopped && active() && streamTrack(id) && identify(ref)==id && playingSong()?.let { identify(it)==id }==true
+        return runCatching { CatalogFavorite.submit(ctx,ref,shown,onlyAdd,::current) }
+            .getOrElse { GlassLog.w("catalog favorite ${it.javaClass.simpleName}");CatalogFavorite.Result.UNKNOWN }
+    }
     fun wasLiked(id:String):Boolean? = runCatching {
         val song=songRef ?: return null
         if (id!=activeId || id.isEmpty() || identify(song)!=id) return null
-        if (targets?.likeInteractorClass==null) return null
+        if(streamTrack(id)) return@runCatching CatalogFavorite.port(requireNotNull(context).classLoader,song).liked()
+        if (targets?.likeInteractorClass==null || ServiceProbe.isTestSong(song) || CatalogPlayer.isCurrent(track) || CatalogPlayer.owned(Songs.path(song))) return null
         val (instance,method)=likeQuery
         val value=method.invoke(instance,song) as Boolean
         if (songRef===song && activeId==id) value else null
@@ -109,7 +118,16 @@ internal object Yinli {
     private val checking = java.util.concurrent.atomic.AtomicBoolean(false)
     private val replay = java.util.concurrent.atomic.AtomicBoolean(false)
     private val songObserver = object : ContentObserver(main) {
-        override fun onChange(selfChange:Boolean, uri:Uri?) { syncSong(uri?.lastPathSegment == "open") }
+        override fun onChange(selfChange:Boolean, uri:Uri?) {
+            if(uri?.pathSegments?.getOrNull(1)=="account") {
+                val id=uri.lastPathSegment?.takeIf { it.length==36 } ?: return
+                val ctx=context ?: return
+                async {
+                    val state=CloudSession.status { CloudSession.get(ctx) }
+                    send("accountIndicator",id,Bundle().apply { putString("state",state.name) })
+                }
+            } else syncSong(uri?.lastPathSegment == "open")
+        }
     }
     private fun syncSong(forceReport:Boolean) {
         if (stopped || !primary) return
@@ -151,6 +169,7 @@ internal object Yinli {
         }
     }
     private val refresh = Runnable { async { reload() } }
+    @JvmStatic fun streamContext(): Context? = context
     @JvmStatic fun enabled(key: String) = config.enabled(key)
     @JvmStatic fun start(targets: Targets, mainProcess: Boolean) {
         this.targets = targets
@@ -229,6 +248,7 @@ internal object Yinli {
             if (primary) runCatching { app.contentResolver.registerContentObserver(currentUri,true,songObserver) }
                 .onFailure { GlassLog.w("song observer $it") }
             reload()
+            if(primary) runCatching { CloudSession.restore(app) }
             if (primary) syncSong(true)
             repeatReport()
         }
@@ -268,7 +288,7 @@ internal object Yinli {
             if (!stopped) {
                 val wait = if (reloadRetryDelay == 0L) 4000L else minOf(30_000L, reloadRetryDelay * 2)
                 reloadRetryDelay = wait
-                main.postDelayed(refresh, wait)
+                if(!main.hasCallbacks(refresh)) main.postDelayed(refresh, wait)
             }
             return
         }
@@ -276,12 +296,28 @@ internal object Yinli {
         val newer = json(raw)
         val old = config
         if (connected && old.toString() == newer.toString()) return
+        val refreshMode=if(connected) HostOptions.refresh(old,newer) else HostOptions.Refresh.FULL
         val homeOnly=connected && homeOptionsOnly(old,newer)
         val displayOnly=connected && SongOverrides.onlyDisplayChanged(old,newer)
         if (!connected) recentReport=""
         connected = true
         val mirror=c.getSharedPreferences(if (primary) "yinli_main" else "yinli_service", Context.MODE_PRIVATE)
         mirror.edit().putString("last",raw).apply()
+        if(refreshMode!=HostOptions.Refresh.FULL) {
+            config=newer
+            if(refreshMode==HostOptions.Refresh.SOURCE) {
+                if(primary) main.post {
+                    if(!stopped) {
+                        style=config
+                        if(!newer.enabled(CatalogSearch.OPT) || !newer.enabled(CatalogPlayer.ALLOW)) {
+                            CloudLogin.cancel()
+                            if(!newer.enabled(CatalogSearch.OPT)) CloudSearch.clear() else CatalogPlayer.stop()
+                        }
+                    }
+                }
+            } else finishConfig()
+            return
+        }
         if (newer.optLong("retry")!=old.optLong("retry") || old.txt("sources")!=newer.txt("sources")) {
             misses.evictAll(); NeteaseClient.clearCache()
         }
@@ -308,6 +344,8 @@ internal object Yinli {
             }.onFailure { GlassLog.w("$kind import failed ${it.javaClass.simpleName}") }
         }
         config = newer
+        if(primary && (!newer.enabled(CatalogPlayer.ALLOW) || !newer.enabled(CatalogSearch.OPT))) main.post { CloudLogin.cancel();CatalogPlayer.stop() }
+        if (primary && old.enabled(CatalogSearch.OPT) && !newer.enabled(CatalogSearch.OPT)) main.post { CloudSearch.clear() }
         ready = true
         if (homeOnly) {
             if (primary) main.post { if (!stopped) { style=config;HostUi.applyHomeOptions() } }
@@ -337,7 +375,7 @@ internal object Yinli {
         }
     }
     fun configReady() = ready
-    fun retry() { if (!stopped) main.postDelayed(refresh, 250) }
+    fun retry() { if (!stopped && !main.hasCallbacks(refresh)) main.postDelayed(refresh, 250) }
     @JvmStatic fun close() {
         stopped = true
         logFlusher?.cancel(); logFlusher = null
@@ -345,7 +383,7 @@ internal object Yinli {
         main.removeCallbacksAndMessages(null)
         runCatching { context?.contentResolver?.unregisterContentObserver(observer) }
         if (primary) runCatching { context?.contentResolver?.unregisterContentObserver(songObserver) }
-        if (primary) main.post { runCatching { HostUi.close() }; track = Track() }
+        if (primary) main.post { runCatching { CloudSearch.clear(true) };runCatching { HostSettings.close() };runCatching { HostUi.close() }; track = Track() }
         io.shutdownNow(); downloads.shutdownNow(); matches.shutdownNow()
     }
     fun identify(song: Any): String = keyFor(Songs.key(song) ?: "${Songs.title(song)}-${Songs.duration(song)}")
@@ -372,8 +410,10 @@ internal object Yinli {
         // Do not wait for file probing, image decoding or lyric lookup to update the settings card.
         lastInfo = info.toString()
         report("song",lastInfo)
-        val file = Songs.path(song)?.let { File(it) }?.takeIf { it.isFile }
-        val audio = if (file != null && enabled("audio")) audioInfo(file) else ""
+        val path=Songs.path(song)
+        val cloud=path?.contains("/yinli-library/ne-stream-")==true
+        val file = path?.takeUnless { cloud }?.let { File(it) }?.takeIf { it.isFile }
+        val audio = if (!enabled("audio")) "" else if(cloud) path.substringAfterLast('.').uppercase() else if(file!=null) audioInfo(file) else ""
         if (songRef !== song || stopped) return
         if (audio.isNotEmpty()) {
             lastInfo = info.put("audio",audio).toString()
@@ -395,7 +435,7 @@ internal object Yinli {
             if (bytes.size<=420000) runCatching { send("lyrics",id,Bundle().apply { putByteArray("doc",bytes) }) }
         }
         val lines = doc?.let { displayLines(it, info.optLong("duration"), id) } ?: emptyList()
-        val state = if (lines.isEmpty()) "正在读取歌词…" else sourceText(id,doc!!,lines.size)
+        val state = if (ServiceProbe.isTestSong(song)) "音璃外部音频实验 · 静音" else if (lines.isEmpty()) "正在读取歌词…" else sourceText(id,doc!!,lines.size)
         reportState(id,state)
         val updated = Track(id, config.txt("title.$id", info.txt("title")), config.txt("artist.$id", info.txt("artist")),
             config.txt("album.$id", info.txt("album")), info.optLong("duration"), audio, raw,
@@ -407,9 +447,38 @@ internal object Yinli {
                 HostUi.trackChanged()
             }
         }
+        if(cloud && ready && overrideFile(id)==null && (!enabled("offline") || !c.record("art",id).isFile)) exactArtwork(c,id,path)
         if (lines.isEmpty() && ready) {
             main.removeCallbacks(checkCurrent)
-            main.postDelayed(checkCurrent,1250L)
+            main.postDelayed(checkCurrent,if(cloud) 80L else 1250L)
+        }
+    }
+    private val loadingArt=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun exactArtwork(c:Context,id:String,path:String) {
+        fun live()=!stopped && id==activeId && enabled("covers") && enabled("network") && !customArt(id)
+        if(!live() || !loadingArt.add(id)) return
+        downloads.execute {
+            try {
+                if(!live()) return@execute
+                val recording=CloudSession.recording(c,path) ?: return@execute
+                val url=CloudApi.cdn(NeteaseClient.fetchCoverUrl(recording) ?: return@execute) ?: return@execute
+                if(!live()) return@execute
+                val bytes=web(url+if('?' in url) "&param=900y900" else "?param=900y900",6000000)
+                val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+                if(!live() || opts.outWidth !in 1..5000 || opts.outHeight !in 1..5000) return@execute
+                opts.inJustDecodeBounds=false;opts.inSampleSize=1
+                while(max(opts.outWidth,opts.outHeight)/opts.inSampleSize>1600) opts.inSampleSize*=2
+                val cover=BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)?.takeIf { it.hasArtPixels() } ?: return@execute
+                if(!live()) return@execute
+                if(enabled("offline")) runCatching { val dest=c.record("art",id);dest.store(bytes);dest.parentFile?.trimCache(64L*1024*1024) }
+                val accent=color(cover)
+                main.post { if(live() && track.key==id) {
+                    track=track.copy(cover=cover,accent=accent,artSource=ArtworkSource.SONG)
+                    HostUi.trackChanged();MinibarCoverInjector.reloadCurrent();GlassLog.i("catalog exact cover ready")
+                } }
+            } catch(e:Exception) { GlassLog.w("catalog cover ${e.javaClass.simpleName}") }
+            finally { loadingArt.remove(id) }
         }
     }
     private fun reportState(id:String,text:String) {
@@ -436,6 +505,7 @@ internal object Yinli {
         return doc
     }
     private fun completeLyrics(song:Any) {
+        if (ServiceProbe.isTestSong(song)) return
         val id=activeId
         if (stopped || !ready || songRef!==song || track.key!=id || id.isEmpty() || track.lines.isNotEmpty()) return
         val doc = document(id)?.takeUnless { it.txt("source")=="本地" && !enabled("local") } ?: readLoaded(song,id)
@@ -635,6 +705,7 @@ internal object Yinli {
         )
     }
     @JvmStatic fun resolve(song: Any): NeteaseClient.Result? {
+        if (ServiceProbe.isTestSong(song)) return null
         val id = identify(song)
         val fromDisk = document(id)
         if (fromDisk != null && (enabled("local") || fromDisk.txt("source") != "本地") && Timing.lines(fromDisk,Songs.duration(song)).isNotEmpty()) return fromDisk.result()
@@ -647,7 +718,18 @@ internal object Yinli {
         if (enabled("local").not() && fromDisk?.txt("source")=="本地") cache.remove(id)
         if (!matching.add(id)) return null
         try {
-        for (source in config.order("sources", SOURCE_ORDER)) {
+        val order=config.order("sources", SOURCE_ORDER)
+        val recording=if("网易云" in order) context?.let { CloudSession.recording(it,Songs.path(song)) } else null
+        if(recording!=null && !config.has("manual.$id")) {
+            val exact=NeteaseClient.exactLyrics(recording)
+            if(stopped || Thread.currentThread().isInterrupted || !enabled("network")) return null
+            if(exact!=null && Timing.lines(exact.document("网易云"),Songs.duration(song)).isNotEmpty()) {
+                val winner=document(id)
+                if(config.has("manual.$id") || winner?.txt("source") in setOf("本地","QQ音乐")) return winner?.result()
+                remember(id,exact.document("网易云"));GlassLog.i("catalog exact lyrics ready");return exact
+            }
+        }
+        for (source in order) {
             if (stopped || !enabled("network") || Thread.currentThread().isInterrupted) return null
             val result = runCatching { Library.auto(source, title, artist, Songs.duration(song)) }.getOrNull() ?: continue
             if (stopped || !enabled("network") || Thread.currentThread().isInterrupted) return null

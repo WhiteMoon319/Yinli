@@ -33,6 +33,7 @@ class SettingsActivity : ComponentActivity() {
         overlay=null
         parentPage=if (destination==SettingsPage.HOME && page==SettingsPage.NAV) page else SettingsPage.ROOT
         page=destination
+        if(visible && page==SettingsPage.SOURCE) AccountIndicator.request(this) else AccountIndicator.stop()
         requestSong()
     }
     internal fun back() {
@@ -84,7 +85,7 @@ class SettingsActivity : ComponentActivity() {
         page=SettingsPage.restore(savedInstanceState?.getString("page"))
         if (page==SettingsPage.HOME && savedInstanceState?.getString("parent")==SettingsPage.NAV.name) parentPage=SettingsPage.NAV
         documents.restore(savedInstanceState)
-        if (savedInstanceState==null && intent.getStringExtra("section")=="song") page=SettingsPage.SONG
+        if (savedInstanceState==null) page=SettingsPage.restore(intent.getStringExtra("section")?.uppercase())
         onBackPressedDispatcher.addCallback(this, object:OnBackPressedCallback(true) {
             override fun handleOnBackPressed()=back()
         })
@@ -98,7 +99,7 @@ class SettingsActivity : ComponentActivity() {
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getStringExtra("section")=="song") open(SettingsPage.SONG)
+        intent.getStringExtra("section")?.let { open(SettingsPage.restore(it.uppercase())) }
     }
     override fun onSaveInstanceState(outState:Bundle) {
         outState.putString("page",page.name)
@@ -109,12 +110,14 @@ class SettingsActivity : ComponentActivity() {
     override fun onDestroy() { refreshHandler.removeCallbacks(checkSong);prefs().unregisterOnSharedPreferenceChangeListener(changes); io.shutdownNow(); super.onDestroy() }
     override fun onPause() {
         visible = false
+        AccountIndicator.stop()
         requestedPage = null
         refreshHandler.removeCallbacks(checkSong)
         super.onPause()
     }
     override fun onResume() {
         super.onResume(); visible = true; revision++; requestSong()
+        if(page==SettingsPage.SOURCE) AccountIndicator.request(this)
         // The first launch also makes the provider available after installing an update.
         contentResolver.notifyChange(configUri, null)
     }

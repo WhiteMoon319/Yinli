@@ -1,5 +1,7 @@
 # 歌词和备份回归测试
 
+[外部音频与本地曲目隔离实验](external-audio/README.md) 单独构建，使用生成的测试信号和静音文件。
+
 在项目根目录完成 release 编译后运行 `bash tests/build-smoke.sh`。脚本使用 Android SDK 37、Gradle 缓存中的 Kotlin 标准库和当前 Android Gradle 插件自带的 D8。可通过 `ANDROID_HOME`、`ANDROID_JAR` 和 `KOTLIN_JAR` 指定本机路径。也可用 `D8_JAR` 指定支持 Kotlin 2.4 的 D8。
 
 将 `build/lyrics-smoke.jar` 复制到 Android 测试设备上的独立临时目录。下列命令在具有标准 Android 环境变量的设备 shell 中运行，假定已把该目录设为当前目录。测试会在这里新建测试用的 `manual/` 和预览图，请使用空目录，避开实际应用数据。
@@ -116,3 +118,37 @@ CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 75 app_process 
 在工程根目录执行 `python3 tests/folia-browser.py`，用同一设备的浏览器打开终端打印的回环地址。页面只提供校验过的资源包和测试脚本。保持标签页可见，等待底部出现 `PASS 19 styles and 18 timeline changes`。结束后可用 Ctrl+C 停止服务。
 
 此用例使用静默的合成时间轴，检查 19 个网页样式的就绪状态、布局尺寸、暂停定位、恢复与释放。随后切换 18 次时间轴，每次运行至少十秒，并测试隐藏、显示、尺寸变化和重建页面。它不判断画面是否美观，不会加载 QQ 的歌曲或调用播放器。QQ 窗口的后台恢复、原生「静止」视图和 WebView 拦截仍需单独验证。
+
+## 单曲混排实验
+
+`CatalogSmoke` 使用构造的离线元数据检查时长边界、同源重复、歌手顺序、歧义、版本差异、目录错误以及复用 15 次后的点击和还原。测试直接触发控件监听器，不调用系统自动填充。search3 另检查分离控制器、同名版本选择、队列回读和取消操作。`CatalogHostSmoke` 从设备已装的 QQ 音乐 APK 读取真实类和方法，验证两种单曲页入口、搜索对象和零 QQ ID 的本地展示模型。先运行 `bash tests/build-smoke.sh`，再参照[队列实验](external-audio/README.md)准备设备目录，执行 `sh device.sh catalog-model`。不操作真实 QQ 应用或账号。宿主完整页面、实际点击和主题需要安装后复查。
+
+### QQ 内的音璃设置与扫码版
+
+`CloudSmoke.rules` 由 `LyricsSmoke` 执行。使用虚构账号、不可访问的样例地址和内存数据，验证设置白名单、首页分区、播放按钮、舞台选项、轮询终态、二次确认、音质回退、试听拒绝和分段读取。构建测试需要 Gradle 缓存中的 OkHttp 4.12.0 和 Okio JVM 3.6.0。
+
+完成 `bash tests/build-smoke.sh` 和 `bash tests/external-audio/build.sh` 后，按外部音频实验说明在 Android 设备运行 `sh device.sh cloud-model`。测试只构造 QQ 音乐 21.0.7.8 的 `Setting` 模型和 `IDataSourceFactory`，用现有自制 MP3 / FLAC 比对解码，不写入真实账号和队列。设置页面实际展示、扫码确认、Keystore 持久化与在线缓存命中须在安装后另行验证。
+
+`login2` 增加同一轮扫码的临时 Cookie 与状态测试。`CloudSmoke` 使用本地 OkHttp 拦截器和虚构响应检查 801、802、8821、803、换码隔离、账号资料重试及退出清理。模拟 8821 时必须停止轮询，不得继续发送登录请求或保存会话。这些用例不会请求线上账号。
+
+`login3` 增加验证页地址白名单、限流、错误状态与冲突账号的测试。模拟 802 → 8821 时，只有可信的验证 URL 能暂停一轮登录。单独的帮助地址、关闭弹窗、重复拒绝、旧的临时凭证都不能完成登录。用户点击复查后仍须取得新的 803、会话与一致的账号资料。测试只使用虚构验证页和账号数据，不会打开网页或扫描真实二维码。
+
+`login4` 将扫码、账号核验和取源切换为 EAPI（`interface.music.163.com/eapi/...`），沿用听屿 2.0.49 的 AES-128-ECB 参数封装、MD5 摘要、iPhone 客户端请求头块及稳定设备标识。`CloudSmoke` 离线解密每次请求的参数，检查请求路径、设备字段、NMTID 传递、803 后从响应头或正文接收会话、账号校验与拒绝分支；不需要真实账号或网络。
+
+`login5` 的 `CloudSmoke.rules` 检查本机会话可读、缺失、验证失败、新会话及读取异常。`cloud-model` 使用 QQ 的文件工厂 `m` 和 `n` 测试私有标记匹配、普通文件放行和工厂替换。随后用同一标记路径构造测试数据源，使用自制样本和仅限回环地址的临时 HTTP 服务代替线上地址及真实账号。通过 `CloudStream.range` 逐块读取并交给 QQ 原生解码器，检查 206 响应、请求次数及 PCM 输出。运行时不需要联网，测试服务随用例关闭。这个用例没有加载 LSPosed 或修改正在运行的队列。
+
+`login6` 将 QQ 设置模型 `cloud-model` 和播放器 `cloud-player` 分到各自的 app_process，避免设置测试的系统上下文影响音轨创建。按顺序运行 `sh device.sh cloud-model` 和 `sh device.sh cloud-player`。测试在临时目录模拟 QQ 私有缓存路径，用 QQ 21.0.7.8 自身的 `audio.d.e().c(path)` 对 MP3、FLAC 和 M4A 的 454、20479、20480 字节文件以及新版加密票据逐一做播放前检查。测试密钥只存在于内存。验证票据可读、填充部分受到认证保护、账号文件不被填充。另对自制 MP3 和 FLAC 调用 `CommonPlayer.setDataSource`、`setPlayLocalPath` 和 `prepare`，检查读取回环 HTTP 响应及准备时长。测试中只在临时目录生成样本，不启动真实队列播放。使用 shell 身份执行，不读取 QQ 私有数据。
+
+`play1` 验证 64 KiB 首块和后续边界、重复读取、票据复用条件、按歌曲 ID 解析封面、无封面歌词和带翻译歌词。`CatalogSmoke` 在模拟收藏管理器上执行添加、取消、重复添加、拒绝和切歌竞态测试。`QueueHostSmoke` 只检查已安装 QQ 的 UserDataManager 方法签名及 SongInfo 本地分类，不改动用户收藏。`cloud-player` 对自制样本使用回环 HTTP，验证缩小首块后 MP3 和 FLAC 均可准备和解码。
+
+### play2 点选后的播放状态
+
+`CatalogSmoke` 覆盖准备后暂停、已播放、当前曲目续播、拒绝、切换失败、请求失效、操作来源变化、队列重排和最后一次检查时播放状态变化。`QueueHostSmoke` 通过安装包里的真实 IPC 接口、FromInfo 枚举和 SongInfo 序列化测试 `getActionFrom`、`getCurrTime`、`getPlayState` 和 `resumeMusic`，所有写操作都交给代理。`CloudSmoke` 的 `cloud-player` 模式在独立 shell 进程中使用自制媒体和本机 HTTP 206 响应。测试把队列端口的选择和续播映射到静音的 QQ CommonPlayer，检查暂停后只续播一次、状态变成 4、进度增加超过 100 ms。真实播放服务和搜索页点击仍需装机验证。
+
+### play3 队列恢复与位置校验
+
+`QueueHostSmoke` 在真实 QQ 类和模拟跨进程接口上分别检查普通路径和目录别名。模拟两份队列仅排序不同、一次和持续缺项、按位置读取返回其他歌曲、目标重复、重载后标题时长变化和 `file://` 路径。用相同文件名但不同目录测试误匹配，核对追加次数、切歌次数及续播次数。测试临时目录中的占位文件只参与路径校验。票据认证和播放由 `CloudSmoke` 独立验证。
+
+### 2.5 内置设置与性能回归
+
+`HostScreenSmoke` 使用生产 View 和模拟状态，在 390 dp 日间、夜间、320 dp 大字体及横屏下检查布局、返回操作、开关局部更新、排序、保留播放按钮、扫码版面及离页回调。`HostOptions.refresh` 的测试覆盖单独修改音源、外观、混合导入和未知选项。`CloudSmoke` 检查取址请求的取消范围和分段缓存淘汰。`CatalogSmoke` 核实复用队列条目时只做两次切换前读取并保留状态读回。独立测试不执行真实账号登录或真实队列写入。

@@ -22,12 +22,18 @@ J=build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
 OUT=$(mktemp -d build/lyrics-test-XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/$PKG"
-cp "$K/$PKG/"{SettingsPage,YinliUi,HomeUpdates,ListeningSlot,HomeSource,HomePanel,HomeFeed,HomeRendering,PlayerBars,Frost,HostShell,ArtworkRing,PlayerArtworkKt,ArtworkSource,FavoriteState,ArtworkRetry,PlayerCoverFrame,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,LyricProjection,WordTimeline}*.class "$OUT/$PKG/"
+cp "$K/$PKG/"{CloudEapi,CloudApi,CloudStream,CloudLogin,CloudSession,CatalogFavorite,HostSettings,HostScreen,HostOptions,CatalogSearch,CatalogSong,CatalogQueue,CatalogPlayer,SearchModel,SearchSlot,SearchLane,SearchRows,PlayerSheet,ServiceProbe,SettingsPage,YinliUi,HomeUpdates,ListeningSlot,HomeSource,HomePanel,HomeFeed,HomeRendering,PlayerBars,Frost,HostShell,ArtworkRing,PlayerArtworkKt,ArtworkSource,FavoriteState,ArtworkRetry,PlayerCoverFrame,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,LyricProjection,WordTimeline}*.class "$OUT/$PKG/"
 mkdir -p "$OUT/$PKG/glass"
 cp "$K/$PKG/glass/"{MinibarInk,HostNavigation,MinibarAlignment}*.class "$OUT/$PKG/glass/"
 cp "$J/$PKG/"{FakeQrc,NeteaseClient,SuperLyricBridge,Targets,Songs}*.class "$OUT/$PKG/"
-javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/Yinli.java tests/GlassLog.java tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/HomeSmoke.java tests/WindowSmoke.java tests/MinibarSmoke.java tests/StageDownloadSmoke.java
-java -Xmx384m -XX:ActiveProcessorCount=1 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 --lib "$ANDROID_JAR" --output "$OUT/smoke.jar" "$OUT/$PKG/"*.class "$OUT/$PKG/glass/"*.class "$KOTLIN_JAR" libs/SuperLyricApi-4.0.jar
+RESOLVER=io/github/huleixin/tingyu/resolver
+mkdir -p "$OUT/$RESOLVER"
+cp -r "$J/io/github/huleixin/tingyu" "$OUT/io/github/huleixin/"
+cp -r "$J/io/nayuki" "$OUT/io/"
+HTTP=$(find "$CACHE/com.squareup.okhttp3/okhttp/4.12.0" -name okhttp-4.12.0.jar |head -1)
+OKIO=$(find "$CACHE/com.squareup.okio/okio-jvm/3.6.0" -name okio-jvm-3.6.0.jar |head -1)
+javac --release 17 -proc:none -classpath "$ANDROID_JAR:$OUT:$KOTLIN_JAR:$HTTP:$OKIO:libs/SuperLyricApi-4.0.jar" -d "$OUT" tests/Yinli.java tests/GlassLog.java tests/QueueProbeSmoke.java tests/QueueHostSmoke.java tests/CloudSmoke.java tests/CatalogSmoke.java tests/CatalogHostSmoke.java tests/LyricsSmoke.java tests/TransportSmoke.java tests/MinibarRender.java tests/HostUiSmoke.java tests/HostScreenSmoke.java tests/HomeSmoke.java tests/WindowSmoke.java tests/MinibarSmoke.java tests/StageDownloadSmoke.java
+java -Xmx384m -XX:ActiveProcessorCount=1 -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 33 --lib "$ANDROID_JAR" --output "$OUT/smoke.jar" "$OUT/$PKG/"*.class "$OUT/$PKG/glass/"*.class "$OUT/$RESOLVER/"*.class "$OUT/io/github/huleixin/tingyu/playback/"*.class "$OUT/io/nayuki/qrcodegen/"*.class "$HTTP" "$OKIO" "$KOTLIN_JAR" libs/SuperLyricApi-4.0.jar
 mv "$OUT/smoke.jar" build/lyrics-smoke.jar
 
 # Optional isolated RecyclerView fixture. Keep AndroidX and generated test resource IDs out of the APK.

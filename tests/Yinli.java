@@ -12,7 +12,7 @@ public final class Yinli {
     public static boolean enabled(String k) { return RecordsKt.enabled(INSTANCE.config,k); }
     static Targets discovered;
     public static Targets targets() { return discovered; }
-    public String identify(Object item) { return ((Track)item).getKey(); }
+    public String identify(Object item) { return item instanceof Track ? ((Track)item).getKey() : "local:"+Songs.id(item); }
     Track current = new Track();
     public Track getTrack() { return current; }
     public void nativeCover(Bitmap bitmap, ArtworkSource source) { throw new AssertionError("No artwork in the test session"); }

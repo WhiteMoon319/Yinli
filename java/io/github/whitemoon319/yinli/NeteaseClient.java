@@ -195,17 +195,45 @@ final class NeteaseClient {
     }
 
     /** 网易云专辑封面：/api/song/detail?ids=[id] → songs[0].album.picUrl */
-    private static String fetchCoverUrl(long id) {
+    static Result exactLyrics(long id) {
+        if (id <= 0) return null;
+        try {
+            String body = httpPost("https://interface3.music.163.com/api/song/lyric/v1",
+                    "id=" + id + "&cp=false&tv=0&lv=0&rv=0&kv=0&yv=0&ytv=0&yrv=0");
+            Result exact = parseExact(new JSONObject(body));
+            if (exact != null) return exact;
+        } catch (Exception ignored) {}
+        try {
+            String[] lines = fetchLegacyLrcBundle(id);
+            if (lines != null) return new Result(lines[0], null, null, lines[1], lines[2]);
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    static Result parseExact(JSONObject root) {
+        if (root.optInt("code") != 200) return null;
+        String lrc = optLyric(root, "lrc"), yrc = optLyric(root, "yrc");
+        if (lrc == null && yrc == null) return null;
+        return new Result(lrc == null ? "" : lrc, yrc, null, optLyric(root,"tlyric"), optLyric(root,"romalrc"));
+    }
+
+    static String parseCover(JSONObject root, long id) {
+        JSONArray songs = root.optJSONArray("songs");
+        if (id <= 0 || songs == null || songs.length() != 1) return null;
+        JSONObject song = songs.optJSONObject(0);
+        if (song == null || song.optLong("id") != id) return null;
+        JSONObject album = song.optJSONObject("album");
+        if (album == null) album = song.optJSONObject("al");
+        String url = album == null ? "" : album.optString("picUrl", "");
+        return url.trim().isEmpty() ? null : url;
+    }
+
+    static String fetchCoverUrl(long id) {
         try {
             String body = httpGet("https://music.163.com/api/song/detail?ids=[" + id + "]");
             if (body == null || body.isEmpty()) return null;
             JSONObject root = new JSONObject(body);
-            JSONArray songs = root.optJSONArray("songs");
-            if (songs == null || songs.length() == 0) return null;
-            JSONObject song = songs.optJSONObject(0);
-            JSONObject album = song == null ? null : song.optJSONObject("album");
-            String url = album == null ? null : album.optString("picUrl", "");
-            return url == null || url.trim().isEmpty() ? null : url;
+            return parseCover(root, id);
         } catch (Throwable t) {
             Utils.log("netease cover fetch failed for " + id + ": " + t);
             return null;

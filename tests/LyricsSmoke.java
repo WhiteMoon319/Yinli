@@ -519,7 +519,7 @@ public final class LyricsSmoke {
             File dir=new File(args[0]);
             timing();backup(dir);folia();
             Context ctx=testContext();
-            glass();layout(ctx);MinibarSmoke.run(ctx);HostUiSmoke.run(ctx);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
+            glass();layout(ctx);MinibarSmoke.run(ctx);QueueProbeSmoke.run(dir);CatalogSmoke.run(ctx);CloudSmoke.rules();HostUiSmoke.run(ctx);HostScreenSmoke.run(ctx,dir);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
             for(String arg:args) if(arg.startsWith("--art-apk=")) MinibarSmoke.records(arg.substring("--art-apk=".length()));
             if (Arrays.asList(args).contains("--minibar-gpu")) {
                 if (android.os.Build.VERSION.SDK_INT < 34) throw new IllegalArgumentException("--minibar-gpu requires API 34+");

@@ -328,6 +328,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             override fun onSingleTapUp(e:MotionEvent):Boolean { if (!options.enabled("doubleLike") && !held) artwork.performClick(); return true }
             override fun onSingleTapConfirmed(e:MotionEvent):Boolean { if (options.enabled("doubleLike") && !held && (!lyrics || wide)) artwork.performClick(); return true }
             override fun onDoubleTap(e:MotionEvent):Boolean {
+                if (options.enabled("doubleLike") && Yinli.streamTrack(song.key)) { favoriteStream(true);return true }
+                if (ServiceProbe.isTrack(song) || CatalogPlayer.isCurrent(song)) return true
                 if (options.enabled("doubleLike")) {
                     val key=song.key
                     val epoch=uiSession
@@ -509,7 +511,26 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             }
         }
     }
+    private fun favoriteStream(onlyAdd:Boolean) {
+        if(!active || commandPending || worker.isShutdown) return
+        val key=song.key;val epoch=uiSession;val shown=likedNow
+        commandPending=true
+        worker.execute {
+            val result=Yinli.favoriteStream(key,shown,onlyAdd) { active && uiSession==epoch }
+            val confirmed=Yinli.wasLiked(key)
+            post {
+                if(epoch!=uiSession) return@post
+                commandPending=false
+                if(!active || key!=song.key || key!=Yinli.track.key) return@post
+                readLikeAt=0;readAt=0
+                updateLike(favoriteState.resolve(key,confirmed,null));toast(result.message)
+            }
+        }
+    }
     private fun invoke(name:String) = action {
+        if(name=="收藏" && Yinli.streamTrack(song.key)) { favoriteStream(false);return@action }
+        if (name=="收藏" && CatalogPlayer.isCurrent(song)) { toast("外部来源歌曲不修改 QQ 收藏");return@action }
+        if (name=="收藏" && ServiceProbe.isTrack(song)) { toast("测试曲不支持收藏");return@action }
         if (name=="队列") { if (native!=null) nativeCommand(name) else queue();return@action }
         if (name=="更多") { more();return@action }
         dispatch(name,null)
@@ -841,7 +862,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 if (speed!=null && speed in .25f..4f) rate=speed else if (reading==null && session!=null) rate=session.speed
                 val wasPlaying=playing
                 playing=session?.playing ?: (lastPos>=0 && value!=lastPos)
-                val liked=favoriteState.resolve(key,directLike,session?.liked)
+                val liked=favoriteState.resolve(key,directLike,if(Yinli.streamTrack(key)) null else session?.liked)
                 if (liked!=likedNow) updateLike(liked)
                 if (playing!=wasPlaying || lastPos<0) {
                     playingButton.setStatus(playing);floating.play.setStatus(playing)

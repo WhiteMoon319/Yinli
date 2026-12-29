@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.whitemoon319.yinli"
         minSdk = 33
         targetSdk = 35
-        versionCode = 34
-        versionName = "2.4"
+        versionCode = 35
+        versionName = "2.5"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -62,6 +62,8 @@ configurations.all {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0") { isTransitive = false }
+    implementation("com.squareup.okio:okio-jvm:3.6.0") { isTransitive = false }
     compileOnly("androidx.activity:activity:1.12.4") { isTransitive = false }
     implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4") { isTransitive = false }
     compileOnly("top.yukonga.miuix.kmp:miuix-core-android:0.9.4") { isTransitive = false }

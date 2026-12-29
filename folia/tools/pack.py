@@ -30,7 +30,9 @@ def pack_source():
     sources = [local(k) for k in inputs] + [root/k for k in ['LICENSE','NOTICE.txt','upstream.json','package.json','SOURCES.md','README.md']]
     sources += [strokes, *(root/'data/licenses/nebbia-strokes').glob('*.txt'),root/'data/licenses/nebbia-strokes/ARPHICPL.TXT']
     sources.extend(here/f for f in ('build.mjs','strokeIndex.ts','adapter.ts','backgrounds.ts','stage.ts','styles.ts','style.css','index.html','package.json','package-lock.json','pack.py','upstream.py'))
-    sources.extend(repo/f for f in ('.gitignore','README.md','tests/README.md','docs/folia-memory.csv','LICENSE','AndroidManifest.xml','build.gradle.kts','settings.gradle.kts','build.sh','gradlew','gradlew.bat','proguard-rules.pro','gradle/wrapper/gradle-wrapper.jar','gradle/wrapper/gradle-wrapper.properties','provided/libxposed-api-102.jar','libs/SuperLyricApi-4.0.jar'))
+    sources.extend(repo/f for f in ('.gitignore','README.md','CHANGELOG.md','tests/README.md','docs/folia-memory.csv','LICENSE','AndroidManifest.xml','build.gradle.kts','settings.gradle.kts','build.sh','gradlew','gradlew.bat','proguard-rules.pro','gradle/wrapper/gradle-wrapper.jar','gradle/wrapper/gradle-wrapper.properties','provided/libxposed-api-102.jar','libs/SuperLyricApi-4.0.jar'))
+    for pattern in ('*.java', 'stubs/*.java', '*.sh', '*.py', 'README.md'):
+        sources.extend((repo/'tests/external-audio').glob(pattern))
     sources.extend(repo.glob('docs/images/*.png'))
     sources.extend(repo.glob('docs/releases/*.md'))
     sources.extend(repo.glob('docs/*.md'))

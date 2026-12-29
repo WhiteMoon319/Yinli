@@ -25,7 +25,7 @@ with ZipFile(assets.parent/'Yinli-source.zip') as archive:
     paths=archive.namelist()
     assert len(paths)==len(set(paths)) and all('..' not in Path(n).parts and not Path(n).is_absolute() for n in paths)
     assert not any(n.startswith(('folia/src/','folia/dev/','folia/tools/node_modules/','build/','.git/')) for n in paths)
-    for n in ['folia/SOURCES.md','folia/package.json','folia/tools/upstream.py','folia/tools/backgrounds.ts','folia/tools/package-lock.json','tests/folia-browser.js','docs/folia-memory.csv']:
+    for n in ['CHANGELOG.md','docs/releases/2.5.md','docs/images/yinli-2.5-settings.png','docs/images/yinli-2.5-order.png','folia/SOURCES.md','folia/package.json','folia/tools/upstream.py','folia/tools/backgrounds.ts','folia/tools/package-lock.json','tests/folia-browser.js','docs/folia-memory.csv']:
         assert n in paths,n
     for name, sha in inputs.items():
         data=archive.read(local(name).relative_to(repo).as_posix())

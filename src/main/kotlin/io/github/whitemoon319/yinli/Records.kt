@@ -111,6 +111,20 @@ class SettingsProvider : ContentProvider() {
         val reply = Bundle()
         when (method) {
             "options" -> reply.putString("data", pref.getString("options", "{}"))
+            // Only the transient status enum for a pending UI request. Never persist it.
+            "accountIndicator" -> AccountIndicator.receive(arg,extras?.getString("state"))
+            "panelOption" -> {
+                val key=arg ?: return reply
+                val input=extras ?: return reply
+                val value=HostOptions.value(key,input.getString("value") ?: return reply) ?: return reply
+                val copy=ctx.options()
+                if(copy.txt(key)==input.getString("expected")) {
+                    copy.put(key,value)
+                    if(copy.toString().toByteArray().size>250000) return reply
+                    ctx.commitOptions(copy);reply.putBoolean("saved",true)
+                }
+                reply.putString("data",copy.toString())
+            }
             "songOverride" -> {
                 val song=json(pref.getString("song",null))
                 val change=extras ?: return reply
