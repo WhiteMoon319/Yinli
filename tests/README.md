@@ -159,6 +159,10 @@ CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 75 app_process 
 
 `catalog-model`、`cloud-model`、`cloud-player`、`service-model`、`service-alias` 在独立进程加载测试目标。默认从所给 APK 扫描。若测试环境预先生成了同一 APK 的 `targets.txt`，可放进该轮临时目录来测试缓存路径。测试程序不读取真实 QQ 账号或实际队列。服务写入使用代理，播放器使用本地静音样本。
 
+### 假逐字节奏估算
+
+`LyricsSmoke.fakeTiming` 使用合成 LRC 检查：单词拼接保持原文；空格、逗号和句末符号只占较短过渡；英文按音节估算时长；重音拉丁词、ZWJ 表情和国旗保持完整词元；虚词短于实词、句尾词略延长；行时长按下一行余量有限拉伸并压缩到间隙；同时起始的歌词不越过下一行时间；尾行保持 8 秒上限。
+
 ### 2.5.1 文件检查放行与续播
 
 `check-playback.sh` 另外验证在 `SongInfo` 上只按结构特征找到一个文件检查方法，两版安装包各一个。合并两版后还会检查冲突的文件检查入口是否已停用。Hook 只在 QQ 返回不可播放且路径指向音璃有效票据时改为可播放；其他文件仍走 QQ 自身判断。`CatalogSmoke` 覆盖：切歌后 QQ 暂停在非 0 进度时补发一次续播，未知进度不续播，焦点丢失与来源变化不续播。
