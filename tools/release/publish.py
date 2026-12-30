@@ -24,7 +24,8 @@ def api(repo, endpoint, *, data=None, patch=False, upload=None):
     elif data is not None:
         payload = json.dumps(data).encode()
         args += ['-X', 'PATCH' if patch else 'POST', '--input', '-']
-    result = subprocess.run([*args, path], input=payload, env=env, stdout=subprocess.PIPE, check=True)
+    result = subprocess.run([*args, path], input=payload, env=env, stdout=subprocess.PIPE, check=True,
+                            timeout=240 if upload else 50)
     return json.loads(result.stdout)
 
 
@@ -82,16 +83,17 @@ class Release:
         tip = info['object']['sha']
         existing = tag_commit(self.repo, self.tag)
         require(existing in (None, self.commit), self.tag+' 已指向其他提交')
-        require(tip == self.commit, self.repo+' 的 main 已变化，请从最新提交发版')
         latest = api(self.repo, 'releases/latest')['tag_name']
         rows = [r for r in api(self.repo, 'releases?per_page=100') if r['tag_name'] == self.tag]
         require(len(rows) <= 1, '存在重复的草稿或发布')
+        self.item = None
         if rows:
             self.item = rows[0]
             self.check(self.item)
         if latest == self.tag:
             require(self.item and not self.item['draft'] and existing == self.commit, '已发布的版本不能重新创建')
         else:
+            require(tip == self.commit, self.repo+' 的 main 已变化，请从最新提交发版')
             require(newer(self.tag, latest, self.repo == MODULE), f'{self.tag} 必须高于 {latest}')
         print('预检通过', self.repo, self.tag, self.commit, flush=True)
 
@@ -117,10 +119,13 @@ class Release:
             self.check(item, complete=True)
             require(item['draft'] and tag_commit(self.repo, self.tag) in (None, self.commit), '草稿或标签已变化')
             require(api(self.repo, 'git/ref/heads/main')['object']['sha'] == self.commit, 'main 已变化')
+            latest = api(self.repo, 'releases/latest')['tag_name']
+            require(newer(self.tag, latest, self.repo == MODULE), '正式版已变化，停止发布')
             api(self.repo, endpoint, data=dict(draft=False, make_latest='true'), patch=True)
         public = api(self.repo, 'releases/tags/'+self.tag)
         self.check(public, complete=True)
         require(not public['draft'] and tag_commit(self.repo, self.tag) == self.commit, '发布后标签校验失败')
+        require(api(self.repo, 'releases/latest')['id'] == public['id'], '请检查 Latest 标记')
         print('已确认', public['html_url'], flush=True)
 
 

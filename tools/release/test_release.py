@@ -85,6 +85,17 @@ class ReleaseTests(unittest.TestCase):
             self.run_both()
         self.assertFalse(self.changes)
 
+    def test_already_published_is_read_only_even_when_main_advanced(self):
+        self.run_both()
+        self.changes.clear()
+        def advanced(repo, endpoint, **kw):
+            if endpoint == 'git/ref/heads/main':
+                return {'object': {'sha': 'newer-commit'}}
+            return self.api(repo, endpoint, **kw)
+        with patch.object(publish, 'api', advanced):
+            publish.deliver([self.main, self.module])
+        self.assertFalse(self.changes)
+
     def test_foreign_tag_blocks_both(self):
         self.tags[prepare.MODULE] = [dict(ref='refs/tags/38-2.6.1', object=dict(type='commit', sha='bad'))]
         with self.assertRaises(ValueError):
