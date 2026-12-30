@@ -17,22 +17,54 @@ internal object CloudStream {
 
     @JvmStatic fun isOverrideFactory(value:Any?):Boolean = value!=null && overrideFactories.containsKey(value)
 
+    private data class ExtStreamTypes(
+        val source: Class<*>,
+        val argument: Class<*>,
+        val create: java.lang.reflect.Method,
+    )
+
+    private fun createMethod(argument: Class<*>): java.lang.reflect.Method? =
+        argument.methods.filter {
+            it.parameterCount == 0 && java.lang.reflect.Modifier.isPublic(it.modifiers) &&
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                java.io.InputStream::class.java.isAssignableFrom(it.returnType)
+        }.singleOrNull()
+
+    /** Runtime-discovered upstream file source; never falls back to a hard-coded obfuscated name. */
+    private fun extFileClass(cl: ClassLoader): Class<*> {
+        val t = Yinli.targets() ?: error("ext targets unavailable")
+        check(t.has(Targets.Part.EXT_FILE)) { "ext file source unavailable" }
+        val source = cl.loadClass(t.catalog("extFileSource"))
+        check(source.name.startsWith(MP) && runCatching { source.getConstructor(String::class.java) }.isSuccess) {
+            "ext file source invalid"
+        }
+        return source
+    }
+
+    /** Runtime-discovered upstream stream source, its InputStream factory interface and method. */
+    private fun extStreamTypes(cl: ClassLoader): ExtStreamTypes {
+        val t = Yinli.targets() ?: error("ext targets unavailable")
+        check(t.has(Targets.Part.EXT_STREAM)) { "ext stream source unavailable" }
+        val source = cl.loadClass(t.catalog("extStreamSource"))
+        val argument = cl.loadClass(t.catalog("extStreamArg"))
+        check(source.name.startsWith(MP) && argument.name.startsWith(MP) && argument.isInterface) {
+            "ext stream types invalid"
+        }
+        val create = createMethod(argument) ?: error("ext stream create method unavailable")
+        check(runCatching { source.getConstructor(argument) }.isSuccess) { "ext stream constructor unavailable" }
+        return ExtStreamTypes(source, argument, create)
+    }
+
     /** Whether this QQ build exposes the official local-file IDataSource used by in-place overrides. */
     @JvmStatic fun localFileSourceAvailable(cl:ClassLoader):Boolean = runCatching {
         val source=cl.loadClass(MP+"IDataSource")
-        val file=cl.loadClass(MP+"l")
-        source.isAssignableFrom(file) && runCatching { file.getConstructor(String::class.java) }.isSuccess
+        source.isAssignableFrom(extFileClass(cl))
     }.getOrDefault(false)
 
     /** Whether this QQ build exposes the official InputStreamDataSource used by streaming overrides. */
     @JvmStatic fun remoteSourceAvailable(cl:ClassLoader):Boolean = runCatching {
         val source=cl.loadClass(MP+"IDataSource")
-        val p=cl.loadClass(MP+"p")
-        val a=cl.loadClass(MP+"p\$a")
-        val create=a.getMethod("create")
-        source.isAssignableFrom(p) &&
-            java.io.InputStream::class.java.isAssignableFrom(create.returnType) &&
-            runCatching { p.getConstructor(a) }.isSuccess &&
+        source.isAssignableFrom(extStreamTypes(cl).source) &&
             runCatching { cl.loadClass("com.tencent.qqmusic.mediaplayer.formatdetector.FormatDetector") }.isSuccess
     }.getOrDefault(false)
 
@@ -61,13 +93,14 @@ internal object CloudStream {
      */
     private fun fileFactory(cl:ClassLoader,path:String):Any {
         val factory=cl.loadClass(MP+"IDataSourceFactory")
-        val fileSource=cl.loadClass(MP+"l")
+        val fileSource=extFileClass(cl)
+        val constructor=fileSource.getConstructor(String::class.java)
         return Proxy.newProxyInstance(cl,arrayOf(factory)) { self,m,args ->
             when(m.name) {
                 "hashCode" -> System.identityHashCode(self)
                 "equals" -> self===args?.getOrNull(0)
                 "toString" -> "YinliOverrideFile"
-                "createDataSource" -> fileSource.getConstructor(String::class.java).newInstance(path)
+                "createDataSource" -> constructor.newInstance(path)
                 "createNativeDataSource" -> null
                 else -> throw UnsupportedOperationException(m.name)
             }
@@ -80,41 +113,39 @@ internal object CloudStream {
      * range-backed InputStream, so no module proxy is on the native JNI callback path.
      */
     private fun remoteFactory(ctx:Context,cl:ClassLoader,ticket:File):Any {
+        val types=extStreamTypes(cl)
+        // Preflight the first 64 KiB before the host ever receives the factory.
+        // The preflighted session (and its first block) is reused for the first
+        // createDataSource call, so a failed first read never gets acknowledged.
+        val prepared=java.util.concurrent.atomic.AtomicReference<ExtRemoteSession?>(
+            ExtRemoteSession(ctx,ticket).also { it.preflight() },
+        )
+        fun take():ExtRemoteSession = prepared.getAndSet(null)
+            ?: ExtRemoteSession(ctx,ticket).also { it.preflight() }
         val factory=cl.loadClass(MP+"IDataSourceFactory")
         return Proxy.newProxyInstance(cl,arrayOf(factory)) { self,m,args ->
             when(m.name) {
                 "hashCode" -> System.identityHashCode(self)
                 "equals" -> self===args?.getOrNull(0)
                 "toString" -> "YinliOverrideStream"
-                "createDataSource" -> remoteSource(ctx,cl,ticket)
+                "createDataSource" -> remoteSource(cl,take(),types)
                 "createNativeDataSource" -> null
                 else -> throw UnsupportedOperationException(m.name)
             }
         }
     }
 
-    private fun remoteSource(ctx:Context,cl:ClassLoader,ticket:File):Any {
-        val session=ExtRemoteSession(ctx,ticket)
-        val a=cl.loadClass(MP+"p\$a")
-        val aImpl=Proxy.newProxyInstance(cl,arrayOf(a)) { self,m,args ->
+    private fun remoteSource(cl:ClassLoader,session:ExtRemoteSession,types:ExtStreamTypes):Any {
+        val aImpl=Proxy.newProxyInstance(cl,arrayOf(types.argument)) { self,m,args ->
             when(m.name) {
                 "hashCode" -> System.identityHashCode(self)
                 "equals" -> self===args?.getOrNull(0)
                 "toString" -> "YinliRemoteInputStream"
-                "create" -> session.open()
+                types.create.name -> session.open()
                 else -> throw UnsupportedOperationException(m.name)
             }
         }
-        return cl.loadClass(MP+"p").getConstructor(a).newInstance(aImpl)
-    }
-
-    /** Attaches an override factory when QQ calls a setDataSource overload that cannot take a factory directly. */
-    @JvmStatic fun bindOverride(ctx:Context?,cl:ClassLoader,player:Any?,binding:ExtOverride.Binding?):Boolean {
-        val factory=overrideFactory(ctx,cl,binding) ?: return false
-        return runCatching {
-            player!!.javaClass.getMethod("setDataSource",cl.loadClass(MP+"IDataSourceFactory")).invoke(player,factory)
-            true
-        }.getOrDefault(false)
+        return types.source.getConstructor(types.argument).newInstance(aImpl)
     }
 
     fun cacheDir(ctx:Context)=File(ctx.cacheDir,STREAM_CACHE)

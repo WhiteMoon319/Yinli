@@ -15,6 +15,9 @@ final class CatalogDiscovery {
     private static final String ID3_DESC="Lcom/tencent/qqmusicplayerprocess/songinfo/definition/ID3;";
     private final EnumMap<Part,String[]> groups=new EnumMap<>(Part.class);
     private final EnumSet<Part> ambiguous=EnumSet.noneOf(Part.class);
+    private final Set<String> extFileCandidates=new LinkedHashSet<>();
+    private final Map<String,Set<String>> extStreamCandidates=new LinkedHashMap<>();
+    private final Map<String,Integer> extArgCreateCounts=new HashMap<>();
     boolean failed;
     void offer(Part part,String... values) {
         if (groups.containsKey(part)) ambiguous.add(part);
@@ -55,6 +58,7 @@ final class CatalogDiscovery {
             if(likes && d.startsWith(QQ+"business/userdata/") && !c.isAbstract()) favorite(c);
             if(queue && c.isInterface() && d.startsWith(QQ+"common/ipc/")) queue(c);
             if(stream && (d.startsWith(MP) || d.startsWith("Lcom/tencent/qqmusicplayerprocess/audio/playermanager/"))) factory(c);
+            if(d.startsWith(MP)) extTypes(c);
             if(d.equals(SONG_DESC)) song(c);
             if(d.equals(ID3_DESC)) id3(c);
             if(d.endsWith("/songinfo/module/extension/BasicSongPro;")) duration(c);
@@ -165,6 +169,30 @@ final class CatalogDiscovery {
     private final Map<String,List<String>> children=new HashMap<>();
     private final Map<String,List<String[]>> wrappers=new HashMap<>();
     private String fileSource;
+    // The obfuscated upstream data-source names may change between QQ builds.
+    // Candidate file/stream sources are selected only by IDataSource, public
+    // constructor shape and the InputStream factory method's return type.
+    private static final String IDS=MP+"IDataSource;";
+    private static final String INPUT_STREAM="Ljava/io/InputStream;";
+    private void extTypes(ClassInfo c) {
+        if(c.isInterface()) {
+            int creates=0;
+            for(MethodInfo m:c.methods()) {
+                if(m.isPublic() && !m.isStatic() && m.params.length==0 && INPUT_STREAM.equals(m.ret)) creates++;
+            }
+            if(creates>0) extArgCreateCounts.put(c.desc,creates);
+            return;
+        }
+        if(c.isAbstract() || !Arrays.asList(c.ifaces).contains(IDS)) return;
+        String dotted=c.dotted();
+        for(MethodInfo m:c.methods()) {
+            if(!m.name.equals("<init>") || !m.isPublic() || m.params.length!=1) continue;
+            String arg=m.params[0];
+            if(STRING.equals(arg)) extFileCandidates.add(dotted);
+            else if(arg!=null && arg.startsWith("L") && arg.endsWith(";"))
+                extStreamCandidates.computeIfAbsent(dotted,k->new LinkedHashSet<>()).add(arg);
+        }
+    }
     private void factory(ClassInfo c) {
         if(c.superDesc!=null && c.superDesc.startsWith(MP) && c.desc.startsWith(MP)
                 && named(c,"createNativeDataSource",MP+"INativeDataSource;") && !named(c,"createDataSource",MP+"IDataSource;"))
@@ -295,6 +323,16 @@ final class CatalogDiscovery {
             List<String[]> inner=wrappers.get(fileSource);
             if(inner!=null && inner.size()==2) offer(STREAM_INNER,inner.get(0)[0],inner.get(0)[1],inner.get(1)[0],inner.get(1)[1]);
         }
+        if(extFileCandidates.size()==1) offer(EXT_FILE,extFileCandidates.iterator().next());
+        else if(extFileCandidates.size()>1) ambiguous.add(EXT_FILE);
+        List<String[]> extStreams=new ArrayList<>();
+        for(Map.Entry<String,Set<String>> entry:extStreamCandidates.entrySet()) {
+            for(String arg:entry.getValue()) {
+                if(extArgCreateCounts.getOrDefault(arg,0)==1) extStreams.add(new String[]{entry.getKey(),dot(arg)});
+            }
+        }
+        if(extStreams.size()==1) offer(EXT_STREAM,extStreams.get(0)[0],extStreams.get(0)[1]);
+        else if(extStreams.size()>1) ambiguous.add(EXT_STREAM);
         if(groups.containsKey(MODERN) && groups.containsKey(CLASSIC)) {
             String[] a=groups.get(MODERN),b=groups.get(CLASSIC);
             for(int i=0;i<3;i++) if(!a[i+4].equals(b[i+3])) { ambiguous.add(MODERN);ambiguous.add(CLASSIC); }

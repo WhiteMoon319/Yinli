@@ -35,6 +35,29 @@ internal class ExtRemoteSession(private val ctx: Context, private val marker: Fi
 
     fun open(): InputStream = RemoteStream()
 
+    /**
+     * Reads the complete first 64 KiB window and keeps it in the block cache.
+     * Called before handing a factory to the host so a failed first range
+     * cannot be acknowledged as a successful override.
+     */
+    fun preflight() {
+        val stream = open()
+        try {
+            val want = minOf(PREFLIGHT_BYTES, size).toInt()
+            require(want > 0) { "ext remote empty" }
+            val data = ByteArray(want)
+            var read = 0
+            while (read < want) {
+                val n = stream.read(data, read, want - read)
+                if (n <= 0) break
+                read += n
+            }
+            if (read != want) throw IOException("ext remote preflight short")
+        } finally {
+            stream.close()
+        }
+    }
+
     private fun fetch(offset: Long, count: Int): ByteArray {
         val snapshot = info
         return try {
@@ -153,6 +176,7 @@ internal class ExtRemoteSession(private val ctx: Context, private val marker: Fi
     }
 
     private companion object {
+        private const val PREFLIGHT_BYTES = 64L * 1024
         private const val MAX_RANGE = 262144
         private const val MAX_SKIP = 16L * 1024 * 1024
         private val DOCUMENT_TYPES = setOf(
