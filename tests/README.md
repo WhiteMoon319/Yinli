@@ -168,3 +168,15 @@ CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 75 app_process 
 ### 2.5.1 文件检查放行与续播
 
 `check-playback.sh` 另外验证在 `SongInfo` 上只按结构特征找到一个文件检查方法，两版安装包各一个。合并两版后还会检查冲突的文件检查入口是否已停用。Hook 只在 QQ 返回不可播放且路径指向音璃有效票据时改为可播放；其他文件仍走 QQ 自身判断。`CatalogSmoke` 覆盖：切歌后 QQ 暂停在非 0 进度时补发一次续播，未知进度不续播，焦点丢失与来源变化不续播。
+
+## 应用内更新弹窗
+
+`UpdateSmoke.java` 使用主仓 `v2.6` 的公开 Release JSON，针对 Debug APK 里的实际 `AppRelease`、`UpdateNotes` 和 `UpdatePanel` 做离屏回归。检查完整正文、链接回调、末尾校验值、空正文与无匹配 APK 时的发布页入口。在 368 × 640、288 × 394、520 × 220 dp 的可用空间内分发拖动事件，另检查滚动到底部时的按钮位置和点击回调。小屏与横屏用 1.5 倍字体。不会访问真实下载地址、安装更新或启动 QQ 音乐。
+
+先运行 `./gradlew assembleDebug`，以 `build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes`、Android 37 的 `android.jar`、Kotlin 标准库和 CommonMark 为编译类路径，使用 `javac --release 17` 和 D8 将测试类单独编为 `tests.jar`。在设备 shell 的独立可写目录中放入只读 `tests.jar`、未混淆的 `app.apk` 和 [v2.6 发行数据](https://api.github.com/repos/WhiteMoon319/Yinli/releases/tags/v2.6) `release.json`，执行以下命令。
+
+```sh
+CLASSPATH="$PWD/tests.jar:$PWD/app.apk" app_process /system/bin io.github.whitemoon319.yinli.UpdateSmoke "$PWD"
+```
+
+测试在当前目录生成 `update-*.png`。系统对话框窗口、浏览器接管下载和安装界面仍需在实际应用中验证。
