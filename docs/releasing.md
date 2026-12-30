@@ -37,7 +37,7 @@ bash tools/release.sh --resume
 | `both` | 通过签名校验后发布主仓和模块仓。需要正式签名凭据和模块仓写入权限 |
 | `main-only` | 只发主仓。仍需正式签名凭据 |
 
-推送 `v*` 标签时，模式由仓库变量 `YINLI_TAG_RELEASE` 选择，未设置或设为 `preview` 时只构建，不发布。配置并验证好云端签名后，可改为 `both` 自动发布到两仓，或设为 `main-only` 只发布主仓。当前主仓设置为 `preview`，避免推送标签后误公开。
+推送 `v*` 标签时，模式由仓库变量 `YINLI_TAG_RELEASE` 选择，未设置或设为 `preview` 时只构建，不发布。配置并验证好云端签名后，可改为 `both` 自动发布到两仓，或设为 `main-only` 只发布主仓。当前主仓设置为 `both`，推送与 `main` 同提交的正式版本标签会触发双仓发布。平常推送代码、PR 与手动默认模式仍是 `preview`，不会发布。
 
 ```bash
 git tag v2.6.1 main
@@ -54,7 +54,7 @@ git push origin refs/tags/v2.6.1
 | `KEYSTORE_PASSWORD` | 签名库密码 |
 | `KEY_ALIAS` | 音璃签名条目的别名 |
 | `KEY_PASSWORD` | 对应私钥的密码 |
-| `MODULE_TOKEN` | 双仓模式专用。仅授予模块仓 Contents 读写权限，主仓用当前任务的 `GITHUB_TOKEN` |
+| `MODULE_TOKEN` | 双仓模式专用。当前已配置发布凭据；建议后续轮换为只授予模块仓 Contents 读写权限的 fine-grained token。主仓用当前任务的 `GITHUB_TOKEN` |
 
 签名库仅在签名步骤临时写入 runner 的临时目录。不要在 Issue、日志、命令行参数或聊天中粘贴私钥和密码。不同项目的签名即使使用相同的 Secret 名称也不能互换。
 
