@@ -7,7 +7,8 @@
     <a href="https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6.apk"><strong>下载音璃 2.6 APK</strong></a> ·
     <a href="https://github.com/Xposed-Modules-Repo/io.github.whitemoon319.yinli/releases/latest">LSPosed 模块仓</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
-    <a href="docs/usage.md">使用指南</a>
+    <a href="docs/usage.md">使用指南</a> ·
+    <a href="docs/releasing.md">发版指南</a>
   </p>
 </div>
 

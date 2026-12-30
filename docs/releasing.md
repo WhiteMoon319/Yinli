@@ -37,7 +37,7 @@ bash tools/release.sh --resume
 | `both` | 通过签名校验后发布主仓和模块仓。需要正式签名凭据和模块仓写入权限 |
 | `main-only` | 只发主仓。仍需正式签名凭据 |
 
-推送 `v*` 标签时，模式由仓库变量 `YINLI_TAG_RELEASE` 选择，未设置时为 `preview`。配置并验证好云端签名后，可改为 `both` 或 `main-only`。示例中的版本号要替换为本次准备的版本。
+推送 `v*` 标签时，模式由仓库变量 `YINLI_TAG_RELEASE` 选择，未设置或设为 `preview` 时只构建，不发布。配置并验证好云端签名后，可改为 `both` 自动发布到两仓，或设为 `main-only` 只发布主仓。当前主仓设置为 `preview`，避免推送标签后误公开。
 
 ```bash
 git tag v2.6.1 main
