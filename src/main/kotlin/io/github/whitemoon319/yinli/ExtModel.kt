@@ -126,7 +126,7 @@ internal fun extSourceId(kind: ExtKind, name: String, author: String): String {
     // so pure ownership rules can be exercised by JVM unit tests.
     val digest = MessageDigest.getInstance("SHA-256")
         .digest("ext:${kind.id}:${name.trim().lowercase()}:${author.trim().lowercase()}".toByteArray())
-    return digest.take(20).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    return digest.take(10).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
 }
 
 internal fun extSourcesFrom(config: JSONObject): List<ExtSource> {
