@@ -2,6 +2,17 @@
 
 [返回使用说明](README.md) · [历史发行包](https://github.com/WhiteMoon319/Yinli/releases)
 
+## 2.6 · 扩展音源与本地逐字歌词
+
+版本码 37 · [使用与升级说明](docs/releases/2.6.md) · [扩展音源指南](docs/ext-sources.md)
+
+- **扩展音源**　支持自行导入 LX Music 和 MusicFree 脚本。在音璃播放页直接为当前歌曲换源，保留原队列。可分别开启自动替换、调整音质和管理订阅。
+- **内嵌逐字歌词**　修复增强 LRC 时间戳显示在正文里的问题。内嵌、同名文件和手动导入共用解析结果，关闭逐字后保留逐行正文。
+- **逐行歌词估算**　英文按音节估算，缩短虚词和标点的高亮时间，适当延长句尾。重复时间戳使用下一处更晚的行起点作为边界。
+- **换源稳定性**　切歌、关闭扩展或预读超时后丢弃过期结果。重新导入本地单脚本时清除旧更新地址，避免被原订阅覆盖。
+
+感谢 [@z1298808165](https://github.com/z1298808165) 在 [PR #4](https://github.com/WhiteMoon319/Yinli/pull/4) 中实现 LX Music 与 MusicFree 扩展音源、播放页换源和订阅管理，并在真机上验证了切歌、进度跳转和首块读取失败后的回退。感谢 [@liwiprs](https://github.com/liwiprs) 在 [Issue #3](https://github.com/WhiteMoon319/Yinli/issues/3) 中用截图帮我们定位内嵌歌词显示时间戳的问题。
+
 ## 2.5.1 · 运行时查找、收藏播放与音频缓存
 
 版本码 36 · [适配与升级说明](docs/releases/2.5.1.md)
