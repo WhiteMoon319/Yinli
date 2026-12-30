@@ -108,6 +108,36 @@ class ExtUpdateRulesTest {
     }
 
     @Test
+    fun localReimportDropsOldUpdateLinksAndKeepsPreferences() {
+        val old = source("测试", "作者", scriptUrl, manifest).copy(enabled = false, checkedAt = 123L)
+        val local = ExtUpdateRules.withOrigin(old, "", "")
+        assertEquals(old.copy(url = "", subscription = "", checkedAt = 0L), local)
+        assertTrue(!ExtUpdateRules.stillCurrent(old, local))
+        val direct = ExtUpdateRules.withOrigin(old, scriptUrl, "")
+        assertEquals("", direct.subscription)
+        assertEquals(scriptUrl, direct.url)
+    }
+
+    @Test
+    fun importedBatchCannotClaimLocalOrForeignEntries() {
+        val local = source("测试", "作者")
+        assertTrue(!ExtUpdateRules.canImportBatch(local, manifest, scriptUrl))
+        assertTrue(!ExtUpdateRules.canImportBatch(local, "", scriptUrl))
+        val bound = local.copy(subscription = manifest, url = scriptUrl)
+        assertTrue(!ExtUpdateRules.canImportBatch(bound, otherManifest, scriptUrl))
+        assertTrue(ExtUpdateRules.canImportBatch(bound, manifest, scriptUrl))
+        assertTrue(ExtUpdateRules.canImportBatch(null, manifest, scriptUrl))
+    }
+
+    @Test
+    fun delayedUpdateCannotReplaceNewerImport() {
+        val old = source("测试", "作者", scriptUrl, manifest)
+        assertTrue(!ExtUpdateRules.stillCurrent(old, old.copy(updatedAt = old.updatedAt + 1)))
+        assertTrue(!ExtUpdateRules.stillCurrent(old, old.copy(subscription = otherManifest)))
+        assertTrue(ExtUpdateRules.stillCurrent(old, old.copy(enabled = false)))
+    }
+
+    @Test
     fun blankManifestOrUrlIsRejected() {
         val bound = source("源", "作者", url = scriptUrl, subscription = manifest)
         assertTrue(ExtUpdateRules.resolve(listOf(bound), "", scriptUrl, ExtKind.LX, meta("源", "作者"))
