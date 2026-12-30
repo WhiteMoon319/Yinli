@@ -64,6 +64,7 @@ configurations.all {
 }
 
 dependencies {
+    implementation("org.commonmark:commonmark:0.24.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0") { isTransitive = false }
     implementation("com.squareup.okio:okio-jvm:3.6.0") { isTransitive = false }
     // LX Music / MusicFree plugins are modern JavaScript (async/await, promises).
@@ -85,6 +86,7 @@ dependencies {
 
 // Keep the attribution and licenses accessible offline without embedding the stage or its source archive.
 val stageNotices by tasks.registering(Sync::class) {
+    from("docs/licenses/commonmark-BSD-2-Clause.txt")
     from("folia") { include("LICENSE", "NOTICE.txt", "public/licenses/tune/**", "data/licenses/nebbia-strokes/**") }
     into(layout.buildDirectory.dir("generated/stageNotices/legal"))
 }

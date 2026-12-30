@@ -71,6 +71,8 @@ QQ 音乐更新后，部分入口可能发生变化。若找不到设置或功�
 
 ## 致谢与许可
 
+- 开发分支的更新弹窗使用 [commonmark-java 0.24.0](https://github.com/commonmark/commonmark-java) 解析 Markdown。[BSD 2-Clause 许可](docs/licenses/commonmark-BSD-2-Clause.txt)随构建产物分发。
+
 感谢 [@z1298808165](https://github.com/z1298808165) 在 [PR #4](https://github.com/WhiteMoon319/Yinli/pull/4) 中实现 LX Music 与 MusicFree 扩展音源、播放页换源和订阅管理，并在真机上验证了切歌、进度跳转和首块读取失败后的回退。感谢 [@liwiprs](https://github.com/liwiprs) 在 [Issue #3](https://github.com/WhiteMoon319/Yinli/issues/3) 中用截图帮我们定位内嵌歌词显示时间戳的问题。
 
 - 感谢 huleixin 和[听屿](https://github.com/huleixin/folia-rear-lyrics)贡献者。音璃使用和改编了听屿的曲目分组、登录、取源与音质选择代码。详见[对应版本和源码](docs/catalog-search.md#来源和许可)及 [AGPLv3](folia/LICENSE)。
