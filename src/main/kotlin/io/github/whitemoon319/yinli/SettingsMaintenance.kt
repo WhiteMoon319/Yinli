@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import top.yukonga.miuix.kmp.basic.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import top.yukonga.miuix.kmp.window.WindowDialog
 import android.content.Intent
 import org.json.JSONObject
@@ -19,29 +22,41 @@ private fun compareVersion(a: String, b: String): Int {
     return 0
 }
 internal fun SettingsActivity.checkUpdate() {
+    val stillHere = currentAction()
     work("正在检查更新") {
         val body = String(web("https://api.github.com/repos/WhiteMoon319/Yinli/releases/latest"), Charsets.UTF_8)
-        val release = JSONObject(body)
-        val latest = release.txt("tag_name").removePrefix("v").ifBlank { error("发布信息缺少版本号") }
-        val url = "https://github.com/WhiteMoon319/Yinli/releases/tag/" + android.net.Uri.encode(release.txt("tag_name"))
-        val notes = release.txt("body").lines().filter { it.isNotBlank() }.take(14).joinToString("\n")
+        val release = AppRelease.parse(JSONObject(body))
         val current = appVersion()
+        val order = compareVersion(release.version, current)
+        val apk = release.apk?.takeIf { order > 0 }
+        val notes = UpdateNotes { openReleaseUrl(it) }.render(release, apk != null)
         runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            if (compareVersion(latest, current) <= 0) { toast("当前已是最新版本 v$current"); return@runOnUiThread }
+            if (!stillHere()) return@runOnUiThread
+            if (order < 0) { toast("当前已是最新版本 v$current"); return@runOnUiThread }
+            val title = if (order == 0) "已是最新版 v$current" else "发现新版本 v${release.version}"
             overlay = {
-                WindowDialog(show=true,title="发现新版本 v$latest",summary=notes.takeIf { it.isNotBlank() },onDismissRequest={overlay=null}) {
-                    Column(Modifier.fillMaxWidth()) {
-                        TextButton("打开发布页", {
-                            overlay=null
-                            runCatching { startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url))) }.onFailure { toast("无法打开浏览器") }
-                        }, Modifier.fillMaxWidth())
-                        TextButton("稍后", { overlay=null }, Modifier.fillMaxWidth())
+                val dark = isSystemInDarkTheme()
+                Dialog(onDismissRequest = { overlay = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                    key(dark) {
+                        AndroidView(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                .widthIn(max = 520.dp).fillMaxWidth().heightIn(max = 640.dp),
+                            factory = { context ->
+                                UpdatePanel(context, dark, title, notes, apk != null, { overlay = null }) {
+                                    openReleaseUrl(apk ?: release.page)
+                                }
+                            },
+                        )
                     }
                 }
             }
         }
     }
+}
+
+private fun SettingsActivity.openReleaseUrl(url: String) {
+    runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+        .onFailure { toast("无法打开链接，请检查浏览器设置") }
 }
 
 internal fun SettingsActivity.confirmClear() {
