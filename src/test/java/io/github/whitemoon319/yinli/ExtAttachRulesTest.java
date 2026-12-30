@@ -21,6 +21,53 @@ public class ExtAttachRulesTest {
     }
 
     @Test
+    public void delayedFirstBlockCannotAttachAfterTimeout() throws Throwable {
+        ExtOverride.Binding pending = new ExtOverride.Binding(true, null, new File("ticket"), "a", 3000L);
+        AtomicInteger clock = new AtomicInteger(50);
+        ExtAttachRules.Selection result = ExtAttachRules.prepare(pending, () -> {
+            clock.set(3001);
+            return new Object();
+        }, () -> pending, clock::get);
+        assertOriginalOnly(result);
+        assertOriginalOnly(ExtAttachRules.prepare(pending, () -> {
+            throw new AssertionError("expired attempt started preflight");
+        }, () -> pending, clock::get));
+    }
+
+    @Test
+    public void rechecksTrackAndTokenAfterPreflight() throws Throwable {
+        ExtOverride.Binding first = binding("song-a");
+        java.util.concurrent.atomic.AtomicReference<ExtOverride.Binding> current =
+                new java.util.concurrent.atomic.AtomicReference<>(first);
+        ExtAttachRules.Selection changed = ExtAttachRules.prepare(first, () -> {
+            current.set(binding("song-b"));
+            return new Object();
+        }, current::get, () -> 10L);
+        assertOriginalOnly(changed);
+        assertOriginalOnly(ExtAttachRules.prepare(first, Object::new, () -> null, () -> 10L));
+        assertOriginalOnly(ExtAttachRules.prepare(first, () -> null, () -> first, () -> 10L));
+    }
+
+    @Test
+    public void freshReadOfSameTokenAllowsPreparedFactory() {
+        Object factory = new Object();
+        ExtAttachRules.Selection ready = ExtAttachRules.prepare(binding("a"), () -> factory,
+                () -> binding("a"), () -> 10L);
+        assertTrue(ready.isOverride());
+        assertSame(factory, ready.replacement);
+    }
+
+    private static void assertOriginalOnly(ExtAttachRules.Selection selection) throws Throwable {
+        AtomicInteger calls = new AtomicInteger();
+        ExtAttachRules.run(selection, (has, replacement) -> {
+            calls.incrementAndGet();
+            assertFalse(has);
+            return null;
+        }, b -> fail("stale request acknowledged"));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
     public void overrideIsAcknowledgedOnlyAfterTheHostReturnsNormally() throws Throwable {
         Object factory = new Object();
         ExtOverride.Binding b = binding("tok-ok");
