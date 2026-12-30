@@ -10,6 +10,7 @@ public final class Yinli {
     public void requestCurrent() { throw new AssertionError("unexpected discovery"); }
     public JSONObject getConfig() { return config; }
     public static boolean enabled(String k) { return RecordsKt.enabled(INSTANCE.config,k); }
+    public static NeteaseClient.Result adjusted(NeteaseClient.Result input, Object song, String source) { return input; }
     static Targets discovered;
     public static Targets targets() { return discovered; }
     public String identify(Object item) { return item instanceof Track ? ((Track)item).getKey() : "local:"+Songs.id(item); }

@@ -505,8 +505,8 @@ internal object Yinli {
         if (raw!=null && !extStream) rememberCover(info.txt("title"),info.txt("artist"),raw)
         var doc = document(id)?.takeUnless { it.txt("source") == "本地" && !enabled("local") }
         if (!config.has("manual.$id") && enabled("local") && file != null) {
-            LyricResolver.localOnly(song)?.let { text ->
-                val local = JSONObject().put("lrc",text).put("source","本地")
+            LyricResolver.localOnly(song)?.let { result ->
+                val local = result.document("本地")
                 if (Timing.lines(local,info.optLong("duration")).isNotEmpty()) { doc=local; remember(id,local) }
             }
         }

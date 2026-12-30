@@ -38,6 +38,66 @@ public final class LyricsSmoke {
         reject(() -> LibraryKt.readLimited(new ByteArrayInputStream(new byte[11]),10));
         System.out.println("PASS timing, fallback and input limits");
     }
+    // Capture the inputs to QQ's two parsers without loading QQ or touching its playback state.
+    public static String captureQrc(String xml, boolean qrc, boolean decrypt, boolean unused, boolean adjust) {
+        check(qrc && !decrypt, "plain QRC");
+        return xml;
+    }
+    public static String captureLrc(String lrc, boolean a, boolean b) { return lrc; }
+
+    private static void enhancedTiming(File dir) throws Exception {
+        String example = "[01:38.659]<01:38.659>甲<01:39.149>乙<01:40.529>";
+        byte[] tag = ("LYRICS=" + example).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.ByteBuffer block = java.nio.ByteBuffer.allocate(12 + tag.length)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0).putInt(1).putInt(tag.length).put(tag);
+        File fixture = new File(dir, "enhanced.flac");
+        try (DataOutputStream out = new DataOutputStream(new FileOutputStream(fixture))) {
+            out.writeBytes("fLaC");
+            out.writeInt(0x84000000 | block.capacity());
+            out.write(block.array());
+        }
+        NeteaseClient.Result result = EnhancedLrc.parse(EmbeddedLyrics.read(fixture), 120000);
+        check("[01:38.659]甲乙\n".equals(result.lrc), "clean fallback");
+        check("[98659,1870](98659,490,0)甲(99149,1380,0)乙\n".equals(result.yrc), "embedded boundaries");
+        List<Line> shifted = Timing.INSTANCE.lines(LibraryKt.document(result, "本地"), 120000, 200);
+        Line line = shifted.get(0);
+        check(line.getText().equals("甲乙") && line.getWords().size()==2 && line.getStart()==98859 &&
+                line.getWords().get(1).getStart()==99349 && line.getEnd()==100729, "display and user shift");
+        NeteaseClient.Result rounded = EnhancedLrc.parse("[01:15.37]<01:15.366>甲<01:15.814>乙<01:16.270>", 90000);
+        check(rounded.yrc.equals("[75366,904](75366,448,0)甲(75814,456,0)乙\n"), "rounded header keeps precise first word");
+        String mixed = "[offset:+100]\r\n[00:01][00:05]A (B)<00:01.25>C<00:01.9>\r\n"
+                + "[00:02]plain <tag>\n[00:07]<00:07>末<00:07.5>字\n[00:08]next";
+        NeteaseClient.Result parsed = EnhancedLrc.parse(mixed, 10000);
+        List<Line> rows = SuperLyricBridge.linesFromYrc(parsed.yrc);
+        check(rows.size()==5 && rows.get(0).getText().equals("A (B)C") && rows.get(1).getText().equals("plain <tag>"), "mixed lines and parentheses");
+        check(rows.get(2).getStart()==5100 && rows.get(2).getWords().get(1).getStart()==5350 && rows.get(2).getEnd()==6000, "repeated line offset");
+        check(rows.get(3).getEnd()==8100, "implicit end at next line");
+        check(EnhancedLrc.parse("[00:01]甲<00:01.2>乙", 1730).yrc.contains("(1200,530,0)乙"), "implicit last word end");
+        NeteaseClient.Result bad = EnhancedLrc.parse("[00:02]<00:03>甲<00:02.1>乙", 5000);
+        check(bad.yrc==null && bad.lrc.trim().equals("[00:02.000]甲乙"), "backward markers fall back cleanly");
+        String plain = "[00:01]A <test> (B)";
+        check(EnhancedLrc.parse(plain, 5000).lrc.equals(plain) && EnhancedLrc.parse(plain,5000).yrc==null, "untouched ordinary LRC");
+        java.lang.reflect.Field q = LyricInjector.class.getDeclaredField("mHelperG");
+        java.lang.reflect.Field l = LyricInjector.class.getDeclaredField("mHelperParse");
+        q.setAccessible(true); l.setAccessible(true);
+        JSONObject config = Yinli.INSTANCE.getConfig();
+        try {
+            q.set(null, LyricsSmoke.class.getMethod("captureQrc", String.class, boolean.class, boolean.class, boolean.class, boolean.class));
+            l.set(null, LyricsSmoke.class.getMethod("captureLrc", String.class, boolean.class, boolean.class));
+            config.put("word",true).put("fake",false);
+            String xml = (String)LyricInjector.parseNetease(result, null);
+            check(xml.contains("[98659,1870]甲(98659,490)乙(99149,1380)"), "QQ true word timing with estimates off");
+            check(LyricInjector.parseYrcAsQrc(parsed.yrc).toString().contains("A (B)(1100,250)"), "QQ parentheses preserved");
+            config.put("word",false);
+            check(result.lrc.trim().equals(LyricInjector.parseNetease(result, null)), "QQ words off");
+            config.put("word",true); q.set(null,null);
+            check(result.lrc.trim().equals(LyricInjector.parseNetease(result, null)), "QQ QRC unavailable");
+        } finally {
+            config.remove("word"); config.remove("fake"); q.set(null,null); l.set(null,null);
+        }
+        System.out.println("PASS embedded Enhanced LRC, real word timings, QQ injection and clean fallback");
+    }
+
     private static void fakeTiming() {
         String lrc = "[00:01.00]你 好，世界！\n[00:10.00]strength\n[00:10.00]beautiful\n"
                 + "[00:20.00]A👩‍💻B\n[00:24.00]一 二\n[00:24.00]同刻高亮";
@@ -567,7 +627,7 @@ public final class LyricsSmoke {
     public static void main(String[] args) {
         try {
             File dir=new File(args[0]);
-            timing();fakeTiming();backup(dir);folia();
+            timing();enhancedTiming(dir);fakeTiming();backup(dir);folia();
             Context ctx=testContext();
             glass();layout(ctx);MinibarSmoke.run(ctx);QueueProbeSmoke.run(dir);CatalogSmoke.run(ctx);CloudSmoke.rules();HostUiSmoke.run(ctx);HostScreenSmoke.run(ctx,dir);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
             for(String arg:args) if(arg.startsWith("--art-apk=")) MinibarSmoke.records(arg.substring("--art-apk=".length()));

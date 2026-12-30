@@ -14,7 +14,7 @@ final class LyricResolver {
     private LyricResolver() {}
 
     /** 只查本地（不联网）：同目录 lrc + 内嵌歌词。没有返回 null。 */
-    static String localOnly(Object song) {
+    static NeteaseClient.Result localOnly(Object song) {
         try {
             if (!Yinli.enabled("local")) return null;
             String path = Songs.path(song);
@@ -25,12 +25,12 @@ final class LyricResolver {
             String side = readSidecar(audio);
             if (side != null) {
                 Utils.log("local lrc found: " + audio.getName());
-                return side;
+                return EnhancedLrc.parse(side, Songs.duration(song));
             }
             String embedded = EmbeddedLyrics.read(audio);
             if (embedded != null && !embedded.trim().isEmpty()) {
                 Utils.log("embedded lyric found: " + audio.getName());
-                return embedded;
+                return EnhancedLrc.parse(embedded, Songs.duration(song));
             }
         } catch (Throwable t) {
             Utils.log("localOnly error: " + t);
