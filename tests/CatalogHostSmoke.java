@@ -39,7 +39,7 @@ public final class CatalogHostSmoke {
                 System.out.println("PASS discovered search tab, query, row and labels "+fragment.getSimpleName());
             }
             var model=new SearchModel(row);
-            var input=new CatalogSong("91827","测试项",List.of("甲","乙"),"示例专辑",211200,List.of());
+            var input=new CatalogSong("91827","测试项",List.of("甲","乙"),"示例专辑",211200,List.of(), null);
             Object display=model.local(input);var pair=model.labels(display);
             check(pair.getFirst().equals("测试项") && pair.getSecond().equals("甲 / 乙 - 示例专辑"),"label binding");
             check(model.key(display)==null && row.getField("id").getLong(display)==0L,"foreign ID leaked");

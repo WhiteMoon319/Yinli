@@ -159,7 +159,7 @@ public final class QueueHostSmoke {
                 default:return m.invoke(fake,a);
             }
         });
-        var found=new CatalogSong("900218","本地样本",List.of("测试歌手"),"测试专辑",30093L,List.of());
+        var found=new CatalogSong("900218","本地样本",List.of("测试歌手"),"测试专辑",30093L,List.of(), null);
         var port=new CatalogQueue.Host(t,api,song,extra,playback,clip.getPath(),found,normal,key->kotlin.Unit.INSTANCE);
         var favoriteManager=loader.loadClass(t.catalog("favoriteManager"));
         check(favoriteManager.getMethod(t.catalog("favoriteGet")).getReturnType()==favoriteManager && favoriteManager.getMethod("isILike",song).getReturnType()==boolean.class,"favorite query");

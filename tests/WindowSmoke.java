@@ -133,7 +133,7 @@ final class WindowSmoke {
         FoliaPane pane=new FoliaPane(ctx,words,cfg,false);
         var states=new ArrayList<Boolean>();
         pane.setOnStageChanged(()->{states.add(pane.getStageOnly());return Unit.INSTANCE;});
-        Track song=new Track("demo","Test","","",4000L,"",null,0,List.of(new Line("A",0L,1800L,null,"Meaning","Sound"),new Line("B",1800L,3900L)),"","Test","",ArtworkSource.SONG);
+        Track song=new Track("demo","Test","","",4000L,"",null,0,List.of(new Line("A",0L,1800L,null,"Meaning","Sound"),new Line("B",1800L,3900L)),"","Test","",ArtworkSource.SONG, "");
         try {
             layout(pane,360,290);pane.presentation(true,true);pane.sync(song,100L,0f);layout(pane,820,390);
             View layer=pane.getChildAt(0);

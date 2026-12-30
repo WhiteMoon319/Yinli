@@ -24,7 +24,7 @@ final class TransportSmoke {
     private final LinkedBlockingQueue<String> commands = new LinkedBlockingQueue<>();
     private static final long SEEK = ACTION_SEEK_TO | ACTION_PAUSE;
     private final Track song = new Track("fixture", "Display title", "Display artist", "", 90000L,
-            "", null, 0, Collections.emptyList(), "", "Test title", "Test artist", ArtworkSource.SONG);
+            "", null, 0, Collections.emptyList(), "", "Test title", "Test artist", ArtworkSource.SONG, "");
 
     // Deliberately different names and a non-ordinal reason exercise the discovered
     // members. No IPC, host class loader or service is used by the fixture.
@@ -152,7 +152,7 @@ final class TransportSmoke {
 
     private static Track track(String key, String title) {
         return new Track(key,title,"Test artist","",90000L,"",null,0,
-                Collections.emptyList(),"",title,"Test artist",ArtworkSource.SONG);
+                Collections.emptyList(),"",title,"Test artist",ArtworkSource.SONG, "");
     }
 
     private void limits(Playback player) throws Exception {

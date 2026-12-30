@@ -13,7 +13,7 @@ import kotlin.Unit;
 final class CatalogSmoke {
     static final CatalogSearch catalog=CatalogSearch.INSTANCE;
     static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
-    static CatalogSong song(String id,String name,int ms){return new CatalogSong(id,name,List.of("Ａ","B"),"Paper",ms,List.of());}
+    static CatalogSong song(String id,String name,int ms){return new CatalogSong(id,name,List.of("Ａ","B"),"Paper",ms,List.of(), null);}
     public static final class Credit { public String name; }
     public static final class Model {
         public String title,name,mid; public long id; public int interval; public Credit album; public List<Credit> singerList;
@@ -192,16 +192,16 @@ final class CatalogSmoke {
     }
     static void run(Context c) throws Exception {
         var a=song("qq:100","晴窗",201000);var b=song("qq:200","回信",203000);var qq=List.of(a,b);
-        var same=new CatalogSong("100"," 晴窗 ",List.of("b","A"),"paper",202000L,List.of());
+        var same=new CatalogSong("100"," 晴窗 ",List.of("b","A"),"paper",202000L,List.of(), null);
         var live=song("201","晴窗 (Live)",200000);var inst=song("202","晴窗 (伴奏)",201000);
         var plan=catalog.plan(qq,List.of(same,live,inst,live));
         check(plan.get(a.getId()).getAlternative()==same,"NFKC, album, order and 1000ms");
         check(plan.get(a.getId()).getFollowing().equals(List.of(live)),"dedupe by external key, live");
         check(plan.get(b.getId()).getFollowing().equals(List.of(inst)),"instrumental");
         for(var x:List.of(song("1","晴窗",202001),song("1","晴窗",0),
-             new CatalogSong("1","晴窗",List.of("A","b"),"",201000,List.of()),
-             new CatalogSong("1","晴窗",List.of("A","b"),"Paper",201000,List.of("重制")),
-             new CatalogSong("1","晴窗",List.of("A"),"Paper",201000,List.of())))
+             new CatalogSong("1","晴窗",List.of("A","b"),"",201000,List.of(), null),
+             new CatalogSong("1","晴窗",List.of("A","b"),"Paper",201000,List.of("重制"), null),
+             new CatalogSong("1","晴窗",List.of("A"),"Paper",201000,List.of(), null)))
             check(catalog.plan(qq,List.of(x)).get(a.getId()).getAlternative()==null,"wrong recording");
         var multiple=catalog.plan(qq,List.of(same,song("2","晴窗",201000)));
         check(multiple.get(a.getId()).getAlternative()==null,"external ambiguity");

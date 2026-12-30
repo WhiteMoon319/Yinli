@@ -49,7 +49,7 @@ final class MinibarSmoke {
         return song(id,cover,color,ArtworkSource.SONG);
     }
     private static Track song(String id,Bitmap cover,int color,ArtworkSource source) {
-        return new Track(id,"A","B","",4000L,"",cover,color,List.of(),"","A","B",source);
+        return new Track(id,"A","B","",4000L,"",cover,color,List.of(),"","A","B",source, "");
     }
     static void records(String apk) throws Exception {
         // Read only the two local drawables. No QQ code or account data enters this test.
