@@ -2,6 +2,7 @@ package io.github.whitemoon319.yinli
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 
 /**
  * Extension music sources (LX Music scripts and MusicFree plugins).
@@ -120,8 +121,13 @@ internal object ExtPaths {
     fun isLibrary(raw:String?):Boolean = isExtStream(raw) || isNeStream(raw)
 }
 
-internal fun extSourceId(kind: ExtKind, name: String, author: String) =
-    keyFor("ext:${kind.id}:${name.trim().lowercase()}:${author.trim().lowercase()}").take(20)
+internal fun extSourceId(kind: ExtKind, name: String, author: String): String {
+    // Keep id derivation independent of Records.kt's Android-only Uri statics
+    // so pure ownership rules can be exercised by JVM unit tests.
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("ext:${kind.id}:${name.trim().lowercase()}:${author.trim().lowercase()}".toByteArray())
+    return digest.take(20).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+}
 
 internal fun extSourcesFrom(config: JSONObject): List<ExtSource> {
     val array = config.optJSONArray(ExtKeys.SOURCES) ?: return emptyList()

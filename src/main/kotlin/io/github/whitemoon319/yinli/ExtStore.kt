@@ -75,11 +75,17 @@ internal object ExtStore {
     /** App process: pull a script from imported bytes or URL and persist metadata. */
     fun install(
         ctx: Context, kind: ExtKind, meta: ExtMeta, script: String,
-        url: String = "", subscription: String = "",
+        url: String = "", subscription: String = "", allowReplace: Boolean = true,
     ): ExtSource = synchronized(lock) {
         require(script.isNotEmpty() && script.toByteArray().size <= ExtKeys.MAX_SCRIPT_BYTES) { "脚本过大" }
         val id = extSourceId(kind, meta.name, meta.author)
         val previous = sources(ctx).firstOrNull { it.id == id }
+        // Subscription additions pass false: an existing local/other-subscription
+        // source with the same id stays untouched. Manual imports keep the old
+        // replace-by-reimport behavior (the default).
+        if (previous != null && !allowReplace) {
+            check(false) { "音源 ID 已被「${previous.name.take(40)}」占用，未覆盖" }
+        }
         val now = System.currentTimeMillis()
         val source = ExtSource(
             id = id, name = meta.name.trim().take(80), kind = kind,

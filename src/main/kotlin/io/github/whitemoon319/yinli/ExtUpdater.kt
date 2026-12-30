@@ -17,6 +17,9 @@ import java.util.concurrent.locks.ReentrantLock
  * 规则：
  * - 内容相同 → 保持脚本不变，只记录检查时间（UP_TO_DATE）。
  * - 内容不同且校验通过 → 原地更新，保留 id、启用状态、顺序与来源链接（UPDATED）。
+ * - 只更新当前订阅（subscription == 清单 URL）绑定的条目；仅按该订阅内的
+ *   精确 URL 或精确 ID 匹配，不按类型+名称兜底。新增时若 ID 已被本地或
+ *   其他订阅占用，则跳过并保留原脚本，不改变其启用状态。
  * - 订阅清单里新增的项 → 添加（ADDED）；清单里不再列出的旧源不删除（SKIPPED 标注）。
  * - 抓取/校验失败 → 保留旧脚本，记录简短错误与检查时间（FAILED）。
  * - 手动与自动共用一把可重入锁；自动在每次 QQ 音乐冷启动（provider extHostStart）时
@@ -277,7 +280,9 @@ internal object ExtUpdater {
             }
             if (!seen.add(resolved)) continue // 同一清单内的重复链接只处理一次
             val current = ExtStore.sources(app)
-            val byUrl = current.firstOrNull { it.url == resolved }
+            // Failure reporting may use only an entry already bound to this
+            // manifest. Never attribute a failure to a local script sharing a URL.
+            val byUrl = current.firstOrNull { it.subscription == manifestUrl && it.url == resolved }
             if (!budget.allow()) {
                 if (byUrl != null) {
                     listed.add(byUrl.id)
@@ -318,17 +323,28 @@ internal object ExtUpdater {
                 }
                 continue
             }
-            val target = byUrl
-                ?: current.firstOrNull { it.id == extSourceId(kind, meta.name, meta.author) }
-                ?: current.firstOrNull { it.kind == kind && it.name.equals(meta.name.trim(), ignoreCase = true) }
-            if (target != null) {
-                listed.add(target.id)
-                if (target.kind != kind) {
-                    val reason = "脚本类型已变化（${target.kind.label} → ${kind.label}），未更新"
-                    runCatching { ExtStore.touch(app, target.id, now, reason.take(160)) }
-                    out.add(Result(target.id, target.name, Status.FAILED, reason))
-                    continue
+            val resolution = ExtUpdateRules.resolve(current, manifestUrl, resolved, kind, meta)
+            if (resolution is ExtUpdateResolution.Conflict) {
+                listed.addAll(resolution.keepIds)
+                resolution.keepIds.forEach { id ->
+                    current.firstOrNull { it.id == id }?.let { kept ->
+                        runCatching { ExtStore.touch(app, kept.id, now, resolution.reason.take(160)) }
+                    }
                 }
+                val kept = resolution.keepIds.firstOrNull()?.let { id -> current.firstOrNull { it.id == id } }
+                out.add(
+                    Result(
+                        kept?.id.orEmpty(),
+                        kept?.name ?: entry.label,
+                        Status.SKIPPED,
+                        resolution.reason,
+                    ),
+                )
+                continue
+            }
+            if (resolution is ExtUpdateResolution.Existing) {
+                val target = resolution.source
+                listed.add(target.id)
                 val old = ExtStore.read(app, target)
                 if (old == script) {
                     runCatching { ExtStore.touch(app, target.id, now) }
@@ -345,7 +361,14 @@ internal object ExtUpdater {
                     out.add(Result(updated.id, updated.name, Status.UPDATED, "已更新${versionSuffix(updated.version)}"))
                 }
             } else {
-                val attempt = runCatching { ExtStore.install(app, kind, meta, script, url = resolved, subscription = manifestUrl) }
+                // Defense in depth: even if ownership changed between resolve
+                // and install, a subscription must not replace an existing id.
+                val attempt = runCatching {
+                    ExtStore.install(
+                        app, kind, meta, script, url = resolved, subscription = manifestUrl,
+                        allowReplace = false,
+                    )
+                }
                 val added = attempt.getOrNull()
                 if (added == null) {
                     val reason = attempt.exceptionOrNull()?.let { ExtImport.explain(it) }?.take(80) ?: "无法添加音源"
