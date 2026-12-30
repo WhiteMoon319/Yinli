@@ -1,6 +1,7 @@
 package io.github.whitemoon319.yinli
 
 import android.content.Context
+import android.os.SystemClock
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,6 +27,7 @@ internal class ExtRemoteSession(private val ctx: Context, private val marker: Fi
     private val format = initial.format.lowercase(Locale.ROOT)
     val size: Long = initial.size
     private var info: ExtTicket.Info = initial
+    private var preflightDeadline = Long.MAX_VALUE
     private val blocks: CloudStream.Blocks
 
     init {
@@ -40,7 +42,8 @@ internal class ExtRemoteSession(private val ctx: Context, private val marker: Fi
      * Called before handing a factory to the host so a failed first range
      * cannot be acknowledged as a successful override.
      */
-    fun preflight() {
+    fun preflight(deadlineMs: Long = Long.MAX_VALUE) {
+        preflightDeadline = deadlineMs
         val stream = open()
         try {
             val want = minOf(PREFLIGHT_BYTES, size).toInt()
@@ -54,6 +57,7 @@ internal class ExtRemoteSession(private val ctx: Context, private val marker: Fi
             }
             if (read != want) throw IOException("ext remote preflight short")
         } finally {
+            preflightDeadline = Long.MAX_VALUE
             stream.close()
         }
     }
@@ -63,6 +67,9 @@ internal class ExtRemoteSession(private val ctx: Context, private val marker: Fi
         return try {
             range(snapshot, offset, count)
         } catch (e: Stale) {
+            // A pending hook cannot wait for a second resolve. The download fallback
+            // can refresh stale tickets off the player thread. Normal reads still retry.
+            if (preflightDeadline != Long.MAX_VALUE) throw e
             val renewed = ExtTicket.refresh(ctx, marker, snapshot.candidate, snapshot.quality)
                 ?: run {
                     val now = ExtTicket.info(ctx, marker)
@@ -91,7 +98,13 @@ internal class ExtRemoteSession(private val ctx: Context, private val marker: Fi
             .header("Accept-Encoding", "identity")
             .header("Range", "bytes=$start-$end")
         for ((name, value) in ExtProbe.safeHeaders(info.headers)) request.addHeader(name, value)
-        client.newCall(request.build()).execute().use { response ->
+        val call = client.newCall(request.build())
+        if (preflightDeadline != Long.MAX_VALUE) {
+            val remaining = preflightDeadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0L) throw IOException("ext preflight expired")
+            call.timeout().timeout(remaining, TimeUnit.MILLISECONDS)
+        }
+        call.execute().use { response ->
             val code = response.code
             if (code == 403 || code == 410) throw Stale()
             if (code != 206 && code != 200) throw IOException("ext remote status=$code")

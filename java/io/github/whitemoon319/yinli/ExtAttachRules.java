@@ -46,6 +46,19 @@ final class ExtAttachRules {
         return new Selection(factory, null);
     }
 
+    /** Network preflight can outlive a track, the switch, or its pending token. */
+    static Selection prepare(ExtOverride.Binding binding, java.util.function.Supplier<Object> factory,
+                             java.util.function.Supplier<ExtOverride.Binding> current,
+                             java.util.function.LongSupplier clock) {
+        if (binding == null || clock.getAsLong() >= binding.getDeadlineMs()) return original();
+        Object prepared = factory.get();
+        if (prepared == null) return original();
+        ExtOverride.Binding live = current.get();
+        if (live == null || !binding.getToken().equals(live.getToken())
+                || clock.getAsLong() >= binding.getDeadlineMs()) return original();
+        return override(prepared, binding);
+    }
+
     /** Invokes the host once; acknowledges only after a normal return. */
     static Object run(Selection selection, HostCall call, Ack ack) throws Throwable {
         if (selection == null) throw new IllegalArgumentException("selection");

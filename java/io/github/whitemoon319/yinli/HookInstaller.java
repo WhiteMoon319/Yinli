@@ -61,12 +61,7 @@ final class HookInstaller {
                 android.content.Context ctx=Yinli.streamContext();
                 ExtAttachRules.Selection selection=ExtAttachRules.original();
                 try {
-                    ExtOverride.Binding binding=ctx==null?null:
-                            ExtOverride.match(ctx,cl,CloudStream.INSTANCE.localPath(input),chain.getThisObject());
-                    if(binding!=null){
-                        Object override=CloudStream.overrideFactory(ctx,cl,binding);
-                        if(override!=null) selection=ExtAttachRules.override(override,binding);
-                    }
+                    if(ctx!=null) selection=ExtOverride.prepare(ctx,cl,CloudStream.INSTANCE.localPath(input),chain.getThisObject());
                 } catch(Throwable t) { Utils.logW("ext override stream "+t.getClass().getSimpleName()); }
                 if(!selection.isOverride()) {
                     try {
@@ -96,26 +91,18 @@ final class HookInstaller {
                     final android.content.Context ctx=Yinli.streamContext();
                     Object arg=null;
                     String raw="";
-                    ExtOverride.Binding binding=null;
+                    ExtAttachRules.Selection selection=ExtAttachRules.original();
                     try {
                         arg=chain.getArg(uri?1:0);
                         if(track && arg!=null) arg=arg.getClass().getMethod("e").invoke(arg);
                         raw=String.valueOf(arg);
-                        if(ctx!=null) binding=ExtOverride.match(ctx,cl,raw,self);
+                        if(ctx!=null) selection=ExtOverride.prepare(ctx,cl,raw,self);
                     } catch(Throwable overrideError) { Utils.logW("ext override stream "+overrideError.getClass().getSimpleName()); }
-                    if(binding!=null && ctx!=null) {
-                        final ExtOverride.Binding chosen=binding;
-                        Object override=CloudStream.overrideFactory(ctx,cl,chosen);
-                        if(override!=null) {
-                            ExtAttachRules.Selection selection=ExtAttachRules.override(override,chosen);
-                            // The host factory overload is called once through
-                            // reflection and acknowledged only on normal return.
-                            ExtAttachRules.run(selection, (has,replacement) ->
-                                    bindHostFactory(self,cl,pkg,replacement),
-                                    b -> ExtOverride.markApplied(ctx,b));
-                            Utils.log("ext override data source attached");
-                            return null;
-                        }
+                    if(selection.isOverride()) {
+                        ExtAttachRules.run(selection, (has,replacement) -> bindHostFactory(self,cl,pkg,replacement),
+                                b -> ExtOverride.markApplied(ctx,b));
+                        Utils.log("ext override data source attached");
+                        return null;
                     }
                     if(CloudStream.handles(raw)) {
                         try {

@@ -47,11 +47,12 @@ internal object ExtOverride {
     private const val MODE_STREAM = "stream"
 
     /** A verified target for one hook invocation. */
-    class Binding(
+    class Binding @JvmOverloads constructor(
         val stream: Boolean,
         val media: File?,
         val ticket: File,
         val token: String,
+        val deadlineMs: Long = Long.MAX_VALUE,
     )
 
     private data class State(
@@ -539,7 +540,18 @@ internal object ExtOverride {
      * binding when this request belongs to the current committed state or to a
      * live pending activation; otherwise the caller keeps QQ's original source.
      */
-    @JvmStatic fun match(ctx: Context?, cl: ClassLoader, raw: String?, player: Any?): Binding? {
+    @JvmStatic fun prepare(ctx: Context?, cl: ClassLoader, raw: String?, player: Any?): ExtAttachRules.Selection {
+        return runCatching {
+            val binding = match(ctx, cl, raw, player) ?: return ExtAttachRules.original()
+            ExtAttachRules.prepare(binding,
+                { CloudStream.overrideFactory(ctx, cl, binding) },
+                { match(ctx, cl, raw, player, binding.token) },
+                { SystemClock.elapsedRealtime() })
+        }.onFailure { GlassLog.w("ext override prepare ${it.javaClass.simpleName}") }
+            .getOrElse { ExtAttachRules.original() }
+    }
+
+    private fun match(ctx: Context?, cl: ClassLoader, raw: String?, player: Any?, expected: String? = null): Binding? {
         if (ctx == null) return null
         if (!Yinli.enabled(ExtKeys.ON)) {
             if (read(stateFile(ctx)) != null || read(pendingFile(ctx)) != null) {
@@ -556,9 +568,10 @@ internal object ExtOverride {
             )
         }
         val state = pending ?: read(stateFile(ctx)) ?: run {
-            clearBinding()
+            if (expected == null) clearBinding()
             return null
         }
+        if (expected != null && expected != state.token) return null
         val song = currentSong(cl) ?: run {
             GlassLog.w("ext override match song unavailable")
             return null
@@ -592,6 +605,7 @@ internal object ExtOverride {
         }
         if (player != null) {
             synchronized(playerLock) {
+                if (expected != null && (boundToken != expected || boundPlayer?.get() !== player)) return null
                 if (boundToken != state.token) {
                     boundPlayer = WeakReference(player)
                     boundToken = state.token
@@ -605,7 +619,8 @@ internal object ExtOverride {
                 }
             }
         }
-        return Binding(state.mode == MODE_STREAM, media, marker, state.token)
+        val deadline = if (pending != null) pending.startedAt + APPLY_TIMEOUT_MS else Long.MAX_VALUE
+        return Binding(state.mode == MODE_STREAM, media, marker, state.token, deadline)
     }
 
     private fun pathMatches(state: State, song: Any, raw: String?): Boolean {

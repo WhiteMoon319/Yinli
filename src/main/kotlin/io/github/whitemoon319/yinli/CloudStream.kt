@@ -72,7 +72,7 @@ internal object CloudStream {
     @JvmStatic fun overrideFactory(ctx:Context?,cl:ClassLoader,binding:ExtOverride.Binding?):Any? {
         if(ctx==null || binding==null) return null
         val factory=runCatching {
-            if(binding.stream) remoteFactory(ctx,cl,binding.ticket)
+            if(binding.stream) remoteFactory(ctx,cl,binding.ticket,binding.deadlineMs)
             else {
                 val media=binding.media ?: return null
                 if(!ExtOverrideRules.isOwnedMedia(ExtOverrideRules.mediaDir(ctx.cacheDir),media)) {
@@ -112,13 +112,13 @@ internal object CloudStream {
      * override. The native decoder calls QQ's class; only QQ's Java code calls our
      * range-backed InputStream, so no module proxy is on the native JNI callback path.
      */
-    private fun remoteFactory(ctx:Context,cl:ClassLoader,ticket:File):Any {
+    private fun remoteFactory(ctx:Context,cl:ClassLoader,ticket:File,deadlineMs:Long):Any {
         val types=extStreamTypes(cl)
         // Preflight the first 64 KiB before the host ever receives the factory.
         // The preflighted session (and its first block) is reused for the first
         // createDataSource call, so a failed first read never gets acknowledged.
         val prepared=java.util.concurrent.atomic.AtomicReference<ExtRemoteSession?>(
-            ExtRemoteSession(ctx,ticket).also { it.preflight() },
+            ExtRemoteSession(ctx,ticket).also { it.preflight(deadlineMs) },
         )
         fun take():ExtRemoteSession = prepared.getAndSet(null)
             ?: ExtRemoteSession(ctx,ticket).also { it.preflight() }
