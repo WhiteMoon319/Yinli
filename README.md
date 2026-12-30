@@ -271,6 +271,8 @@ bash build.sh
 
 ## 致谢与许可
 
+- 开发分支的更新弹窗使用 [commonmark-java 0.24.0](https://github.com/commonmark/commonmark-java) 解析 Markdown。[BSD 2-Clause 许可](docs/licenses/commonmark-BSD-2-Clause.txt)随构建产物分发。
+
 感谢 [@z1298808165](https://github.com/z1298808165) 在 [PR #4](https://github.com/WhiteMoon319/Yinli/pull/4) 中实现 LX Music 与 MusicFree 扩展音源、播放页换源和订阅管理，并在真机上验证了切歌、进度跳转和首块读取失败后的回退。感谢 [@liwiprs](https://github.com/liwiprs) 在 [Issue #3](https://github.com/WhiteMoon319/Yinli/issues/3) 中用截图帮我们定位内嵌歌词显示时间戳的问题。
 
 - [扩展音源依赖与许可](tools/ext-runtime/THIRD_PARTY_NOTICES.md)涵盖 LX Music 搜索模块、QuickJS 和随包分发的 JavaScript 依赖。
