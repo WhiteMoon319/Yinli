@@ -27,6 +27,7 @@ fi
 
 cd "$ROOT"
 GRADLE_ARGS=(--no-daemon)
+if [[ ${YINLI_RUN_TESTS:-0} == 1 ]]; then GRADLE_ARGS+=(testDebugUnitTest); fi
 [ "${GRADLE_OFFLINE:-0}" = 1 ] && GRADLE_ARGS+=(--offline)
 if [ -n "${GRADLE_BIN:-}" ]; then
     "$GRADLE_BIN" "${GRADLE_ARGS[@]}" assembleRelease
@@ -36,12 +37,17 @@ else
     gradle "${GRADLE_ARGS[@]}" assembleRelease
 fi
 
-UNSIGNED="$(ls -t "$ROOT"/build/outputs/apk/release/*unsigned.apk | head -1)"
+unsigned=("$ROOT"/build/outputs/apk/release/*-unsigned.apk)
+[[ ${#unsigned[@]} == 1 && -s "${unsigned[0]}" ]] || { echo 'Expected exactly one unsigned release APK' >&2; exit 1; }
+UNSIGNED=${unsigned[0]}
 cp "$UNSIGNED" "$OUT_DIR/work.apk"
 ( cd "$ROOT/meta" && zip -q -X "$OUT_DIR/work.apk" \
     META-INF/xposed/module.prop \
     META-INF/xposed/java_init.list \
     META-INF/xposed/scope.list )
+
+# The Actions build job has no signing secrets. Sign its output in a separate job.
+if [[ ${YINLI_UNSIGNED_ONLY:-0} == 1 ]]; then exit 0; fi
 
 # Stage on the same filesystem. Hard links become per-session symlinks under PRoot.
 STAGE="$(mktemp -d "$OUT_DIR/.signed-XXXXXXXX")"
@@ -52,15 +58,17 @@ KS_PASS="${KS_PASS:-android}"
 KS_ALIAS="${KS_ALIAS:-qqmlrc}"
 KEY_PASS="${KEY_PASS:-$KS_PASS}"
 
-if command -v apksign >/dev/null 2>&1; then
+if command -v apksign >/dev/null 2>&1 && [[ -z ${YINLI_EXTERNAL_SIGNER:-} ]]; then
     apksign -o "$STAGE/Yinli.apk" "$OUT_DIR/work.apk"
 else
-    ZIPALIGN="${ANDROID_HOME}/bin/zipalign"
-    APKSIGNER="${ANDROID_HOME}/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
+    ZIPALIGN="${ANDROID_HOME}/build-tools/36.0.0/zipalign"
+    [ -x "$ZIPALIGN" ] || ZIPALIGN="$(command -v zipalign)"
+    APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
     [ -x "$APKSIGNER" ] || APKSIGNER="$(command -v apksigner)"
     "$ZIPALIGN" -f -P 16 4 "$OUT_DIR/work.apk" "$STAGE/aligned.apk"
+    export KS_PASS KEY_PASS
     "$APKSIGNER" sign --in "$STAGE/aligned.apk" --out "$STAGE/Yinli.apk" \
-        --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" --ks-key-alias "$KS_ALIAS" --key-pass "pass:$KEY_PASS"
+        --ks "$KS_FILE" --ks-pass env:KS_PASS --ks-key-alias "$KS_ALIAS" --key-pass env:KEY_PASS
     rm -f "$STAGE/aligned.apk"
 fi
 python3 - "$STAGE/Yinli.apk" "$OUT_DIR/Yinli.apk" <<'PYTHON'
