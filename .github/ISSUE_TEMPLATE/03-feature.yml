@@ -1,0 +1,33 @@
+name: 功能建议
+description: 提出新的使用场景、交互改进或功能需求。
+title: "[建议] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎从日常使用中遇到的麻烦说起。可以先看[使用指南](https://github.com/WhiteMoon319/Yinli/blob/main/docs/usage.md)或[搜索已有建议](https://github.com/WhiteMoon319/Yinli/issues?q=is%3Aissue)。已经有实现也可以直接提交 PR。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 在什么场景下遇到了什么麻烦？
+      placeholder: 我在横屏看歌词时，常常要先退出全屏才能……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 希望音璃怎么做？
+      description: 描述从哪里操作、操作后发生什么，以及怎样判断它解决了问题。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有办法和参考示例（可选）
+      description: 可附草图、脱敏截图或相关 Issue。请勿附账号、订阅地址、付费内容或私人资源。
+  - type: textarea
+    id: implementation
+    attributes:
+      label: 实现思路或参与意愿（可选）
+      description: 如果愿意开发、测试或补充文档，可以在这里说明。没有技术方案也欢迎提交。

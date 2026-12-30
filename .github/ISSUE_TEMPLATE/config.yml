@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安装、设置和常见问题
+    url: https://github.com/WhiteMoon319/Yinli/blob/main/docs/usage.md
+    about: 查找播放页、逐字歌词、Folia 舞台和备份的设置入口。
+  - name: 扩展音源使用指南
+    url: https://github.com/WhiteMoon319/Yinli/blob/main/docs/ext-sources.md
+    about: 查看 LX Music 和 MusicFree 脚本的导入、换源、订阅更新及排查方法。

@@ -1,0 +1,72 @@
+name: 问题反馈
+description: 报告闪退、歌词错位、播放异常、界面显示或设置问题。
+title: "[问题] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有反馈](https://github.com/WhiteMoon319/Yinli/issues?q=is%3Aissue)，相同问题可以直接补充到原帖。若问题出现在 QQ 音乐升级后，且某个入口消失或适配记录显示未找到，请使用「QQ 音乐版本适配」表单。
+
+        **这里是公开页面。** 请勿上传完整配置、备份、登录二维码、Cookie、令牌、私人订阅地址或音频文件。截图和日志请先遮挡账号、路径及其他个人信息。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出现问题的位置
+      options:
+        - 音璃应用（设置、检查更新、备份与恢复）
+        - QQ 音乐内的音璃设置
+        - 播放页、队列或收藏
+        - 歌词、翻译或 SuperLyric 同步
+        - Folia 歌词舞台
+        - 首页、导航、玻璃界面或精简
+        - 网易云搜索与点播
+        - 扩展音源（LX Music 或 MusicFree）
+        - 启动、闪退或其他
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 音璃和 QQ 音乐的完整版本号
+      description: 开发版请附提交号。知道 QQ 音乐安装渠道的话也请写上。
+      placeholder: 音璃 2.6（37），QQ 音乐 21.0.7.8（官网下载）
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 设备、系统和框架
+      placeholder: 手机型号、Android 版本、系统版本、LSPosed 分支和版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样触发问题？
+      description: 从哪个页面进入，开启了哪些选项，具体做了什么？偶发问题可写最近一次发生的经过。
+      placeholder: |
+        1. 打开音璃应用 → 性能与诊断
+        2. 点「检查更新」
+        3. 尝试向上滑动更新说明
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 实际现象和预期结果
+      description: 请写出看到的提示、发生频率和你希望看到的结果。可附脱敏截图或录屏。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 和问题有关的补充信息
+      description: |
+        歌词问题可写文件格式、内嵌或同名文件，并用「甲乙」代替原文保留时间戳。换源问题请写脚本类型、手动或自动、在哪一步失败。界面问题可写横竖屏、字号和主题。
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或错误堆栈（可选）
+      description: 在音璃应用 → 性能与诊断 → 导出完整日志，检查后只粘贴异常时间附近的相关片段。无法导出时可以留空。
+      render: text

@@ -1,0 +1,49 @@
+name: QQ 音乐版本适配
+description: QQ 音乐升级或更换安装渠道后，设置入口消失、功能失效或适配记录异常。
+title: "[适配] QQ 音乐 "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认 LSPosed 已启用音璃，作用域只选 QQ 音乐（`com.tencent.qqmusic`），并完整重启 QQ 音乐。可先查看[兼容范围](https://github.com/WhiteMoon319/Yinli#兼容范围)。
+
+        **请勿上传 QQ 音乐安装包、完整日志、账号、登录凭据、个人路径或私人链接。** 版本信息和脱敏的适配记录通常就能帮助定位。
+  - type: input
+    id: qq_build
+    attributes:
+      label: QQ 音乐完整版本号与安装渠道
+      description: 同一版本号可能有不同构建。渠道不清楚时请注明未知。
+      placeholder: 21.0.7.8，系统应用商店
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: 音璃、Android、LSPosed 版本及设备型号
+      placeholder: 音璃 2.6（37），Android 15，框架分支及版本，手机型号
+    validations:
+      required: true
+  - type: input
+    id: previous
+    attributes:
+      label: 上一次正常工作的版本组合（可选）
+      description: 如果升级前可以使用，请注明当时的音璃版本、QQ 音乐版本和渠道。
+  - type: textarea
+    id: affected
+    attributes:
+      label: 哪个入口或操作失效了？
+      description: 请写清触发步骤、预期与实际现象。其他功能是否仍正常？完整重启后是否恢复？
+      placeholder: 更新后在 QQ 音乐的设置里找不到「音璃设置」，完整重启后仍然如此，玻璃底栏可以显示。
+    validations:
+      required: true
+  - type: textarea
+    id: discovery
+    attributes:
+      label: 主进程和播放服务的适配记录（可选）
+      description: 打开音璃应用 → 性能与诊断 → 适配记录。可贴脱敏截图或文字，保留「未找到」「冲突」等提示。没有记录时请注明。
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他线索（可选）
+      description: 如已知，可附安装包的版本码、CPU 架构、APK 的 SHA-256，或其他同作用域模块的影响。无需专门提取安装包。
