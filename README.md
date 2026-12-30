@@ -1,284 +1,88 @@
-# 音璃 · QQ 音乐增强
+<div align="center">
+  <img src="docs/images/yinli.svg" width="88" height="88" alt="音璃图标">
+  <h1>音璃 · QQ 音乐增强</h1>
+  <p>在 QQ 音乐里看逐字歌词、用横屏播放页，按自己的习惯调整首页和导航。</p>
+  <p><strong>LSPosed 模块</strong> · Android 13 及以上 · libxposed API 102</p>
+  <p>
+    <a href="https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6.apk"><strong>下载音璃 2.6 APK</strong></a> ·
+    <a href="https://github.com/Xposed-Modules-Repo/io.github.whitemoon319.yinli/releases/latest">LSPosed 模块仓</a> ·
+    <a href="CHANGELOG.md">更新日志</a> ·
+    <a href="docs/usage.md">使用指南</a>
+  </p>
+</div>
 
-音璃是用于 QQ 音乐的 LSPosed 模块。你可以自定义首页、导航、播放页和歌词舞台，导入本地逐字歌词，也可以按需开启网易云单曲搜索或扩展音源。
+## 快速开始
 
-**[下载音璃 2.6（37）](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6.apk)**　[全部附件](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.6) · [更新日志](CHANGELOG.md) · [升级与兼容说明](docs/releases/2.6.md) · [扩展音源指南](docs/ext-sources.md) · [网易云使用指南](docs/catalog-search.md)
+1. 安装音璃，在 LSPosed 中启用模块，**作用域只勾选 QQ 音乐**（`com.tencent.qqmusic`）。
+2. 播放结束后完整重启 QQ 音乐。首次启动或 QQ 音乐升级后，音璃会扫描安装包并缓存适配结果。
+3. 进入 **QQ 音乐 → 设置 → 音璃设置 → 播放页**，开启「音璃播放页」。播放一首普通单曲，轻点迷你播放器的歌名，再点封面查看歌词。
 
-Android 13 及以上 · libxposed API 102 · 作用域只选 QQ 音乐（`com.tencent.qqmusic`）。同签名的 2.5.1 可直接覆盖安装，播放结束后请完整重启 QQ 音乐。
+如果只想在 QQ 原生界面使用歌词补全，可以跳过第 3 步。使用歌词和界面功能无需登录网易云音乐，也无需导入扩展脚本。
 
-## 2.6 新功能
+![音璃的绘光、町景、花火和全词浏览界面](docs/images/folia-android.png)
 
-### 给当前歌曲换源
+*图为 Android 独立预览，使用静默示例。* [查看设置界面](docs/images/yinli-2.5-settings.png) · [查看首页与导航](docs/home.md) · [查看 19 种舞台样式](docs/images/folia-memory.png)
 
-在音璃播放页点歌名旁的**换源**，就能为当前歌曲选择其他版本。换源保留原来的队列位置和曲目信息。切到下一首后，音璃会释放本次换源状态。
+## 常用设置
 
-1. 打开音璃应用的 **音源与缓存 → 扩展音源**，阅读说明并开启「启用扩展音源」。
-2. 从文件、HTTPS 链接或剪贴板导入可信的 LX Music 或 MusicFree 脚本，也可以导入订阅清单。打开音源详情，点「测试搜索」检查能否找到歌曲。
-3. 回到 QQ 音乐，打开音璃播放页，点「换源」并选择匹配的版本。想换回来，可关闭扩展音源，让 QQ 音乐重新加载原曲。
-
-扩展音源和「自动替换无法播放的歌曲」默认都关闭。音璃不提供音源脚本。脚本可在导入校验时联网，搜索和播放可能向第三方发送歌曲信息。请只导入可信来源，并确认有权使用相关内容。**自动更新订阅源默认开启**，启用扩展后，QQ 音乐冷启动时会检查带链接的来源。使用移动网络时请留意流量，流式换源失败后可能下载完整文件。
-
-### 让本地歌词按原有时间高亮
-
-如果歌词里曾出现 `<01:38.659>` 这样的数字，升级后请重新播放这首歌。音璃现在能读取音频标签、同名 `.lrc` 和手动导入文件中的增强 LRC 时间戳。只想看真实逐字时，打开「优先逐字歌词」，关闭「逐行歌词估算逐字」。只有整句时间的歌曲仍可选择按英文音节、虚词、标点和句尾估算节奏。
-
-[查看脚本格式、订阅管理和常见问题](docs/ext-sources.md) · [查看歌词解析规则](docs/technical-notes.md#本地增强-lrc)
-
-## 运行时查找与适配范围
-
-设置入口按设置项的内容和调用关系查找。搜索页会分别识别新旧单曲布局、当前搜索词、列表和行内文字控件。音璃在首次运行或 QQ 音乐更新后扫描安装包，后续启动复用校验过的缓存。若入口缺失或匹配结果有冲突，停用相应功能。请在音璃应用的「性能与诊断」查看发现结果。
-
-两版 QQ 音乐的 DEX 均能定位设置和搜索入口。在线点播与收藏还要核验宿主版本和安装包。扫描成功只说明找到了代码入口，实际可用性要在相应版本的 QQ 音乐中确认。
-
-## 全屏设置与网易云音乐
-
-在 QQ 音乐打开 **设置 → 音璃设置**，现在可以全屏浏览。首页顶部显示音源和账号状态。往下可以找到「听歌体验」「界面」「维护」三个分组。选择音质、扫码、调整播放按钮顺序都在当前窗口里完成。返回上一级时保留滚动位置。
-
-![音璃 2.5 内置设置，从左至右为浅色首页、深色音源页、窄屏大字体首页](docs/images/yinli-2.5-settings.png)
-
-*上图使用 Android 原生控件离屏绘制和示例账号状态。字体会跟随设备设置。* [查看按钮排序、深色首页与大字体音源页](docs/images/yinli-2.5-order.png)
-
-| 想做什么 | 在 QQ 音乐的「音璃设置」里打开 |
+| 想做什么 | 从哪里开始 |
 | --- | --- |
-| 管理已导入的扩展音源 | 音源与缓存 → 扩展音源。首次导入请使用音璃应用 |
-| 换音质、管理登录或开启网易云搜索 | 音源与缓存 → 网易云音乐账号、网易云单曲混排、QQ 内播放、首选音质 |
-| 调整播放页方向和按钮 | 播放页 → 播放页方向、播放按钮。上下箭头改顺序，减号隐藏，点「保存」应用 |
-| 调整字号、行距、翻译和舞台配色 | 歌词与舞台。网页样式可在这里下载或导入 Folia 舞台资源包 |
-| 整理推荐页与导航 | 音璃首页、液态玻璃、导航与精简 |
-| 节省电量或定位问题 | 性能与诊断 → 省电模式。查看更多信息或导出日志时打开音璃应用 |
+| [绑定歌词、调整时间或更换封面](docs/usage.md#逐字歌词) | 在桌面打开音璃应用，点顶部「当前歌曲」。歌词提前 0.5 秒时，将「时间偏移」设为 `+500 ms` |
+| [只使用真实逐字时间](docs/usage.md#选择歌词来源) | 音璃应用 → 音源与缓存，开启「优先逐字歌词」，关闭「逐行歌词估算逐字」。支持内嵌、同名文件和手动导入的增强 LRC |
+| [横屏、全屏或调整播放按钮](docs/usage.md#播放页与手势) | QQ 音乐 → 设置 → 音璃设置 → 播放页。横屏时点封面展开歌词，按返回键恢复分栏 |
+| [切换 Folia 舞台](docs/usage.md#folia-舞台) | 在「歌词与舞台」预览样式。网页样式需在 QQ 播放页「⋯ → Folia 资源包」另行下载或导入 |
+| [自定义推荐页和玻璃底栏](docs/usage.md#首页与导航) | 在「音璃首页」开启实验首页，点「完整推荐」返回原列表。导航样式和显示项目分别在「液态玻璃」「导航与精简」调整 |
+| [备份设置、手动歌词和封面](docs/usage.md#备份与恢复) | 音璃应用 → 备份与恢复。恢复会覆盖同名项，请单独保存扩展脚本和来源清单 |
 
-在「维护」里点「备份与恢复」可直接打开音璃应用的备份页。需要为当前歌曲手动匹配歌词或自定义封面时，点「全部设置」进入音璃应用。
+## 两种可选的音源功能
 
-## 安装与升级
+**给正在播放的歌曲换源**　打开音璃应用的「音源与缓存 → 扩展音源」，启用后导入可信的 LX Music 或 MusicFree 脚本。在音璃播放页点歌名旁的「换源」，选择匹配版本。换源保留当前队列位置，切歌后释放。音璃不附带音源脚本。[导入、订阅和换源指南](docs/ext-sources.md)
 
-需要 **Android 13 及以上** 和支持 libxposed API 102 的 LSPosed 环境。模块包名为 `io.github.whitemoon319.yinli`，作用域只选 `com.tencent.qqmusic`。
+**在 QQ 音乐里搜索网易云单曲**　进入 QQ 音乐的「设置 → 音璃设置 → 音源与缓存」，打开「网易云单曲混排」。需要点播时再开启「QQ 内播放」，在这里扫码登录。先从普通歌单播放一首歌，再点带网易云标记的搜索结果。[点播、收藏和登录指南](docs/catalog-search.md)
 
-| 安装前 | 操作 |
-| --- | --- |
-| 首次安装 | 从[发布页](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.6)下载 APK，安装并在 LSPosed 启用。只勾选 QQ 音乐，完整重启 QQ 音乐 |
-| 已安装 2.4 | 同签名直接覆盖，完整重启 QQ 音乐。原设置保留。已导入 2.4 同名舞台包的用户无需再次下载 |
-| 已安装 2.5 或 2.5.1 | 同签名直接覆盖，待播放结束后完整重启 QQ 音乐。保留有效的网易云登录和原队列，无需清缓存。若早期条目无法播放，从搜索页重新点选一次 |
-| 使用早期 `io.github.qqmusiclrc` | 包名已更换，无法直接覆盖。先保留旧数据和备份，再安装新版，避免两个模块同时作用于 QQ 音乐 |
+> 扩展音源、自动替换、网易云混排和点播默认关闭。扩展脚本在导入校验时就可能联网，搜索和播放可能向第三方发送歌曲信息。启用扩展后，带链接的来源默认会检查更新，流式失败可能下载完整文件。联网补词默认开启，可在「音源与缓存」单独关闭。请只使用有权访问的内容，平台的会员、试听与地区限制仍然生效。
 
-**兼容范围**　原有界面和歌词功能面向 QQ 音乐 20.7.5.8、21.0.7.8。新增网易云搜索在匹配到所需结构时启用。网易云在线点播与收藏仅对已核验的 21.0.7.8 安装包开放。音璃会检查 QQ 安装包是否与已适配版本一致，同版本号的其他渠道包也可能不兼容。扩展换源在 21.0.7.8 有真机验证记录，20.7.5.8 仅完成数据源离线定位。未验证电视、车机和投放场景。
+## 兼容范围
 
-| 发行文件 | 用途 |
-| --- | --- |
-| `Yinli-2.6.apk` | 正式签名安装包 |
-| `Yinli-Folia-8fc58e18434d6fbd.zip` | [可选舞台包](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-Folia-8fc58e18434d6fbd.zip)，约 6.41 MiB。保留原名和 ZIP 格式。播放页与音璃预览各自保存 |
-| `Yinli-2.6-source.zip` | 对应源码、固定版本的上游文件、测试和许可 |
-| `SHA256SUMS.txt` | 上述三个附件的 SHA-256。下载后可在同一目录运行 `sha256sum -c SHA256SUMS.txt` |
+| 功能 | QQ 音乐 20.7.5.8 | QQ 音乐 21.0.7.8 |
+| --- | --- | --- |
+| 界面和歌词 | 适配目标 | 适配目标 |
+| 网易云单曲混排 | 依赖运行时识别 | 依赖运行时识别 |
+| 网易云在线点播和收藏 | 未开放 | 仅限已核验的安装包，同版本其他渠道包可能不兼容 |
+| 扩展音源换源 | 已离线定位数据源，未验证实播 | [贡献者真机验证记录](https://github.com/WhiteMoon319/Yinli/pull/4#issuecomment-8214814239) |
 
-## 在 QQ 音乐里播放网易云歌曲
+QQ 音乐更新后，部分入口可能发生变化。若找不到设置或功能失效，先在音璃应用的「性能与诊断」查看主进程和播放服务的适配记录。[常见问题](docs/usage.md#常见问题) · [适配原理](docs/technical-notes.md)
 
-两个开关默认关闭。只使用逐字歌词、玻璃导航或原生播放页时，无需登录网易云音乐。
+## 下载与升级
 
-1. 进入「设置 → 音璃设置 → 音源与缓存」，按需开启「网易云单曲混排」和「QQ 内播放」。只开混排也能查看搜索结果。
-2. 点顶部「网易云音乐账号」，用另一台设备的网易云音乐扫码并确认。已登录时可在这里验证登录或退出。首选音质可设为标准、高品质、无损或 Hi-Res。
-3. 在 QQ 音乐从普通歌单播放一首歌，选择顺序播放或列表循环。新增歌曲时，队列需少于 500 首。在搜索的单曲页点带网易云标记的结果，QQ 原生播放器会尝试自动起播。长按可选择其他版本、复制链接或加入 QQ 音乐「我喜欢」。
+**稳定版 2.6（37）** · [发布说明](docs/releases/2.6.md) · [全部附件](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.6) · [配套源码](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6-source.zip) · [SHA-256 校验清单](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/SHA256SUMS.txt)
 
-**流量与隐私**　混排会向网易云音乐发送单曲搜索词。在线点播使用当前账号获准播放的完整音频，按需通过 HTTPS Range 读取。音璃无需后台常驻，也不开本地中转服务。登录会话在 QQ 私有目录里加密保存，同一进程可访问，音璃设置备份不包含会话。退出会清除本机登录、播放票据、音频分段缓存和收藏关联，保留 QQ 收藏列表。
+- 同签名的 2.4、2.5 和 2.5.1 可直接覆盖升级。完整重启 QQ 音乐即可，无需清空队列或缓存。若旧版检查更新弹窗看不到按钮，可直接[下载 APK](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6.apk)。
+- 现用包名为 `io.github.whitemoon319.yinli`。早期 `io.github.qqmusiclrc` 无法覆盖升级，请先备份并避免同时启用两个模块。
+- [Folia 舞台包](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-Folia-8fc58e18434d6fbd.zip) 沿用 2.4 的同名 ZIP，已导入的无需重下。预览页和 QQ 播放页各自保存资源。[本机导入步骤](folia/README.md#本机导入)
 
-**播放与收藏限制**　音源权限、试听限制和地区限制仍然生效。QQ 按本机条目处理收藏，跨设备同步和版本匹配取决于 QQ。投放、车机、推荐或离线专用队列暂不支持点播。遇到「队列正在更新」时等恢复完成再试，无需先清空队列。详见[排查指南](docs/catalog-search.md#诊断)。
+## 反馈与贡献
 
-## 性能和日常使用
+先[搜索已有反馈](https://github.com/WhiteMoon319/Yinli/issues?q=is%3Aissue)。提交时请移除账号、二维码、Cookie、令牌、私人订阅链接和个人路径，日志只保留问题发生前后的必要片段。
 
-- 连续点不同歌曲时，取消上一首尚未完成的取址请求，保留播放器正在使用的分段请求。复用已入队歌曲时，切歌前完整队列读取由四次减少到两次，续播前仍核对目标和播放状态。
-- 网易云点播时，内存中每个数据源的分段缓存上限为 512 KiB；已播放过的音频分段还会写入应用私有目录的分段磁盘缓存（上限 512 MiB，按最近使用淘汰），联网和离线时重听都优先读取本地缓存，缺失的分段才走网络。关闭「缓存歌词、封面与音频」可停用音频磁盘缓存。封面和歌词分别按歌曲 ID 查询，缺少歌词时仍可加载封面。
-- 普通开关保存后只更新对应控件。单独更改混排、播放接入或首选音质时，避免重建当前播放界面。只改舞台样式、字号等外观选项时，跳过重新读取歌曲资料。
-- 想进一步降低动态效果的开销，可在「性能与诊断」开启省电模式。完整变化见 [更新日志](CHANGELOG.md)。
+[问题反馈](https://github.com/WhiteMoon319/Yinli/issues/new?template=01-bug.yml) · [QQ 音乐版本适配](https://github.com/WhiteMoon319/Yinli/issues/new?template=02-compatibility.yml) · [功能建议](https://github.com/WhiteMoon319/Yinli/issues/new?template=03-feature.yml)
 
-## 功能
-
-### 播放页与迷你播放器
-
-底部标签栏收起时，小封面、进度框和点击层随歌曲行居中。普通歌单与 Daily 30 等独立窗口在原生播放器出现后显示悬浮底板，开关在「液态玻璃 → 迷你播放器玻璃」。
-
-播放页会跳过黑胶装饰，收到同曲的专辑图后更新封面和背景。收藏按钮优先采用当前歌曲的收藏查询结果，避免旧通知覆盖红心。[封面与收藏状态](docs/technical-notes.md#mini2) · [迷你播放器适配](docs/technical-notes.md#mini1)
-
-### 歌词舞台
-
-在「歌词与舞台 → 舞台配色」选择 **跟随封面**，并开启「液态玻璃 → 封面动态取色」。两项默认都开启。舞台从当前歌曲的封面提取底色、主歌词色、副字幕色和高亮色。黑白封面保持中性，缺图先用默认配色，封面到达后再更新。想看区别，打开「预览 Folia 舞台」，点「换封面」在暖色、冷色和无图之间切换。静止样式无需资源包。
-
-「舞台背景」控制画面内容，「舞台配色」控制颜色。手选琥珀、冰蓝或暮紫可锁定主题色。封面流光、莫奈、诺曼和潜流仍会使用图片本身，选择「纯色」可以只看底色。町景、雾笺、隐喻和调谐保留各自的场景。莫奈在窄屏显示专辑图，音译和翻译可分别开关，横屏底部字幕会避开浮动控制条。
-
-手动导入时请使用 2.4 起沿用的 `Yinli-Folia-8fc58e18434d6fbd.zip`（6.41 MiB）。[本机导入步骤](folia/README.md#本机导入) · [19 种样式和背景的上游源码](folia/SOURCES.md) · [渲染对照](docs/images/yinli-stage1.png)
-
-### 音璃首页（实验）
-
-在音璃设置首页点「音璃首页」，打开 **音璃首页（实验）**，回到 QQ 音乐「首页 → 推荐」顶部。「导航与精简」中的入口也保留。可以重新排列快捷入口、横向歌单和推荐歌曲，也可以隐藏分区或限制数量。搜索、分类、底部播放器和导航继续由 QQ 音乐提供。点「完整推荐」可切回原列表，继续浏览或下拉刷新。再点玻璃底栏的「首页」可回到顶部，重新显示音璃首页。
-
-新开关默认关闭，旧听歌卡设置不会开启它。首次点个人入口时可能先打开「我的」。首次绘制前若已确认推荐页，直接显示音璃。歌名到达前先显示加载占位，封面随后补上。启动时设置或页面较晚就绪，仍可能短暂看到原列表。
-
-2.4 修复从「推荐」横滑到「乐馆」时露出 QQ 原推荐列表的问题。滑到一半松手、滑回推荐页时，音璃保留原来的阅读位置。点「完整推荐」仍可主动切回 QQ 列表。[查看横滑对照](docs/home.md)
-
-设置分为「界面与导航」「播放与操作」「数据与维护」三组。点顶部山水卡片可编辑当前歌曲。首页、播放页、底栏和设置页共用深浅色、圆角与间距。QQ 更新已加载的歌曲或歌单时，音璃会更新对应分区。只改推荐数量时，首页保留横幅和未变化的分区。[查看模拟画面与使用说明](docs/home.md) · [设置首页](docs/images/yinli-settings-index.png) · [推荐数量](docs/images/yinli-settings-home.png)
-
-### 更多播放操作
-
-- 首页沿用 QQ 音乐的搜索、每日推荐、迷你播放器和原生标签切换。音璃首页默认关闭，可按需开启。已有玻璃底栏和标签排序设置继续生效。
-- 横屏时左侧显示封面、歌曲信息和控制，右侧显示歌词。点封面或全屏按钮展开歌词。使用 Folia 时，舞台就绪后铺满播放窗口，加载失败、缺包或省电模式下保留原生歌词。
-- 全屏时，拖动浮动控制条左端的点阵移位，点按点阵折叠或展开。支持上一首、播放或暂停、下一首和队列。点分栏图标或按返回键恢复左右分栏，需要再次打开舞台时点「⋯ → 全屏舞台」。
-- 在「液态玻璃 → 玻璃颜色」选择跟随主题、夜黑、石墨、雾蓝、松绿、暖白或浅灰，也可以输入六位 RGB 色值。手选底色优先，透明度单独可调。跟随主题时会检查 QQ 底栏背景和未选中标签的文字颜色，判断不清时沿用系统主题。封面取色仍可用于选中项。
-- 开启「播放页 → 音璃播放页」后，可选跟随 QQ 音乐、自动旋转、横屏或竖屏，也可从右上角临时切换。分屏和小窗按实际可用宽度布局。
-- 「从迷你播放器直接打开」默认随音璃播放页生效。轻点歌名，或在开启上滑手势时上滑，播放器直接使用 QQ 音乐当前窗口。返回即可恢复原内容。通过通知等途径进入普通播放页时，按视图结构识别后隐藏 QQ 的内容树，保留窗口和原生回退。
-- 从迷你播放器直达播放页，可在队列里查看附近歌曲。QQ 提供媒体会话队列且支持指定曲目时，音璃核对当前项、歌名、歌手和目标编号再选歌。仅有上下首能力时，顺序播放和列表循环可尝试切换相邻歌曲。随机模式、重复标题或队列变化时可能需要刷新或使用 QQ 的完整队列。不会连续发送多条切歌命令来跳过中间歌曲。直达播放页的附近队列可以刷新。点「完整队列」后会返回 QQ 首页，尝试打开迷你播放器上可明确识别的队列按钮。
-- 长按播放页标题，或在右上角点「编辑歌曲信息」，可在 QQ 窗口里修改音璃显示的歌名、歌手、专辑和歌词偏移。留空可还原。自定义封面、歌词导入和匹配仍在音璃设置的「当前歌曲」里操作。
-- 播放控制使用 QQ 音乐自己通知中的媒体会话，按实际能力分派命令。运行时扫描会在 QQ 的播放接口上核对当前歌曲、播放模式、队列及循环次数的读取方法，也会检查服务接口上的进度、时长和倍速。缺少队列索引时，附近歌曲列表会回退到 QQ 的入口。暂停时，音璃核对当前歌曲和会话状态，使用 QQ 的单独定位接口，避免系统媒体会话在定位时自动开播。无法确认此能力时，可切回原生页操作。播放模式通过宿主的模式切换用例写入。首次扫描会核对安装包及分包中的候选。发现多个切换用例或扫描不完整时，停用直接写入，保留 QQ 原生操作。缺少可用会话、操作未提供或当前歌曲无法核实时，可从菜单切回原生播放页。
-
-### 液态玻璃界面
-
-- **玻璃底栏**：读取 QQ 音乐真实的底部标签、顺序和选中态，用玻璃胶囊绘制悬浮导航。支持拖动、点击原标签、双击回顶。玻璃位于原生控件下方，只接收导航胶囊内的触摸。
-- **迷你播放器**：按 `MinibarRootLayout` 实际高度展开，小封面和进度圆角跟随宿主；上滑打开音璃播放页。
-- **滚动玻璃顶栏**：首页和「我的」的搜索栏在页面顶部时融入内容，滚动后渐入磨砂背景；搜索框与背景图按控件类型和层级查找。
-- **悬浮播放队列**：运行时遍历队列面板结构，隐藏占宽分隔条并透明化全宽底板；RecyclerView 新行在挂载时同步处理，快速滑动不闪黑底。
-- **封面动态取色**、模糊、折射、透明度、圆角、单项宽度、边距等均可调。
-
-### 音璃播放页与歌词
-
-- 在 QQ 音乐普通歌曲的竖屏播放页，轻点封面或左滑进入歌词页；向右滑、点左上角或小封面返回；右上角「⋯」可调用原生更多操作或临时切回原生播放页。
-- 顶部保留封面、标题、歌手，底部为进度与播放控制。长按歌名可以编辑显示信息，收藏图标跟随 QQ 音乐收藏记录。
-- 主歌词按词的时间与排版宽度逐字高亮。翻译和音译在下方换行，主句保持在同一高度。长按一句可复制、翻译或分享。
-- 在「歌词与舞台 → 歌词样式与动画」设置默认样式。想临时试用时，打开歌词页右上角「⋯ → 歌词样式」，选择只对当前播放页生效。重建播放页后恢复默认样式。
-- **经典**保留原来的逐字高亮。**聚光**用金色光晕和星芒照亮正在唱的字。**雨窗**在雾面玻璃上逐字显出墨迹。**海报**放大首字，用错落的小字和线框承接后半句。
-- 三种动效只在当前句内展开，保留前后歌词、翻译和音译。适合重排的中日韩短句会按可用空间放大。长句、混排、复杂文字和空间不足时沿用常规换行与高亮。
-- 歌词页右上角「⋯ → 浏览全部歌词」可暂停自动跟随。上下翻阅或沿右侧滚动条快速定位，点任意一句跳转，点「回到当前」只恢复跟随，不改变播放进度。
-- 聚光、雨窗和海报共用「逐字上浮」开关。原生样式动效强度默认为 75%，调到 0 或开启省电模式可停用额外动态效果。逐字高亮和弹簧滚动仍由各自的开关控制。
-- 上下拖动时，白色短线标出选中句。点底部「跳至」或直接点歌词即可定位。只浏览不点击，松手约 2.4 秒后会自动回到播放位置。
-- 长按循环图标或模式文字设置单曲限次。从 QQ 普通播放窗口进入时优先使用原生长按菜单。从迷你播放器直达时，可选 2 到 20 次，或结束正在使用的限次。界面按 QQ 回读的次数显示进度。选择期间遇到切歌、模式或剩余次数变化时需要重新打开菜单。当前安装包里无法同时确认读取、设置、重置和模式切换路径时，保留原生入口。
-- 在「⋯ → 更多操作」中可以复制歌曲信息，使用已开启的定时关闭、单曲限次和完整队列。QQ 当前会话明确提供桌面歌词开关时，菜单显示对应动作。其他 QQ 业务仍通过原生播放页处理。
-- 支持双语歌词：音源提供翻译/音译时显示在主歌词下方，可在「歌词与舞台」分别开关「显示翻译歌词」「显示音译歌词」。
-- 长按歌词菜单新增「生成歌词卡片」：封面、歌名与当前歌词生成竖版分享图，保存到相册 `Pictures/Yinli` 并调用系统分享。
-
-### Folia 歌词舞台
-
-进入「歌词与舞台 → 预览 Folia 舞台」，横滑顶部选样式，点下方歌词跳转。预览使用静默示例。想在 QQ 音乐使用时，启用音璃播放页并设置默认样式，或从歌词页右上角临时切换。
-
-在播放页点「⋯ → Folia 资源包」下载或导入配套文件。预览页在底部点「资源包」。两处各有一份私有缓存，缺包时可用原生歌词与静止样式。
-
-- 支持上游固定版本的 19 种内建歌词样式，包括绘光、雾笺、商籁、流光、心象、云阶、浮名、倾诉、回环、擒纵、镜台、莫奈、凝彩、花火、群唱、町景、隐喻、调谐和静止。
-- 竖屏时上方是舞台，下方是原生逐字歌词、翻译和音译。横屏全屏舞台就绪后隐藏原生歌词，返回分栏时释放舞台。选择「浏览全部歌词」会收起舞台，点「回到当前」恢复。初次加载期间可先看全词。省电模式、可用高度不足或加载失败时保留原生列表。
-- 在「⋯ → Folia 资源包」可查看本应用需要的完整路径和文件名。将与 APK 配套的原始 ZIP 放到内部共享存储的 `Android/data/com.tencent.qqmusic/files/`，再点「校验并导入」。音璃预览的路径为 `Android/data/io.github.whitemoon319.yinli/files/`。部分系统的文件管理器限制访问 `Android/data`，可使用 [ADB 导入步骤](folia/README.md#本机导入)。导入后可自行移除原件，删除缓存不会删原件。
-- 静止使用 Android 三行视图。其他模式按需加载本地网页渲染器，切换时复用页面和同一首歌的时间轴。雾笺按字解码笔顺，群唱图片和调谐字库按需读取。系统严重发热时网页动画会降低帧率上限。展开全词后舞台暂停，停留超过 12 秒会释放网页，返回时重新加载。网页样式需要较新的 Android System WebView，部分模式还需要 WebGL。未接入音频分析、智能踩点和外部主题服务。与 Folia Rear 的构图、字体和笔画可能有差别。
-- [Folia 舞台固定版本](https://github.com/chthollyphile/folia-major/tree/54040f9426840de18c9a64cc859864bccc552a27/src/components/visualizer) · [莫奈肖像](https://github.com/chthollyphile/folia-major/blob/54040f9426840de18c9a64cc859864bccc552a27/src/components/visualizer/monet/MonetPortraitImage.tsx) · [背景渲染](https://github.com/chthollyphile/folia-major/tree/54040f9426840de18c9a64cc859864bccc552a27/src/components/visualizer/backgrounds) · [构建和授权说明](folia/README.md)。
-
-[查看早期版本 19 种样式的手机截图](docs/images/folia-memory.png) · [查看主进程和网页渲染进程的内存对照](docs/technical-notes.md#内存优化与设备对照)
-
-![绘光、町景、花火和全词浏览](docs/images/folia-android.png)
-
-上图从左到右为绘光、町景、花火和全词浏览。截图来自设备上的 Android 独立预览，使用静默示例和虚拟显示。
-
-### 音源、缓存与 SuperLyric
-
-- 优先使用手动匹配；自动匹配按顺序尝试同名文件、内嵌歌词、QQ 原生歌词，缺词时查缓存并联网补全。来源支持网易云、酷狗、酷我、LRCLIB；网易云同时读取翻译/音译，酷狗优先获取 KRC 真逐字并回退 LRC。
-- 同名 `.lrc` 支持 UTF-8 / UTF-16 / GB18030；内嵌歌词支持 FLAC、Ogg Vorbis Comment、MP3 ID3v2 与 MP4/M4A。
-- 内嵌歌词、同名文件和手动导入均可识别增强 LRC 的 `<分:秒.毫秒>` 逐字时间戳。关闭「逐行歌词估算逐字」仍保留原有字时序，关闭「优先逐字歌词」时只显示逐行正文。
-- 没有真逐字歌词时，可按行级时间估算逐字时序。
-- 开启「SuperLyric 同步」后，通过内置 SuperLyric API 4.0 把歌词发布给 SuperLyric。
-
-### 封面与精简
-
-- 仅当 QQ 音乐没有封面 URL 时，才从本地音频内嵌封面或网易云补齐；在线歌曲保持原有封面。
-- 首页 minibar 小封面额外处理了 Bitmap 缓存，绕开 `file://` 加载限制。
-- 「导航与精简」可隐藏会员推广、直播、商城、搜索推荐词、红点、气泡与挂件，并精简「我的」中的部分推荐模块。
-- 开启「会员推广和签到」或「精简我的页面」后，账号区域由音璃自行重建：保留原头像、角标、昵称和主页入口四个控件及其数据绑定，放进自建的 `AccountPanel`；QQ 音乐原来的会员底图、头像框和营销容器隐藏但保留在视图树中（避免 21 版 ViewHolder 懒查找子视图时出现空指针）。关闭开关或热重载时恢复原状。
-- 底部标签和首页分类可按需重排；启动页面可在下次冷启动时切换。
-
-## 早期界面截图
-
-| 首页与顶栏（左 beta6，右 beta8） | 播放页 |
-| --- | --- |
-| ![首页与顶栏](docs/images/headers-beta8.png) | ![播放页](docs/images/player.png) |
-
-[早期设置截图](docs/images/settings.png)
-
-## 设置参考
-
-玻璃底栏和迷你播放器默认开启。音璃播放页、玻璃顶栏、队列玻璃、沉浸模式、精简功能、双击收藏、网易云单曲混排与 QQ 内播放默认关闭。下表包含独立应用中的高级选项。
-
-| 设置页 | 用法和范围 |
-| --- | --- |
-| 液态玻璃 | 单独控制导航、迷你播放器、滚动顶栏和播放队列，可调模糊、折射、透明度、圆角、单项宽度与边距。开启动态取色后，封面色用于底板、选中项、进度与音璃播放页。沉浸模式隐藏底部系统导航。 |
-| 导航与精简 | 底部标签和首页分类来自 QQ 音乐已加载的条目，可重排。可选择隐藏会员推广、签到、直播、商城、推荐词、红点和气泡，精简「我的」中的部分推荐模块。 |
-| 播放页、歌词与舞台 | 横竖屏普通音乐播放页提供大封面、背景渐变、玻璃控制区、音频参数和可排序的播放按钮。歌词支持逐字高亮、非当前行模糊、弹簧滚动、拖动浏览和点行定位；歌词字号与行距可调，音源带翻译/音译时可双语显示并分别开关。 |
-| 手势 | 玻璃底栏双击当前标签尝试回顶，迷你播放器上滑打开播放页。音璃播放页中可按住封面后左右拖动定位，也可直接拖动进度条。支持长按播放设置 QQ 音乐定时关闭、双击封面收藏、长按歌词复制、翻译或调出系统分享面板。双击收藏需要单独开启，会操作真实账号。 |
-| 当前歌曲 | 编辑歌名、歌手、专辑和自定义图片，修改只保存在模块内，音频原件保持原样。支持搜索绑定、从文件选择器导入 LRC/YRC/KRC 或粘贴剪贴板歌词、还原、±30 秒时间修正。可导出 LRC、YRC 或明文 QRC。 |
-| 音源与缓存 | 优先使用手动匹配，再查同名文件、内嵌歌词、QQ 原生歌词，缺词时查缓存并按照选择的来源补全。可关闭自动联网、逐字估算、SuperLyric 和持久缓存。支持用 ZIP 备份配置、手动歌词与自定义封面。恢复时合并配置，覆盖同名项。压缩包上限 24 MB，解压后上限 64 MB。 |
-| 性能与诊断 | 省电模式降低背景采样和进度刷新频率，停用重力高光、呼吸效果及歌词模糊。可查看主进程和播放服务的适配记录，并导出完整日志（版本、设备、dex 发现结果、功能开关、事件、歌词事件、主进程与播放服务运行日志），不含文件路径；还可从 GitHub Releases 检查更新。 |
-
-## 构建
-
-仓库包含已打包的扩展运行时。仅在修改 JavaScript 时需要按[构建说明](tools/ext-runtime/README.md)重新生成脚本。许可文本随 APK 写入 `assets/legal/ext-runtime/`。
-
-工程根目录即本仓库，需要 JDK 17 与 Android SDK（compileSdk 37、Build Tools 36.0.0）。
-
-```bash
-bash build.sh
-```
-
-脚本会运行 `./gradlew assembleRelease`，追加 `META-INF/xposed` 元数据并签名，产物为 `build/Yinli.apk`。release 默认启用 R8 压缩与资源压缩。APK 保留舞台许可。构建独立附件请见 [Folia 构建说明](folia/README.md)。
-
-签名默认读取本机 `/opt/android-sdk/keystore/debug.keystore`，可通过 `KS_FILE`、`KS_PASS`、`KS_ALIAS`、`KEY_PASS` 覆盖。普通环境若没有 `apksign`，脚本会改用 `zipalign` + `apksigner`。本机离线环境可用 `GRADLE_BIN` 指定本地 Gradle。
-
-- `proguard-rules.pro` 保留 LSPosed 入口 `ModuleMain`、Manifest 组件和 SuperLyric API。`isShrinkResources` 已开启。
-- 构建版本、包名与入口见 `build.gradle.kts`、`AndroidManifest.xml` 和 `meta/META-INF/xposed/`。
-- 本次构建生成的 R8 分区映射位于 `build/outputs/mapping/release/mapping.prt`。排查崩溃时请使用对应版本的映射文件。
-
-## 项目结构
-
-- `java/io/github/whitemoon319/yinli/` — Hook 与歌词核心
-  - `ModuleMain.java` — libxposed 入口，含 `onHotReloading` / `onHotReloaded` 热重载
-  - `HookInstaller.java` — 安装各项 hook
-  - `CatalogDiscovery.java` — 识别设置、单曲搜索、文件工厂、歌曲模型、队列和收藏入口。新入口没有旧版混淆名兜底
-  - `QqDiscovery.java` / `TargetDiscovery.java` / `DexScan.java` / `Targets.java` — 运行时扫描宿主 APK 的 dex，按结构规则发现混淆后的类与方法，失败时回退到 20.7.5.8 的硬编码值
-  - `LyricInjector.java` / `FakeQrc.java` / `LyricResolver.java` / `EmbeddedLyrics.java` / `NeteaseClient.java` — 歌词注入、补全与格式处理
-  - `SuperLyricBridge.java` — 发布到 SuperLyric
-  - `CoverInjector.java` / `MinibarCoverInjector.java` / `EmbeddedCover.java` — 封面注入
-  - `Songs.java` / `Utils.java` — 宿主字段读取与日志等工具
-- `src/main/kotlin/io/github/whitemoon319/yinli/` — 模块界面与设置
-  - `HostSettings.kt` / `HostScreen.kt` — QQ 内设置入口、全屏导航、选项保存和页面布局
-  - `CloudLogin.kt` / `CloudSession.kt` / `CloudApi.kt` / `CloudEapi.kt` — 扫码授权、会话、取源与账号验证
-  - `CloudSearch.kt` / `CatalogSearch.kt` / `SearchRows.kt` / `SearchLane.kt` — 单曲搜索、分组与列表复用
-  - `CatalogPlayer.kt` / `CatalogQueue.kt` / `CatalogFavorite.kt` / `CloudStream.kt` — 点播、队列、收藏和分段读取
-  - `SettingsActivity.kt` / `SettingsPage.kt` / `SettingsScreen.kt` — 设置生命周期、路由与页面分组
-  - `SettingsDocuments.kt` / `Records.kt` — 文件选择、记录存储与 Provider 同步
-  - `Yinli.kt` / `Library.kt` — 歌曲状态、封面取色、音源、缓存与导出
-  - `HostUi.kt` / `GestureNavigation.kt` / `DesktopHeader.kt` / `Decorations.kt` — 界面生命周期、手势区、顶栏、「我的」净化与账号区重建
-  - `HostShell.kt` / `HostTransport.kt` / `Playback.kt` / `FloatingTransport.kt` — QQ 窗口、会话、服务读取与全屏播放控制
-  - `PlayerPanel.kt` / `PlayerLayout.kt` / `PlayerSheet.kt` / `LyricsCanvas.kt` / `WordTimeline.kt` — 横竖屏播放器、菜单与歌词渲染
-  - `StagePack.kt` / `FoliaPane.kt` — 资源包校验、离线请求和舞台生命周期
-- `src/main/kotlin/io/github/whitemoon319/yinli/glass/` — 液态玻璃界面（Compose，基于 Miuix）
-- `libs/SuperLyricApi-4.0.jar`、`provided/libxposed-api-102.jar` — 随仓库提供的依赖
-- `meta/META-INF/xposed/` — `module.prop`、`java_init.list`、`scope.list`（`autoHotReload=true`、`staticScope=true`）
-- `docs/technical-notes.md` — Hook 点、运行时 dex 发现规则、歌词/封面注入等技术记录
-
-## 数据与兼容性
-
-- 扩展脚本及来源清单不随设置备份迁移。请自行保存可信原件或订阅地址。切换来源前请了解其网络请求和隐私条款。
-
-- 默认启用联网补词，会把歌名、歌手等查询信息发给所选来源；可在音源优先级中调整或移除来源。
-- 手动匹配和图片保存在音璃自己的私有目录；QQ 音乐进程通过校验调用包与 UID 的 Provider 同步配置。自动缓存有容量限制，清理自动缓存会保留手动绑定与自定义封面。
-- 歌词翻译优先打开系统翻译应用；需要调用网页时会先询问，只传选中行。分享由用户在系统面板选择目标。
-- 测试目标为 QQ 音乐 20.7.5.8 与 21.0.7.8（2.1 起支持 21）。界面依赖宿主运行时视图结构（控件类型、文本、页面层级与几何关系），并非资源 ID；推广卡片、动态页面、特殊播放模式、不同皮肤和横屏表现仍可能随版本变化；原生弹窗、搜索和播放服务仍由 QQ 音乐管理。TV/车机等非标准环境未验证。
-
-## 已知限制
-
-- 真实逐字需要来源提供字级时间，例如增强 LRC、YRC、QRC 或 KRC。逐行估算无法还原实际演唱中每一个字的时长。
-- 混淆名自动发现依赖锚点字符串和结构规则；QQ 音乐大版本更新后可能回退到旧硬编码，导致对应 hook 失效，可在 `QqDiscovery.ALGO_VERSION` 与 `TargetDiscovery` 中更新规则。
-- 视图层结构发现依赖控件类型、文本与页面层级（例如标签项、用户名、Hippy 容器等语义类名和布局关系），不依赖资源 ID；若宿主改名或重排这些结构，需要同步调整 `HostViews` / `Decorations`。
-- 歌词同步受 SuperLyric 的标题/时长一致性约束。
-- R8 开启后，release 包内的类名已混淆；排查堆栈需要对应版本的 R8 映射。
+欢迎直接提交 PR。[贡献指南](CONTRIBUTING.md) 包含构建步骤、项目结构和验证建议。也可以从[回归测试](tests/README.md)或[完善使用指南](docs/usage.md)开始。
 
 ## 致谢与许可
 
 感谢 [@z1298808165](https://github.com/z1298808165) 在 [PR #4](https://github.com/WhiteMoon319/Yinli/pull/4) 中实现 LX Music 与 MusicFree 扩展音源、播放页换源和订阅管理，并在真机上验证了切歌、进度跳转和首块读取失败后的回退。感谢 [@liwiprs](https://github.com/liwiprs) 在 [Issue #3](https://github.com/WhiteMoon319/Yinli/issues/3) 中用截图帮我们定位内嵌歌词显示时间戳的问题。
 
+- 感谢 huleixin 和[听屿](https://github.com/huleixin/folia-rear-lyrics)贡献者。音璃使用和改编了听屿的曲目分组、登录、取源与音质选择代码。详见[对应版本和源码](docs/catalog-search.md#来源和许可)及 [AGPLv3](folia/LICENSE)。
+- 音璃原有代码适用 [GPLv3](LICENSE)。内置的 [SuperLyricApi 4.0](https://github.com/HChenX/SuperLyricApi/tree/4.0) 另有授权，详见[依赖许可及来源](docs/licenses/README.md)。
+- 引入的 [Folia](https://github.com/chthollyphile/folia-major/tree/54040f9426840de18c9a64cc859864bccc552a27) 代码、网页适配和原生 `FoliaStill.kt` 适用 [AGPLv3](folia/LICENSE)。GPLv3 和 AGPLv3 的第 13 条允许组合，AGPLv3 的网络交互特别要求适用于组合整体。第三方素材和依赖另见 [归属说明](folia/NOTICE.txt)。
 - [扩展音源依赖与许可](tools/ext-runtime/THIRD_PARTY_NOTICES.md)涵盖 LX Music 搜索模块、QuickJS 和随包分发的 JavaScript 依赖。
 
-- 感谢 huleixin 和[听屿](https://github.com/huleixin/folia-rear-lyrics)贡献者。音璃使用和改编了听屿的曲目分组、登录、取源与音质选择代码。详见[对应版本和源码](docs/catalog-search.md#来源和许可)及 [AGPLv3](folia/LICENSE)。
+<details>
+<summary>界面与歌词动效参考</summary>
 
-- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)；底栏与折射代码基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
+- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。底栏与折射代码基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
 - 歌词动效参考 [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics)、[Gramophone](https://github.com/FoedusProgramme/Gramophone) 和 [InnerTune](https://github.com/z-huang/InnerTune)，未将其源码或依赖打入安装包。
-- 音璃原有代码适用 [GPLv3](LICENSE)。内置的 [SuperLyricApi 4.0](https://github.com/HChenX/SuperLyricApi/tree/4.0) 另有授权，详见[依赖许可及来源](docs/licenses/README.md)。
-- 引入的 [Folia](https://github.com/chthollyphile/folia-major/tree/54040f9426840de18c9a64cc859864bccc552a27) 代码、网页适配和原生 `FoliaStill.kt` 适用 [AGPLv3](folia/LICENSE)。两份许可的第 13 条允许组合，AGPLv3 的网络交互特别要求适用于组合整体。第三方素材和依赖另见 [归属说明](folia/NOTICE.txt)。
 - 界面使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）与 AndroidX / Kotlin 组件。
+
+</details>
