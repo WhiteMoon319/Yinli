@@ -263,7 +263,7 @@ internal object ExtImport {
         val existing = ExtStore.sources(ctx)
         val existed = existing.any { it.id == id }
         if (!existed && existing.size >= ExtKeys.MAX_SOURCES) throw ImportException("最多添加 ${ExtKeys.MAX_SOURCES} 个音源")
-        ExtStore.install(ctx, kind, meta, script, url = url, subscription = subscription)
+        ExtStore.install(ctx, kind, meta, script, url = url, subscription = subscription, batch = true)
         batch.ids.add(id)
         if (existed) batch.updated++ else batch.added++
     }

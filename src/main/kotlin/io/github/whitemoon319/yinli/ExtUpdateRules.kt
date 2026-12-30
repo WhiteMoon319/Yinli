@@ -28,6 +28,20 @@ internal sealed class ExtUpdateResolution {
 }
 
 internal object ExtUpdateRules {
+    // A single script import explicitly replaces its previous origin. A batch must
+    // never claim an existing local script or one belonging to another manifest.
+    fun canImportBatch(previous: ExtSource?, manifest: String, url: String): Boolean =
+        previous == null || if (manifest.isNotBlank()) previous.subscription == manifest
+        else previous.subscription.isBlank() && url.isNotBlank() && previous.url == url
+
+    fun stillCurrent(expected: ExtSource, current: ExtSource): Boolean =
+        expected.id == current.id && expected.kind == current.kind &&
+            expected.url == current.url && expected.subscription == current.subscription &&
+            expected.updatedAt == current.updatedAt && expected.installedAt == current.installedAt
+
+    fun withOrigin(source: ExtSource, url: String, manifest: String): ExtSource =
+        source.copy(url = safeUrl(url), subscription = safeUrl(manifest), checkedAt = 0L)
+
     fun resolve(
         all: List<ExtSource>,
         manifestUrl: String,

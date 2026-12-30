@@ -59,7 +59,7 @@ internal object ExtStore {
         val wanted = sources.map { it.fileName }.toSet()
         for (s in sources) {
             val target = file(ctx, s)
-            if (target.isFile && target.length().toInt() == s.size && s.updatedAt > 0 && target.lastModified() / 1000L >= s.updatedAt / 1000L) continue
+            if (target.isFile && target.length().toInt() == s.size && s.updatedAt > 0 && target.lastModified() == s.updatedAt) continue
             val result = runCatching {
                 ctx.contentResolver.call(configUri, "extScript", s.id, Bundle())?.getByteArray("script")
             }.getOrNull()
@@ -75,18 +75,21 @@ internal object ExtStore {
     /** App process: pull a script from imported bytes or URL and persist metadata. */
     fun install(
         ctx: Context, kind: ExtKind, meta: ExtMeta, script: String,
-        url: String = "", subscription: String = "", allowReplace: Boolean = true,
+        url: String = "", subscription: String = "", allowReplace: Boolean = true, batch: Boolean = false,
     ): ExtSource = synchronized(lock) {
         require(script.isNotEmpty() && script.toByteArray().size <= ExtKeys.MAX_SCRIPT_BYTES) { "脚本过大" }
         val id = extSourceId(kind, meta.name, meta.author)
-        val previous = sources(ctx).firstOrNull { it.id == id }
-        // Subscription additions pass false: an existing local/other-subscription
-        // source with the same id stays untouched. Manual imports keep the old
-        // replace-by-reimport behavior (the default).
-        if (previous != null && !allowReplace) {
-            check(false) { "音源 ID 已被「${previous.name.take(40)}」占用，未覆盖" }
+        val list = sources(ctx).toMutableList()
+        val index = list.indexOfFirst { it.id == id }
+        val previous = list.getOrNull(index)
+        if (previous == null) {
+            check(list.size < ExtKeys.MAX_SOURCES) { "最多添加 ${ExtKeys.MAX_SOURCES} 个音源" }
+        } else {
+            check(allowReplace && (!batch || ExtUpdateRules.canImportBatch(previous, safeUrl(subscription), safeUrl(url)))) {
+                "音源 ID 已被「${previous.name.take(40)}」占用，未覆盖"
+            }
         }
-        val now = System.currentTimeMillis()
+        val now = maxOf(System.currentTimeMillis(), (previous?.updatedAt ?: 0L) + 1)
         val source = ExtSource(
             id = id, name = meta.name.trim().take(80), kind = kind,
             version = meta.version.trim().take(40), author = meta.author.trim().take(80),
@@ -95,19 +98,12 @@ internal object ExtStore {
             updatedAt = now, installedAt = previous?.installedAt ?: now,
             platforms = meta.platforms.distinct().take(12), qualities = meta.qualities.distinct().take(12),
             actions = meta.actions.distinct().take(12), userVariables = meta.userVariables.take(8192), error = "",
-            url = safeUrl(url).ifBlank { previous?.url.orEmpty() },
-            subscription = safeUrl(subscription).ifBlank { previous?.subscription.orEmpty() },
-            checkedAt = previous?.checkedAt ?: 0L,
         )
-        write(ctx, source, script)
-        val list = sources(ctx).toMutableList()
-        val index = list.indexOfFirst { it.id == id }
-        if (index >= 0) list[index] = source else {
-            check(list.size < ExtKeys.MAX_SOURCES) { "最多添加 ${ExtKeys.MAX_SOURCES} 个音源" }
-            list.add(source)
-        }
+        val imported = ExtUpdateRules.withOrigin(source, url, subscription)
+        write(ctx, imported, script)
+        if (index >= 0) list[index] = imported else list.add(imported)
         save(ctx, list)
-        source
+        imported
     }
 
     /**
@@ -115,13 +111,14 @@ internal object ExtStore {
      * enabled flag, position and update URLs. Used by manual/automatic updates so
      * queue tickets and the user's priority order survive a script refresh.
      */
-    fun update(ctx: Context, id: String, kind: ExtKind, meta: ExtMeta, script: String): ExtSource? = synchronized(lock) {
+    fun update(ctx: Context, expected: ExtSource, kind: ExtKind, meta: ExtMeta, script: String): ExtSource? = synchronized(lock) {
         require(script.isNotEmpty() && script.toByteArray().size <= ExtKeys.MAX_SCRIPT_BYTES) { "脚本过大" }
         val list = sources(ctx).toMutableList()
-        val index = list.indexOfFirst { it.id == id }
+        val index = list.indexOfFirst { it.id == expected.id }
         if (index < 0) return null
         val previous = list[index]
-        val now = System.currentTimeMillis()
+        if (!ExtUpdateRules.stillCurrent(expected, previous)) return null
+        val now = maxOf(System.currentTimeMillis(), previous.updatedAt + 1)
         val source = previous.copy(
             name = meta.name.trim().take(80).ifBlank { previous.name },
             version = meta.version.trim().take(40), author = meta.author.trim().take(80),

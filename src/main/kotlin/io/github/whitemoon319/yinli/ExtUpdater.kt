@@ -351,7 +351,7 @@ internal object ExtUpdater {
                     out.add(Result(target.id, target.name, Status.UP_TO_DATE, "已是最新版本${versionSuffix(meta.version)}"))
                     continue
                 }
-                val attempt = runCatching { ExtStore.update(app, target.id, kind, meta, script) }
+                val attempt = runCatching { ExtStore.update(app, target, kind, meta, script) }
                 val updated = attempt.getOrNull()
                 if (updated == null) {
                     val reason = attempt.exceptionOrNull()?.let { ExtImport.explain(it) }?.take(80) ?: "无法更新音源脚本"
@@ -423,7 +423,7 @@ internal object ExtUpdater {
             runCatching { ExtStore.touch(app, source.id, now) }
             return Result(source.id, source.name, Status.UP_TO_DATE, "已是最新版本${versionSuffix(meta.version)}")
         }
-        val attempt = runCatching { ExtStore.update(app, source.id, kind, meta, script) }
+        val attempt = runCatching { ExtStore.update(app, source, kind, meta, script) }
         val updated = attempt.getOrNull()
         if (updated == null) {
             val reason = attempt.exceptionOrNull()?.let { ExtImport.explain(it) }?.take(80) ?: "无法更新音源脚本"
