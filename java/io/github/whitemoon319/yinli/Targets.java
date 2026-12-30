@@ -131,6 +131,7 @@ final class Targets {
         LABELS("rowTitle rowDetail"), HEADER("headerType headerField headerAdd"),
         FAVORITE("favoriteManager favoriteGet"), STREAM("fileFactory filePath"),
         STREAM_SUB("subFactory"), STREAM_INNER("innerFactory1 innerPath1 innerFactory2 innerPath2"),
+        EXT_FILE("extFileSource"), EXT_STREAM("extStreamSource extStreamArg"),
         SONG("localKey localCheck localPathSet id3Get titleSet durationSet"),
         FILE_CHECK("fileCheck"),
         ID3("albumSet artistSet"), LIST_ORDER("listType actualRows specialFirst specialSecond"),
@@ -146,6 +147,10 @@ final class Targets {
         for (String value:values) if (value==null || value.isEmpty() || value.length()>320 || !value.matches("[a-zA-Z0-9_$.]+")) return false;
         for(int i=0;i<values.length;i++) catalog.put(part.keys[i],values[i]);
         return true;
+    }
+    /** Drops an optional discovered group without invalidating the rest of the discovery result. */
+    void dropGroup(Part part) {
+        for (String key:part.keys) catalog.remove(key);
     }
     boolean searchReady(boolean modern) {
         return has(Part.LABELS) && (modern ? has(Part.MODERN) && has(Part.ROW_NEW)

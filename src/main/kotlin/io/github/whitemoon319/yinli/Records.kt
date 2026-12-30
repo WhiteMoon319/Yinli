@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.AtomicFile
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -26,7 +27,24 @@ internal fun keyFor(text: String): String = MessageDigest.getInstance("SHA-256")
 internal fun json(s: String?) = runCatching { JSONObject(s.orEmpty()) }.getOrElse { JSONObject() }
 internal fun JSONObject.txt(k: String, default: String = "") = optString(k, default).takeUnless { it == "null" } ?: default
 internal fun JSONObject.enabled(k: String) = optBoolean(k, k in defaultOn)
-private val defaultOn = setOf("directPlayer", "edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic", "trans", "roma")
+/** JSONArray/JSONObject equality is identity-based; compare recursively by value. */
+internal fun sameOption(a:Any?, b:Any?):Boolean {
+    val left=if (a===JSONObject.NULL) null else a
+    val right=if (b===JSONObject.NULL) null else b
+    fun integral(n:Number)=n is Byte || n is Short || n is Int || n is Long
+    return when {
+        left===right -> true
+        left==null || right==null -> false
+        left is Number && right is Number ->
+            if (integral(left) && integral(right)) left.toLong()==right.toLong() else left.toDouble()==right.toDouble()
+        left is JSONArray && right is JSONArray ->
+            left.length()==right.length() && (0 until left.length()).all { sameOption(left.opt(it),right.opt(it)) }
+        left is JSONObject && right is JSONObject ->
+            left.length()==right.length() && left.keys().asSequence().all { right.has(it) && sameOption(left.opt(it),right.opt(it)) }
+        else -> left==right
+    }
+}
+private val defaultOn = setOf("directPlayer", "edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic", "trans", "roma", "extAutoUpdate")
 // Keep opaque RGB separate from the user's existing material opacity setting.
 internal fun normalizeGlassColor(text: String): String? {
     val hex = text.trim().removePrefix("#")
@@ -90,7 +108,7 @@ internal object SongOverrides {
 
     fun onlyDisplayChanged(old:JSONObject, next:JSONObject):Boolean =
         (old.keys().asSequence()+next.keys().asSequence()).all { name ->
-            old.opt(name)==next.opt(name) || name.substringBefore('.') in fields && validKey.matches(name.substringAfter('.'))
+            sameOption(old.opt(name),next.opt(name)) || name.substringBefore('.') in fields && validKey.matches(name.substringAfter('.'))
         }
 }
 
@@ -110,7 +128,37 @@ class SettingsProvider : ContentProvider() {
         val pref = ctx.prefs()
         val reply = Bundle()
         when (method) {
-            "options" -> reply.putString("data", pref.getString("options", "{}"))
+            "options" -> {
+                reply.putString("data", pref.getString("options", "{}"))
+            }
+            // Extension source scripts stay out of options; QQ Music pulls them by id.
+            "extScript" -> {
+                reply.putAll(extScriptPayload(ctx, arg))
+            }
+            // QQ 音乐主进程每次冷启动调用一次；自动更新在音璃应用进程后台执行。
+            "extHostStart" -> { ExtUpdater.autoOnHostStart(ctx, arg); return reply }
+            // QQ 内只允许逐源启停；导入、删除与排序仍由音璃应用完成。
+            "extToggle" -> {
+                val id=arg ?: return reply
+                val input=extras ?: return reply
+                if(!validExtId(id) || !input.containsKey("enabled")) return reply
+                val enabled=input.getBoolean("enabled",false)
+                val copy=ctx.options()
+                val array=copy.optJSONArray(ExtKeys.SOURCES) ?: return reply
+                var found=false
+                for(i in 0 until array.length()) {
+                    val item=array.optJSONObject(i) ?: continue
+                    if(item.optString("id")!=id) continue
+                    item.put("enabled",enabled);found=true;break
+                }
+                if(!found) return reply
+                copy.put(ExtKeys.SOURCES,array)
+                copy.put(ExtKeys.REV,copy.optLong(ExtKeys.REV)+1)
+                val text=copy.toString()
+                if(text.toByteArray().size>250000) return reply
+                ctx.commitOptions(copy)
+                reply.putBoolean("saved",true);reply.putString("data",text)
+            }
             // Only the transient status enum for a pending UI request. Never persist it.
             "accountIndicator" -> AccountIndicator.receive(arg,extras?.getString("state"))
             "panelOption" -> {

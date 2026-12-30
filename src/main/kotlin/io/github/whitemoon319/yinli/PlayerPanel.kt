@@ -82,6 +82,14 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private val info = LinearLayout(act).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,dp(4),0) }
     private val title = label("",24,255,true)
     private val artist = label("",16,184)
+    // "换源" chip beside the song title: opens the extension-source picker (ui owns ExtPicker).
+    private val sourceChip = label("换源",12,220,true).apply {
+        contentDescription="更换音源"; gravity=Gravity.CENTER
+        setPadding(dp(9),dp(3),dp(9),dp(3))
+        maxWidth=dp(150)
+        background=glass(99,0x2effffff,0x46ffffff)
+    }
+    private val titleRow=LinearLayout(act).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
     private val hint = label("",12,165)
     private val leading = label("00:00",12,185)
     private val trailing = label("00:00",12,185)
@@ -222,6 +230,20 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         text = s; textSize = size.toFloat(); setTextColor(alpha(Color.WHITE,a)); setSingleLine(true); ellipsize=TextUtils.TruncateAt.END
         typeface = Typeface.create(Typeface.DEFAULT, if (heavy) 650 else 450,false); includeFontPadding=false
     }
+    private fun fitTitle() {
+        val main=titleRow.width
+        if (main<=0) return
+        val padding=titleRow.paddingLeft+titleRow.paddingRight
+        val available=if (sourceChip.visibility==View.VISIBLE) {
+            val spec=View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED)
+            sourceChip.measure(spec,spec)
+            main-padding-sourceChip.measuredWidth-dp(8)
+        } else main-padding
+        if (available>0 && title.maxWidth!=available) {
+            title.maxWidth=available
+            title.requestLayout()
+        }
+    }
     private fun LinearLayout.item(v:View, w:Int, h:Int, weight:Float=0f) = addView(v,LinearLayout.LayoutParams(w,h,weight))
     private fun glass(radius:Int, fill:Int, edge:Int):GradientDrawable = GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(fill,alpha(fill,(Color.alpha(fill)*.55f).toInt()))).apply {
         cornerRadius=dp(radius).toFloat(); setStroke(maxOf(1,dp(1)/2),edge)
@@ -294,7 +316,24 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         stage.addView(label("♫",72,120,true).apply { gravity=Gravity.CENTER },0,LayoutParams(-1,-1))
         body.item(lyricPane,-1,0,1f)
         body.item(details,-1,dp(103)); details.item(info,0,-1,1f)
-        info.item(title,-1,-2);artist.setPadding(0,dp(6),0,0);info.item(artist,-1,-2)
+        // 换源 button sits right after the song title with an 8dp gap. The title is
+        // wrap_content (not weighted) so the chip hugs the visible title text instead of
+        // being pushed to the far right; a layout-time maxWidth still lets long titles
+        // ellipsize so the chip always stays on screen.
+        titleRow.item(title,-2,-2)
+        titleRow.addView(sourceChip,LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart=dp(8)
+        })
+        titleRow.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> fitTitle() }
+        sourceChip.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> fitTitle() }
+        info.item(titleRow,-1,-2)
+        artist.setPadding(0,dp(6),0,0)
+        info.item(artist,-1,-2)
+        artist.setOnLongClickListener {
+            if (Yinli.enabled(ExtKeys.ON) && song.title.isNotBlank()) ExtPicker.open(act,song)
+            true
+        }
+        sourceChip.setOnClickListener { if (Yinli.enabled(ExtKeys.ON) && song.title.isNotBlank()) ExtPicker.open(act,song) }
         hint.setPadding(0,dp(6),0,0);info.item(hint,-1,-2)
         info.setOnLongClickListener { action { editSong() };true }
         if ("收藏" in selectedActions) { details.item(favorite,dp(51),dp(56));favorite.setOnClickListener { invoke("收藏") } }
@@ -330,6 +369,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             override fun onDoubleTap(e:MotionEvent):Boolean {
                 if (options.enabled("doubleLike") && Yinli.streamTrack(song.key)) { favoriteStream(true);return true }
                 if (ServiceProbe.isTrack(song) || CatalogPlayer.isCurrent(song)) return true
+                if (options.enabled("doubleLike") && Yinli.extStream(song.key)) { toast("扩展音源曲目不修改 QQ 收藏");return true }
                 if (options.enabled("doubleLike")) {
                     val key=song.key
                     val epoch=uiSession
@@ -494,6 +534,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             if (options.enabled("timer")) add("定时关闭")
             if ("队列" in selectedActions) add("完整队列")
             if (track.title.isNotBlank()) add("复制歌曲信息")
+            // Own tickets (NetEase or extension) may be re-sourced again; keep the entry available.
+            if (track.title.isNotBlank() && Yinli.enabled(ExtKeys.ON)) add("更换音源…")
             add("QQ 音乐更多操作")
         }
         menu(track.title.ifBlank { "更多操作" },optionsList) { i ->
@@ -502,6 +544,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                 "单曲限次" -> showRepeatSettings()
                 "定时关闭" -> timer()
                 "完整队列" -> fullQueue()
+                "更换音源…" -> if (track.key==Yinli.track.key && track.key==song.key) ExtPicker.open(act,track)
                 "复制歌曲信息" -> {
                     val text=listOf(song.title,song.artist,song.album).filter { it.isNotBlank() }.joinToString(" · ")
                     act.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("歌曲信息",text))
@@ -529,6 +572,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     }
     private fun invoke(name:String) = action {
         if(name=="收藏" && Yinli.streamTrack(song.key)) { favoriteStream(false);return@action }
+        if (name=="收藏" && Yinli.extStream(song.key)) { toast("扩展音源曲目不修改 QQ 收藏");return@action }
         if (name=="收藏" && CatalogPlayer.isCurrent(song)) { toast("外部来源歌曲不修改 QQ 收藏");return@action }
         if (name=="收藏" && ServiceProbe.isTrack(song)) { toast("测试曲不支持收藏");return@action }
         if (name=="队列") { if (native!=null) nativeCommand(name) else queue();return@action }
@@ -825,6 +869,22 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         }
         title.text=song.title.ifBlank { "正在播放" }
         artist.text=song.artist
+        val extOn=Yinli.enabled(ExtKeys.ON)
+        if (extOn) {
+            val sourceLabel=song.sourceName.ifBlank { "换源" }
+            if (sourceChip.text.toString()!=sourceLabel) {
+                sourceChip.text=sourceLabel
+                sourceChip.contentDescription=if (song.sourceName.isNotBlank()) "当前音源：${song.sourceName}，点按更换音源" else "更换音源"
+            }
+        } else if (sourceChip.text.toString()!="换源") {
+            sourceChip.text="换源"
+            sourceChip.contentDescription="更换音源"
+        }
+        val chipVisibility=if (extOn) View.VISIBLE else View.GONE
+        if (sourceChip.visibility!=chipVisibility) {
+            sourceChip.visibility=chipVisibility
+            fitTitle()
+        }
         miniTitle.text=title.text;miniArtist.text=artist.text
         mode.text=song.album.ifBlank { "正在播放" }
         hint.text=song.audio;hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(450))) GONE else VISIBLE

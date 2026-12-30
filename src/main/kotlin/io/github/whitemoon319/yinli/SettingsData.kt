@@ -47,6 +47,12 @@ internal fun SettingsActivity.sourceSettings() {
             }
         })
     }
+    group("扩展音源 · LX Music / MusicFree") {
+        val sources=settings.let { ExtStore.sources(applicationContext) }
+        row("扩展音源", ExtUi.summary(sources, settings.enabled(ExtKeys.ON), settings.enabled(ExtKeys.REPLACE)), action = {
+            open(SettingsPage.EXT)
+        })
+    }
     group("歌词") {
         toggle("local", "同名文件和内嵌歌词")
         toggle("network", "联网补全歌词", "缺词时会向所选来源发送歌名与歌手")

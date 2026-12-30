@@ -9,7 +9,7 @@ import kotlin.math.abs
 // Recording grouping adapted from Tingyu musicIdentity.ts, AGPL-3.0. See folia/NOTICE.txt.
 /** Only metadata crosses between catalogues. Selection, favourites and playback retain their provider. */
 internal data class CatalogSong(val id:String,val title:String,val artists:List<String>,val album:String,
-                                val ms:Long,val aliases:List<String> = emptyList())
+                                val ms:Long,val aliases:List<String> = emptyList(),val ext:ExtCandidate? = null)
 internal data class SearchSlot(val alternative:CatalogSong?,val following:List<CatalogSong>)
 internal object CatalogSearch {
     const val OPT="neteaseInSearch"

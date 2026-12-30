@@ -369,9 +369,9 @@ internal class LyricsCanvas @JvmOverloads constructor(ctx:Context,private val se
         paint.letterSpacing=if (poster) .035f else 0f
         rows=LyricProjection.rows(original).mapIndexed { index,line ->
             val text=line.text.orEmpty().trimEnd()
-            val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,width-dp(28)).setAlignment(alignment(index)).setIncludePad(false).setLineSpacing(dp(4).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,width-dp(28)).setAlignment(alignment(index)).setIncludePad(false).setLineSpacing(dp(4).toFloat(),1f).setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE).build()
             val secondary=subText(line)
-            val sub=if (secondary.isEmpty()) null else StaticLayout.Builder.obtain(secondary,0,secondary.length,paintSub,width-dp(28)).setAlignment(alignment(index)).setIncludePad(false).setLineSpacing(dp(3).toFloat(),1f).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            val sub=if (secondary.isEmpty()) null else StaticLayout.Builder.obtain(secondary,0,secondary.length,paintSub,width-dp(28)).setAlignment(alignment(index)).setIncludePad(false).setLineSpacing(dp(3).toFloat(),1f).setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE).build()
             val total=layout.height+(sub?.let { subGap+it.height } ?: 0)
             var at=0
             val tokens=line.words.orEmpty()

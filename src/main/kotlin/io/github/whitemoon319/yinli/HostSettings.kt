@@ -30,13 +30,16 @@ internal object HostOptions {
     val lists=mapOf("homeSections" to HomeSource.sections,"homeShortcuts" to HomeSource.shortcuts,"actions" to listOf("循环","收藏","上一首","播放","下一首","队列","更多"))
     // Whitelist lightweight updates. A mixed import or any unknown field follows the full path.
     enum class Refresh { SOURCE, APPEARANCE, FULL }
-    private val sourceKeys=setOf(CatalogSearch.OPT,CatalogPlayer.ALLOW,"cloudQuality")
+    // 扩展音源元数据变化只更新配置（SOURCE），不重建播放器界面。
+    private val sourceKeys=setOf(CatalogSearch.OPT,CatalogPlayer.ALLOW,"cloudQuality",
+        ExtKeys.ON,ExtKeys.REPLACE,ExtKeys.QUALITY,ExtKeys.SOURCES,ExtKeys.REV,
+        ExtKeys.AUTO_UPDATE,ExtKeys.UPDATE_AT)
     private val appearanceKeys=flags.filterKeys { it in setOf(SettingsPage.GESTURES,SettingsPage.NAV,SettingsPage.GLASS) }
         .values.flatMap { it.keys }.toSet() - "dynamic" + setOf("lyricSize","lyricGap","stageBackground","stageTone","lyricStyle","glow","spring","trans","roma","actions","playerOrientation","breathing")
     fun refresh(before:JSONObject,after:JSONObject):Refresh {
         var result:Refresh?=null
         for(k in before.keys().asSequence()+after.keys().asSequence()) {
-            if(before.opt(k)==after.opt(k)) continue
+            if(sameOption(before.opt(k),after.opt(k))) continue
             val kind=when(k) {
                 in sourceKeys -> Refresh.SOURCE
                 in appearanceKeys -> Refresh.APPEARANCE
@@ -49,6 +52,7 @@ internal object HostOptions {
     }
     fun value(key:String,raw:String):Any? {
         if(raw.length>160) return null
+        if(key==ExtKeys.ON || key==ExtKeys.REPLACE) return raw.toBooleanStrictOrNull()
         if(flags.values.any { key in it }) return raw.toBooleanStrictOrNull()
         lists[key]?.let { choices ->
             val parts=raw.split(',')
@@ -64,6 +68,7 @@ internal object HostOptions {
             "stageTone" -> raw.takeIf { it in FoliaInput.tones }
             "lyricStyle" -> raw.takeIf { it==LyricStyle.from(it).id }
             "cloudQuality" -> raw.takeIf { it in quality }
+            ExtKeys.QUALITY -> raw.takeIf { id -> ExtQuality.entries.any { it.id == id } }
             else -> null
         }
     }
@@ -110,6 +115,7 @@ internal object HostSettings {
         private var page=SettingsPage.ROOT
         private var savedY=0
         private var rootY=0
+        private var sourceY=0
         private var status:CloudSession.Status?=null
         private var accountHint:TextView?=null
         private val callback=OnBackInvokedCallback { ui.goBack() }
@@ -227,6 +233,35 @@ internal object HostSettings {
                 ui.button("校验并导入",false) { job(StagePack.State.IMPORTING) }
             }
         }
+        private fun extHint():String {
+            val list=ExtStore.sources(host,data)
+            return ExtUi.summary(list,data.enabled(ExtKeys.ON),data.enabled(ExtKeys.REPLACE))
+        }
+        private fun extPage()=HostExtSettings.Page(host,ui,data,::toast,
+            { key,value,update -> save(key,value,update) },
+            { title -> sub(title) },
+            { id,enabled -> toggleSource(id,enabled) },
+            { render(SettingsPage.EXT,ui.scroll.scrollY) },
+            { route -> launch(route) },
+            ::returnPage)
+        /** 仅允许逐源启停；元数据与脚本仍在音璃应用维护。 */
+        private fun toggleSource(id:String,enabled:Boolean) {
+            if(ui.busy || !active()) return
+            ui.busy=true
+            io.execute {
+                val out=runCatching { host.contentResolver.call(configUri,"extToggle",id,Bundle().apply { putBoolean("enabled",enabled) }) }.getOrNull()
+                val fresh=out?.getString("data")?.let { json(it) }
+                host.runOnUiThread {
+                    ui.busy=false
+                    if(!active()) return@runOnUiThread
+                    if(fresh!=null) data=fresh
+                    if(out?.getBoolean("saved")!=true) {
+                        toast("设置未保存，请检查音璃连接后重试")
+                        render(page,ui.scroll.scrollY)
+                    } else if(page==SettingsPage.EXT) render(SettingsPage.EXT,ui.scroll.scrollY)
+                }
+            }
+        }
         private fun toggle(k:String,label:String) {
             val hint=when(k) {
                 CatalogSearch.OPT -> "在单曲搜索结果中显示网易云版本"
@@ -258,7 +293,8 @@ internal object HostSettings {
             if(page==SettingsPage.ROOT) {
                 accountHint=ui.home(data,::close,{ rootY=ui.scroll.scrollY;render(it) },::launch)
             } else {
-                ui.begin(page.title,{ render(SettingsPage.ROOT,rootY) })
+                val parent=if(page==SettingsPage.EXT) SettingsPage.SOURCE else SettingsPage.ROOT
+                ui.begin(page.title,{ render(parent,if(parent==SettingsPage.SOURCE) sourceY else rootY) })
                 if(page==SettingsPage.SOURCE) {
                     accountHint=ui.banner("网易云音乐账号","正在读取登录状态…") {
                         savedY=ui.scroll.scrollY;accountHint=null
@@ -267,6 +303,10 @@ internal object HostSettings {
                     ui.section("搜索与播放")
                     toggle(CatalogSearch.OPT,"网易云单曲混排");toggle(CatalogPlayer.ALLOW,"QQ 内播放")
                     choose("cloudQuality","首选音质",HostOptions.quality,"high")
+                    ui.row("扩展音源",extHint()) {
+                        sourceY=ui.scroll.scrollY
+                        render(SettingsPage.EXT)
+                    }
                     ui.section("歌词与封面")
                 }
                 if(page==SettingsPage.LYRICS) {
@@ -295,10 +335,13 @@ internal object HostSettings {
                         choose("playerOrientation","播放页方向",HostOptions.orientation.withIndex().associate { it.index.toString() to it.value },"0")
                         order("actions","播放按钮")
                     }
+                    SettingsPage.EXT -> HostExtSettings.render(extPage())
                     else -> Unit
                 }
-                ui.section("音璃应用")
-                ui.row("更多${page.title}选项",icon="out") { launch(page) }
+                if(page!=SettingsPage.EXT) {
+                    ui.section("音璃应用")
+                    ui.row("更多${page.title}选项",icon="out") { launch(page) }
+                }
             }
             updateAccount();ui.restore(y)
         }

@@ -7,6 +7,9 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 
 import java.io.File;
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * 运行时自动发现（带缓存）：QQ 音乐升级后首次启动时扫描 APK 里的 dex，
@@ -17,7 +20,7 @@ final class QqDiscovery {
 
     static final String TARGET_PACKAGE = "com.tencent.qqmusic";
     /** 发现算法版本：逻辑有变时 +1，强制丢弃旧缓存。 */
-    private static final int ALGO_VERSION = 14;
+    private static final int ALGO_VERSION = 15;
 
     private static volatile Targets sTargets;
 
@@ -98,7 +101,56 @@ final class QqDiscovery {
                 return false;
             }
         }
+        // Optional extension data sources must never fail the whole discovery;
+        // a missing/ambiguous lookup simply keeps QQ's original playback path.
+        if (t.has(Targets.Part.EXT_FILE)) {
+            try {
+                Class<?> source=Class.forName("com.tencent.qqmusic.mediaplayer.upstream.IDataSource",false,cl);
+                Class<?> file=Class.forName(t.catalog("extFileSource"),false,cl);
+                if(!source.isAssignableFrom(file)
+                        || !file.getName().startsWith("com.tencent.qqmusic.mediaplayer.upstream.")
+                        || !runCatchingConstructor(file,String.class)) throw new IllegalStateException("shape");
+            } catch (Throwable e) {
+                Utils.logW("discovery extension file source dropped: "+e);
+                t.dropGroup(Targets.Part.EXT_FILE);
+            }
+        }
+        if (t.has(Targets.Part.EXT_STREAM)) {
+            try {
+                Class<?> source=Class.forName("com.tencent.qqmusic.mediaplayer.upstream.IDataSource",false,cl);
+                Class<?> stream=Class.forName(t.catalog("extStreamSource"),false,cl);
+                Class<?> argument=Class.forName(t.catalog("extStreamArg"),false,cl);
+                if(!source.isAssignableFrom(stream)
+                        || !stream.getName().startsWith("com.tencent.qqmusic.mediaplayer.upstream.")
+                        || !argument.isInterface()
+                        || !argument.getName().startsWith("com.tencent.qqmusic.mediaplayer.upstream.")
+                        || streamCreateCount(argument)!=1
+                        || !runCatchingConstructor(stream,argument)) throw new IllegalStateException("shape");
+            } catch (Throwable e) {
+                Utils.logW("discovery extension stream source dropped: "+e);
+                t.dropGroup(Targets.Part.EXT_STREAM);
+            }
+        }
         return true;
+    }
+
+    private static boolean runCatchingConstructor(Class<?> type, Class<?> argument) {
+        try {
+            type.getConstructor(argument);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static int streamCreateCount(Class<?> argument) {
+        int count=0;
+        for (Method method:argument.getMethods()) {
+            if (method.getParameterCount()==0 && Modifier.isPublic(method.getModifiers())
+                    && !Modifier.isStatic(method.getModifiers())
+                    && InputStream.class.isAssignableFrom(method.getReturnType())) count++;
+        }
+        return count;
     }
 
     private static long cacheKey(PackageInfo pi) {

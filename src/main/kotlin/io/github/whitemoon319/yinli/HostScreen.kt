@@ -35,7 +35,7 @@ internal class HostScreen(ctx:Context):FrameLayout(ctx) {
         text=s;textSize=size.toFloat();setTextColor(color);gravity=Gravity.CENTER_VERTICAL
         typeface=Typeface.create(Typeface.DEFAULT,weight,false);includeFontPadding=false
         setLineSpacing(dp(2).toFloat(),1f);setTextIsSelectable(false)
-        if(resources.configuration.fontScale>1.2f) breakStrategy=android.text.Layout.BREAK_STRATEGY_BALANCED
+        if(resources.configuration.fontScale>1.2f) breakStrategy=android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
     }
     private fun fill(color:Int,r:Int)=GradientDrawable().apply { setColor(color);cornerRadius=dp(r).toFloat() }
     private fun touch(v:View,action:()->Unit) {

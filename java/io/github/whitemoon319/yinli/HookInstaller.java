@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 
+import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -52,14 +53,30 @@ final class HookInstaller {
             String pkg="com.tencent.qqmusic.mediaplayer.";
             Class<?> player=cl.loadClass(pkg+"CommonPlayer");
             Method factory=player.getMethod("setDataSource",cl.loadClass(pkg+"upstream.IDataSourceFactory"));
-            xp.hook(factory).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                Object replacement=null;
-                try { replacement=CloudStream.replaceLocal(Yinli.streamContext(),cl,chain.getArg(0)); }
-                catch(Throwable t) { Utils.logW("catalog factory unavailable "+t.getClass().getSimpleName()); }
-                // Proceed exactly once, preserving the player's own preparation and error handling.
-                if(replacement==null) return chain.proceed();
-                Object result=chain.proceed(new Object[]{replacement});
-                Utils.log("catalog native stream attached");
+            // PASSTHROUGH: a host exception must reach the caller. PROTECTIVE
+            // would swallow it and retry the original method, double-calling it.
+            xp.hook(factory).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(chain->{
+                Object input=chain.getArg(0);
+                if(CloudStream.isOverrideFactory(input)) return chain.proceed();
+                android.content.Context ctx=Yinli.streamContext();
+                ExtAttachRules.Selection selection=ExtAttachRules.original();
+                try {
+                    if(ctx!=null) selection=ExtOverride.prepare(ctx,cl,CloudStream.INSTANCE.localPath(input),chain.getThisObject());
+                } catch(Throwable t) { Utils.logW("ext override stream "+t.getClass().getSimpleName()); }
+                if(!selection.isOverride()) {
+                    try {
+                        Object replacement=CloudStream.replaceLocal(ctx,cl,input);
+                        if(replacement!=null) selection=ExtAttachRules.catalog(replacement);
+                    } catch(Throwable t) { Utils.logW("catalog factory unavailable "+t.getClass().getSimpleName()); }
+                }
+                // Proceed exactly once. ExtAttachRules acknowledges only after a
+                // normal return; a host exception propagates without a retry.
+                ExtAttachRules.Selection selected=selection;
+                Object result=ExtAttachRules.run(selected, (has,replacement) ->
+                        has?chain.proceed(new Object[]{replacement}):chain.proceed(),
+                        b -> ExtOverride.markApplied(ctx,b));
+                if(selected.isOverride()) Utils.log("ext override data source attached");
+                else if(selected.replacement!=null) Utils.log("catalog native stream attached");
                 return result;
             });
             for(Method method:player.getDeclaredMethods()) {
@@ -69,17 +86,50 @@ final class HookInstaller {
                 boolean track=args.length==1 && args[0].getName().equals(pkg+"audioplaylist.TrackInfo");
                 boolean uri=args.length>=2 && args[0]==android.content.Context.class && args[1]==android.net.Uri.class;
                 if(!path && !track && !uri) continue;
-                xp.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                xp.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(chain->{
+                    final Object self=chain.getThisObject();
+                    final android.content.Context ctx=Yinli.streamContext();
+                    Object arg=null;
+                    String raw="";
+                    ExtAttachRules.Selection selection=ExtAttachRules.original();
                     try {
-                        Object arg=chain.getArg(uri?1:0);
+                        arg=chain.getArg(uri?1:0);
                         if(track && arg!=null) arg=arg.getClass().getMethod("e").invoke(arg);
-                        String raw=String.valueOf(arg);
-                        if(raw.contains("/yinli-library/ne-stream-") && CloudStream.bind(Yinli.streamContext(),cl,chain.getThisObject(),raw)) return null;
-                    } catch(Throwable ignored) { Utils.logW("catalog stream unavailable"); }
+                        raw=String.valueOf(arg);
+                        if(ctx!=null) selection=ExtOverride.prepare(ctx,cl,raw,self);
+                    } catch(Throwable overrideError) { Utils.logW("ext override stream "+overrideError.getClass().getSimpleName()); }
+                    if(selection.isOverride()) {
+                        ExtAttachRules.run(selection, (has,replacement) -> bindHostFactory(self,cl,pkg,replacement),
+                                b -> ExtOverride.markApplied(ctx,b));
+                        Utils.log("ext override data source attached");
+                        return null;
+                    }
+                    if(CloudStream.handles(raw)) {
+                        try {
+                            if(CloudStream.bind(ctx,cl,self,raw)) return null;
+                        } catch(Throwable t) {
+                            if(t instanceof java.lang.reflect.InvocationTargetException) {
+                                // attach already called the host; never retry it here
+                                Throwable cause=t.getCause();
+                                throw cause==null?t:cause;
+                            }
+                            Utils.logW("catalog stream unavailable");
+                        }
+                    }
                     return chain.proceed();
                 });
             }
         } catch(Throwable ignored) { Utils.logW("catalog stream hook unavailable"); }
+    }
+
+    private static Object bindHostFactory(Object player,ClassLoader cl,String pkg,Object factory) throws Throwable {
+        try {
+            return player.getClass().getMethod("setDataSource",cl.loadClass(pkg+"upstream.IDataSourceFactory"))
+                    .invoke(player,factory);
+        } catch(java.lang.reflect.InvocationTargetException e) {
+            Throwable cause=e.getCause();
+            throw cause==null?e:cause;
+        }
     }
 
     private static void hookFileCheck(XposedModule xp,ClassLoader cl,Targets t) {
@@ -94,8 +144,8 @@ final class HookInstaller {
                     Object self=chain.getThisObject();
                     String path=self==null?null:Songs.path(self);
                     android.content.Context ctx=Yinli.streamContext();
-                    if(ctx!=null && path!=null && path.contains("/yinli-library/ne-stream-")) {
-                        java.io.File f=CloudStream.INSTANCE.marker(ctx.getCacheDir(),path);
+                    if(ctx!=null && CloudStream.handles(path)) {
+                        java.io.File f=CloudStream.INSTANCE.markerAny(ctx.getCacheDir(),path);
                         if(f!=null && f.isFile() && f.length()>0) {
                             Utils.log("catalog ticket accepted by song file check");
                             return Boolean.TRUE;

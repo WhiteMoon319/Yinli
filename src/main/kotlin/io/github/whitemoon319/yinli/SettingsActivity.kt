@@ -31,7 +31,11 @@ class SettingsActivity : ComponentActivity() {
     internal fun open(destination:SettingsPage) {
         navigation++
         overlay=null
-        parentPage=if (destination==SettingsPage.HOME && page==SettingsPage.NAV) page else SettingsPage.ROOT
+        parentPage=when {
+            destination==SettingsPage.HOME && page==SettingsPage.NAV -> page
+            destination==SettingsPage.EXT && page==SettingsPage.SOURCE -> page
+            else -> SettingsPage.ROOT
+        }
         page=destination
         if(visible && page==SettingsPage.SOURCE) AccountIndicator.request(this) else AccountIndicator.stop()
         requestSong()
