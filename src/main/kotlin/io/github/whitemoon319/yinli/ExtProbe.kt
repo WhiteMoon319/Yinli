@@ -83,7 +83,7 @@ internal object ExtProbe {
                     total = payload.contentLength().takeIf { it >= 0L } ?: -1L
                 }
                 if (total >= 0L && total !in MIN_SIZE..MAX_SIZE) return reject("size")
-                if (!ranged && total > MAX_UNRANGED) return reject("no-range")
+                if (tooLargeForUnranged(total, ranged)) return reject("no-range")
                 prefix = readPrefix(payload, MAX_PREFIX)
             }
             // Some CDNs answer `Content-Range: bytes 0-2047/*`; a one-byte request may reveal the size.
@@ -94,13 +94,16 @@ internal object ExtProbe {
                     if (response.code == 206) {
                         total = CONTENT_RANGE.matchEntire(response.header("Content-Range").orEmpty().trim())
                             ?.groupValues?.get(3)?.toLongOrNull() ?: -1L
+                        ranged = true
                     } else if (response.code == 200) {
                         total = response.body?.contentLength()?.takeIf { it >= 0L } ?: -1L
                     }
                 }
             }
-            // A chunked 200 has no length; HEAD is cheap and often knows it.
-            if (total < 0L && !ranged && System.nanoTime() < deadline - 800_000_000L) {
+            // A chunked 200 or a `Content-Range: .../*` response has no length;
+            // HEAD is cheap and often knows it. The no-Range cap is applied
+            // again below once the real size is known.
+            if (total < 0L && System.nanoTime() < deadline - 800_000_000L) {
                 val left = ((deadline - System.nanoTime()) / 1_000_000L).coerceIn(300L, budget + 1000L)
                 val head = Request.Builder().url(url).head()
                 for ((name, value) in safeHeaders(resolved.headers)) head.addHeader(name, value)
@@ -116,6 +119,10 @@ internal object ExtProbe {
             return reject("runtime=${e.javaClass.simpleName}")
         }
         if (total !in MIN_SIZE..MAX_SIZE) return reject("size")
+        // A chunked 200 may only reveal its size through HEAD. Apply the
+        // no-Range cap again after that fallback so a large non-Range server
+        // cannot bypass the limit from the first response.
+        if (tooLargeForUnranged(total, ranged)) return reject("no-range")
         if (prefix.isEmpty()) return reject("empty")
         val sniffed = sniffFormat(prefix, prefix.size)
         if (sniffed == null && looksLikeDocument(prefix)) return reject("document")
@@ -188,6 +195,10 @@ internal object ExtProbe {
         "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
         else -> null
     }
+
+    /** A non-Range response larger than [MAX_UNRANGED] is unsafe for block reads. */
+    internal fun tooLargeForUnranged(total: Long, ranged: Boolean): Boolean =
+        !ranged && total > MAX_UNRANGED
 
     private fun extensionFormat(url: HttpUrl): String? {
         val name = url.pathSegments.lastOrNull() ?: return null
