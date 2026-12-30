@@ -1,0 +1,26 @@
+{
+  "name": "yinli-ext-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Build and test tooling for Yinli's bundled extension-source runtime (QuickJS harness + LX search SDK).",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:libs": "node build.mjs --libs",
+    "build:lx": "node build.mjs --lx",
+    "test": "node test-harness.mjs"
+  },
+  "dependencies": {
+    "big-integer": "1.6.52",
+    "buffer": "6.0.3",
+    "cheerio": "1.0.0-rc.12",
+    "crypto-js": "4.2.0",
+    "dayjs": "1.11.13",
+    "he": "1.2.0",
+    "pako": "2.1.0",
+    "qs": "6.14.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

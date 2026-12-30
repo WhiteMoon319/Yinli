@@ -13,6 +13,12 @@
 -dontwarn android.os.ServiceManager
 -keep class com.hchen.superlyricapi.** { *; }
 
+# QuickJS wrapper: JNI looks these classes/methods up by name, and our JS bridge
+# lambdas implement JSCallFunction. Keep the wrapper and bridge classes intact.
+-keep class com.whl.quickjs.wrapper.** { *; }
+-keep class com.whl.quickjs.android.** { *; }
+-dontwarn com.whl.quickjs.**
+
 # Keep line numbers in crash reports; mapping.txt is retained alongside the build.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

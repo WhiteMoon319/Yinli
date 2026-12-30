@@ -30,6 +30,8 @@ android {
         manifest.srcFile("AndroidManifest.xml")
         java.srcDirs("java")
         res.srcDirs("res")
+        // LX Music / MusicFree runtime harness and bundled libraries.
+        assets.srcDirs("assets")
     }
     buildTypes {
         release {
@@ -64,6 +66,8 @@ configurations.all {
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0") { isTransitive = false }
     implementation("com.squareup.okio:okio-jvm:3.6.0") { isTransitive = false }
+    // LX Music / MusicFree plugins are modern JavaScript (async/await, promises).
+    implementation("wang.harlon.quickjs:wrapper-android:3.2.3")
     compileOnly("androidx.activity:activity:1.12.4") { isTransitive = false }
     implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4") { isTransitive = false }
     compileOnly("top.yukonga.miuix.kmp:miuix-core-android:0.9.4") { isTransitive = false }
@@ -76,6 +80,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains:annotations:23.0.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // Keep the attribution and licenses accessible offline without embedding the stage or its source archive.

@@ -30,3 +30,7 @@ libs/kotlin-stdlib-*.jar
 # Pinned Folia inputs restored from upstream.json
 /folia/vendor/
 /folia/tools/__pycache__/
+
+# Extension runtime build dependencies
+/tools/ext-runtime/node_modules/
+
