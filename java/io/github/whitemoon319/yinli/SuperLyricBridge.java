@@ -157,10 +157,13 @@ final class SuperLyricBridge {
                 StringBuilder text = new StringBuilder();
                 int pos = 0;
                 int len = rest.length();
+                java.util.regex.Matcher markers = FakeQrc.YRC_WORD.matcher(rest);
+                int marker = markers.find() ? markers.start() : len;
                 while (pos < len) {
-                    if (rest.charAt(pos) == '(') {
+                    if (pos == marker) {
                         int close = rest.indexOf(')', pos);
                         if (close < 0) break;
+                        marker = markers.find() ? markers.start() : len;
                         String inner = rest.substring(pos + 1, close);
                         int c1 = inner.indexOf(',');
                         if (c1 <= 0) { pos = close + 1; continue; }
@@ -174,15 +177,13 @@ final class SuperLyricBridge {
                             pos = close + 1;
                             continue;
                         }
-                        int next = rest.indexOf('(', close + 1);
-                        if (next < 0) next = len;
+                        int next = marker;
                         String wtext = rest.substring(close + 1, next);
                         words.add(new Word(wtext, ws, ws + Math.max(0, wd)));
                         text.append(wtext);
                         pos = next;
                     } else {
-                        int next = rest.indexOf('(', pos);
-                        if (next < 0) next = len;
+                        int next = marker;
                         text.append(rest, pos, next);
                         pos = next;
                     }

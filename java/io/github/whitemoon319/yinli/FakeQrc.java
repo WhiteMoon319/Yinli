@@ -20,6 +20,9 @@ import java.util.regex.Pattern;
  */
 final class FakeQrc {
 
+    // Only numeric YRC markers split words. Parenthesized text belongs to the lyric.
+    static final Pattern YRC_WORD = Pattern.compile("\\(\\s*[+-]?\\d+\\s*,\\s*[+-]?\\d+\\s*(?:,[^()]*+)?\\)");
+
     private static final Pattern TIME_TAG =
             Pattern.compile("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?]");
     private static final Pattern OFFSET_TAG =
@@ -66,7 +69,11 @@ final class FakeQrc {
         final long start;
         final String text;
 
-        Raw(long start, String text) {
+        // Absolute word stamps refer to the first occurrence of a repeated line.
+        final long wordOffset;
+
+        Raw(long start, String text, long wordOffset) {
+            this.wordOffset = wordOffset;
             this.start = start;
             this.text = text;
         }
@@ -102,7 +109,7 @@ final class FakeQrc {
             // A repeated timestamp expands the same text into multiple word timelines.
             expanded += (long) times.size() * text.length();
             if (expanded > 420_000 || raws.size() + times.size() > 6000) return new ArrayList<>();
-            for (Long ts : times) raws.add(new Raw(ts + offset, text));
+            for (Long ts : times) raws.add(new Raw(ts + offset, text, offset + ts - times.get(0)));
         }
 
         raws.sort(Comparator.comparingLong(r -> r.start));
@@ -434,7 +441,7 @@ final class FakeQrc {
         return 0.08;
     }
 
-    private static Long parseTime(Matcher m) {
+    static Long parseTime(Matcher m) {
         try {
             long min = Long.parseLong(m.group(1));
             long sec = Long.parseLong(m.group(2));

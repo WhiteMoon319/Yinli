@@ -153,9 +153,9 @@ final class LyricInjector {
 
             // 1) 本地来源（.lrc / 内嵌歌词）——同步读取，不联网
             NeteaseClient.Result manual = Yinli.manual(song);
-            String local = manual != null ? manual.lrc : LyricResolver.localOnly(song);
+            NeteaseClient.Result local = manual != null ? manual : LyricResolver.localOnly(song);
             if (local != null) {
-                Object k = manual != null ? parseNetease(manual, song) : parseLineLyric(local, song);
+                Object k = parseResult(local, song, manual != null ? "手动指定" : "本地");
                 if (k != null && inject(loader, k)) return true;
                 return false;
             }
@@ -211,10 +211,10 @@ final class LyricInjector {
             Object song = taskSong(task);
             if (song == null) return null;
             NeteaseClient.Result manual = Yinli.manual(song);
-            String local = manual != null ? manual.lrc : LyricResolver.localOnly(song);
+            NeteaseClient.Result local = manual != null ? manual : LyricResolver.localOnly(song);
             if (local == null) return null;
             Utils.log("helper.c.b local lyric override: " + Songs.title(song));
-            return manual != null ? parseNetease(manual, song) : parseLineLyric(local, song);
+            return parseResult(local, song, manual != null ? "手动指定" : "本地");
         } catch (Throwable t) {
             Utils.logE("localKForTask error", t);
             return null;
@@ -251,12 +251,16 @@ final class LyricInjector {
 
     /** 网易云结果 → k：优先逐字 yrc（转 QRC 明文），没有 yrc 时行级 LRC 走假逐字。 */
     static Object parseNetease(NeteaseClient.Result res, Object song) {
+        return parseResult(res, song, "联网匹配");
+    }
+
+    private static Object parseResult(NeteaseClient.Result res, Object song, String source) {
         if (res == null) return null;
-        res = Yinli.adjusted(res, song, "联网匹配");
+        res = Yinli.adjusted(res, song, source);
         if (Yinli.enabled("word") && res.yrc != null && mHelperG != null) {
             Object qrcK = parseYrcAsQrc(res.yrc);
             if (qrcK != null) {
-                Utils.log("netease yrc parsed as QRC (逐字): " + Songs.title(song));
+                Utils.log(source + " yrc parsed as QRC (逐字): " + Songs.title(song));
                 return qrcK;
             }
         }
@@ -301,11 +305,6 @@ final class LyricInjector {
             }
         } catch (Throwable t) { Utils.logW("native lyric capture " + t); }
         return orig;
-    }
-
-    static Object parseLineLyric(String lrc, Object song) {
-        if (lrc == null) return null;
-        return parseTimedLine(Yinli.adjusted(new NeteaseClient.Result(lrc,null,null),song,"本地").lrc, song);
     }
 
     static Object parseTimedLine(String lrc, Object song) {
@@ -354,10 +353,13 @@ final class LyricInjector {
                 StringBuilder prefix = new StringBuilder();
                 int pos = 0;
                 int len = rest.length();
+                java.util.regex.Matcher markers = FakeQrc.YRC_WORD.matcher(rest);
+                int marker = markers.find() ? markers.start() : len;
                 while (pos < len) {
-                    if (rest.charAt(pos) == '(') {
+                    if (pos == marker) {
                         int close = rest.indexOf(')', pos);
                         if (close < 0) break;
+                        marker = markers.find() ? markers.start() : len;
                         String inner = rest.substring(pos + 1, close); // a,b[,flag]
                         int c1 = inner.indexOf(',');
                         if (c1 <= 0) {
@@ -374,8 +376,7 @@ final class LyricInjector {
                             pos = close + 1;
                             continue;
                         }
-                        int next = rest.indexOf('(', close + 1);
-                        if (next < 0) next = len;
+                        int next = marker;
                         String text = rest.substring(close + 1, next);
                         if (prefix.length() > 0) {
                             out.append(prefix);
@@ -387,8 +388,7 @@ final class LyricInjector {
                         }
                         pos = next;
                     } else {
-                        int next = rest.indexOf('(', pos);
-                        if (next < 0) next = len;
+                        int next = marker;
                         prefix.append(rest, pos, next);
                         pos = next;
                     }
@@ -510,9 +510,9 @@ final class LyricInjector {
 
             // 1) 本地来源
             NeteaseClient.Result manual = Yinli.manual(song);
-            String local = manual != null ? manual.lrc : LyricResolver.localOnly(song);
+            NeteaseClient.Result local = manual != null ? manual : LyricResolver.localOnly(song);
             if (local != null) {
-                Object k = manual != null ? parseNetease(manual, song) : parseLineLyric(local, song);
+                Object k = parseResult(local, song, manual != null ? "手动指定" : "本地");
                 if (k != null) {
                     applyCloudLyric(loader, song, k, "cloud-local");
                     return true;

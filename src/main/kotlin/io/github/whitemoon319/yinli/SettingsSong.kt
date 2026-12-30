@@ -40,7 +40,9 @@ internal fun SettingsActivity.importBytes(id: String, bytes: ByteArray, duration
 internal fun SettingsActivity.importText(id: String, text: String, duration: Long) {
     require(text.length in 5..420000) { "歌词文本为空或过大" }
     val isYrc = Regex("(?m)^\\[\\d+,\\d+]").containsMatchIn(text)
-    importDoc(id, if (isYrc) text else "", if (isYrc) "" else text, duration)
+    if (isYrc) return importDoc(id, text, "", duration)
+    val parsed = EnhancedLrc.parse(text, duration)
+    importDoc(id, parsed.yrc.orEmpty(), parsed.lrc, duration)
 }
 internal fun SettingsActivity.importDoc(id: String, yrc: String, lrc: String, duration: Long) {
     val doc = JSONObject().put("source", "手动导入").put("cover", "").put("yrc", yrc).put("lrc", lrc)
