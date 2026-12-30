@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.ByteArrayOutputStream
 
-/** Register the five document contracts in a stable order across recreation. */
+/** Register the six document contracts in a stable order across recreation. */
 internal class SettingsDocuments(private val host:SettingsActivity) {
     private var coverId = ""
     private var importId = ""
@@ -95,5 +95,10 @@ internal class SettingsDocuments(private val host:SettingsActivity) {
                 importBytes(id, bytes, duration)
             }
         }
+    }
+    // 扩展音源导入（第六个 contract，保持注册顺序稳定）。失败与超限由 ExtImport 给出简短原因。
+    fun pickExt() { extOpen.launch(arrayOf("*/*")) }
+    private val extOpen = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) host.importExtFile(uri)
     }
 }

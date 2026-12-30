@@ -84,6 +84,7 @@ internal fun SettingsActivity.SettingsScreen() {
                         SettingsPage.LYRICS -> lyricsSettings()
                         SettingsPage.GESTURES -> gesturesSettings()
                         SettingsPage.SOURCE -> sourceSettings()
+                        SettingsPage.EXT -> extSettings()
                         SettingsPage.BACKUP -> backupSettings()
                         SettingsPage.DIAGNOSTICS -> diagnosticSettings(main,status)
                     }

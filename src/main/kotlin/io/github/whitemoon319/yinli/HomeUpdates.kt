@@ -8,7 +8,7 @@ import org.json.JSONObject
 /** Only changes to this desktop's display options may bypass a full host reconfiguration. */
 internal fun homeOptionsOnly(before:JSONObject,after:JSONObject):Boolean {
     val keys=setOf("homePanel","homeSections","homeShortcuts","homeSongCount","homeShelfCount")
-    val changed=(before.keys().asSequence()+after.keys().asSequence()).filter { before.opt(it)!=after.opt(it) }.toSet()
+    val changed=(before.keys().asSequence()+after.keys().asSequence()).filter { !sameOption(before.opt(it),after.opt(it)) }.toSet()
     return changed.isNotEmpty() && keys.containsAll(changed)
 }
 

@@ -17,6 +17,8 @@ internal object Backup {
     private const val MAX_FILES = 2048
     private const val OPTIONS = "options.json"
     private val path = Regex("(manual|cover)/[0-9a-f]{40}")
+    // Extension source metadata references scripts that are not part of a backup.
+    private val excluded = setOf(ExtKeys.SOURCES, ExtKeys.REV)
     private fun limit(name: String) = when {
         name == OPTIONS -> 250_000
         name.startsWith("manual/") -> 420_000
@@ -25,6 +27,7 @@ internal object Backup {
 
     private fun records(options: JSONObject): Set<String> = buildSet {
         for (key in options.keys()) {
+            if (key in excluded) continue
             require(options.get(key).let { it is String || it is Number || it is Boolean }) { "配置值无效" }
             if (key.startsWith("cover.") || key.startsWith("manual.")) {
                 val name = key.replaceFirst('.', '/')
@@ -36,7 +39,9 @@ internal object Backup {
     }
 
     fun export(root: File, options: JSONObject, open: () -> OutputStream) {
-        val names = records(options)
+        val exported = JSONObject(options.toString())
+        for (key in excluded) exported.remove(key)
+        val names = records(exported)
         val archive = File.createTempFile("export-", ".zip", root)
         try {
             ZipOutputStream(archive.outputStream().buffered()).use { zip ->
@@ -49,7 +54,7 @@ internal object Backup {
                     zip.closeEntry()
                     require(archive.length() <= ARCHIVE) { "备份超过 24 MB" }
                 }
-                put(OPTIONS, options.toString().toByteArray())
+                put(OPTIONS, exported.toString().toByteArray())
                 for (name in names) put(name, File(root, name).inputStream().use { it.readLimited(limit(name)) })
             }
             require(archive.length() <= ARCHIVE) { "备份超过 24 MB" }
@@ -108,7 +113,7 @@ internal object Backup {
             val names = records(restored)
             require(seen.containsAll(names)) { "备份缺少绑定的歌词或封面" }
             val merged = JSONObject(current.toString())
-            for (key in restored.keys()) if (key != "clear" && key != "retry") merged.put(key, restored.get(key))
+            for (key in restored.keys()) if (key != "clear" && key != "retry" && key !in excluded) merged.put(key, restored.get(key))
             // Force both host processes to refresh their copies even for a restored old revision.
             val now = System.currentTimeMillis()
             for (name in names) {

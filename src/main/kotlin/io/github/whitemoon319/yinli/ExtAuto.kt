@@ -296,6 +296,9 @@ internal object ExtAuto {
                 probed = true
                 GlassLog.i("ext auto sample state=$state from=$from pos=$pos elapsed=$elapsed playing=$sawPlaying paused=$sawPaused")
             }
+            // The user is choosing a source manually; do not race the picker or consume
+            // this track's single automatic attempt while the panel is open.
+            if (ExtPicker.isOpen()) return
             if (attempted) return
             val reason = decision(sample) ?: return
             if (now - lastTriggerAt < MIN_GAP_MS) return
@@ -332,7 +335,7 @@ internal object ExtAuto {
     private fun current(key: String): Boolean {
         val same = synchronized(stateLock) { this.key == key && !sawPaused && !interrupted }
         return same && auto && !stopped && !Yinli.stopped &&
-            Yinli.enabled(ExtKeys.ON) && Yinli.enabled(ExtKeys.REPLACE)
+            Yinli.enabled(ExtKeys.ON) && Yinli.enabled(ExtKeys.REPLACE) && !ExtPicker.isOpen()
     }
 
     private fun runAuto(
@@ -366,6 +369,7 @@ internal object ExtAuto {
         when (val played = ExtPlayer.play(ctx, candidate, quality, valid, { message -> if (valid()) toast(message) })) {
             is ExtPlayer.Result.Playing -> {
                 GlassLog.i("ext auto result=playing source=${candidate.sourceId} ms=${SystemClock.elapsedRealtime() - started}")
+                main.post { runCatching { ExtPicker.dismissActive() } }
                 toast("已用「${played.sourceName.ifBlank { candidate.sourceName }}」替换播放", true)
             }
             is ExtPlayer.Result.Failed -> {
