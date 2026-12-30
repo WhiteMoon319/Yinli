@@ -18,7 +18,7 @@ const LIMITS = {
   'lxsearch.js': 300 * 1024,
 }
 
-const banner = '/*! Yinli extension runtime bundle. See tools/ext-runtime/THIRD_PARTY_NOTICES.md for licenses. */'
+const banner = '/*! Yinli extension runtime bundle. Third-party notices and full license texts: assets/legal/ext-runtime/ (source: tools/ext-runtime/licenses/). */'
 
 async function buildLibs() {
   const result = await build({

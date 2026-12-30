@@ -2,10 +2,15 @@
 
 This file lists third-party components used by the bundled extension runtime
 (`assets/ext/libs.js`, `assets/ext/lxsearch.js`) and the Android integration.
-The MIT/BSD/Apache texts remain available in the corresponding packages under
-`Yinli/tools/ext-runtime/node_modules/` and in the respective upstream
-repositories. The full npm dependency graph (with integrity hashes) is pinned
-in `package-lock.json`.
+Full copyright and license texts for every bundled npm package, including
+transitive dependencies, are collected in `licenses/npm-bundled-LICENSES.txt`
+(package/version/source manifest: `licenses/npm-bundled-manifest.txt`). The
+other license texts live in `licenses/`, `lx-sdk/LICENSE` and `lx-sdk/SOURCE.md`.
+Gradle's `extRuntimeNotices` task copies this notice and those files into the
+APK at `assets/legal/ext-runtime/`, so they are available offline without
+shipping `node_modules`. The full npm dependency graph (with integrity hashes)
+is pinned in `package-lock.json`; regenerate the collection after a dependency
+update with `npm ci --ignore-scripts && node collect-licenses.mjs`.
 
 ## Bundled into `assets/ext/libs.js` (npm, build-time deps only)
 
@@ -26,7 +31,9 @@ dom-serializer, cheerio-select, css-select, css-what, entities, nth-check,
 boolbase and tslib (MIT / BSD-2-Clause / ISC / 0BSD as declared by each
 package). Their LICENSE files are present in node_modules after `npm install`.
 `esbuild` (MIT) is a devDependency used only to produce the bundle; it is not
-shipped.
+shipped. The complete per-package texts for all bundled npm code are in
+`licenses/npm-bundled-LICENSES.txt`; `pako`'s Zlib portion and `boolbase`'s
+ISC text are included there explicitly.
 
 The small hand-written shims in `src/` (axios-compatible layer, Node-style
 crypto/url/querystring/zlib/string_decoder/process shims) are part of Yinli and
@@ -39,8 +46,10 @@ are provided under the project's own license.
   `84b463818107c13933505d937519f3554225f537`; see `lx-sdk/SOURCE.md` and
   `lx-sdk/LICENSE`. Adapted files are marked in SOURCE.md as required by
   Apache-2.0 §4(b).
-* `wy/crypto.js` derives from Binaryify/NeteaseCloudMusicApi (MIT) as
-  distributed inside the LX repository; attribution retained in the file.
+* `wy/crypto.js` derives from Binaryify/NeteaseCloudMusicApi (MIT,
+  Copyright (c) 2013-2021 Binaryify) as distributed inside the LX repository;
+  attribution retained in the file and the full MIT text is in
+  `licenses/NeteaseCloudMusicApi-MIT.txt`.
 
 ## Android runtime dependencies
 
@@ -52,9 +61,10 @@ are provided under the project's own license.
 | Okio | 3.6.0 | Apache-2.0 | OkHttp I/O (already a Yinli dependency) |
 
 The QuickJS wrapper AAR is licensed under Apache-2.0; the Apache-2.0 text is
-the same license text included at `lx-sdk/LICENSE`. QuickJS itself is MIT
-(upstream `quickjs` repository). No source from the QuickJS wrapper is vendored
-in this repository; it is consumed as a Gradle dependency and kept by the R8
+included at `licenses/LX-Music-Apache-2.0.txt` and `lx-sdk/LICENSE`. QuickJS
+itself is MIT (upstream `quickjs` repository); its text is in
+`licenses/QuickJS-MIT.txt`. No source from the QuickJS wrapper is vendored in
+this repository; it is consumed as a Gradle dependency and kept by the R8
 rules added to `proguard-rules.pro`.
 
 ## Not included

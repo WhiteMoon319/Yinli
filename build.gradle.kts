@@ -89,4 +89,11 @@ val stageNotices by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/stageNotices/legal"))
 }
 android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/stageNotices").get().asFile)
-tasks.named("preBuild") { dependsOn(stageNotices) }
+val extRuntimeNotices by tasks.registering(Sync::class) {
+    from("tools/ext-runtime") {
+        include("THIRD_PARTY_NOTICES.md", "licenses/**", "lx-sdk/LICENSE", "lx-sdk/SOURCE.md")
+    }
+    into(layout.buildDirectory.dir("generated/extNotices/legal/ext-runtime"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/extNotices").get().asFile)
+tasks.named("preBuild") { dependsOn(stageNotices, extRuntimeNotices) }

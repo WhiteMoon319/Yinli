@@ -8,6 +8,7 @@
     "build": "node build.mjs",
     "build:libs": "node build.mjs --libs",
     "build:lx": "node build.mjs --lx",
+    "licenses": "node collect-licenses.mjs",
     "test": "node test-harness.mjs"
   },
   "dependencies": {
