@@ -29,11 +29,12 @@ bash tools/release.sh --resume
 
 ## 在 GitHub Actions 中运行
 
-打开 **Actions → Yinli release → Run workflow**，选择 `main`。预演可以留空 `tag`。正式发布要先推送对应版本标签，并确保标签与远端 `main` 指向同一个提交。手动运行可用于重跑当前版，不能重写历史版本。
+打开 **Actions → Yinli release → Run workflow**，选择 `main`。预演与 `sign-only` 都不需要 `tag`。正式发布要先推送对应版本标签，并确保标签与远端 `main` 指向同一个提交。手动运行可用于重跑当前版，不能重写历史版本。
 
 | 模式 | 行为 |
 | --- | --- |
 | `preview` | 默认。运行测试、构建未签名 APK、打包源码与舞台、生成校验清单和发布说明。仅留存 Actions 产物，不改 Release |
+| `sign-only` | 使用 `release` 环境的正式凭据签名并核对证书，保存 5 天有效的 `signed-preview-*` Actions 产物；不创建标签或 Release |
 | `both` | 通过签名校验后发布主仓和模块仓。需要正式签名凭据和模块仓写入权限 |
 | `main-only` | 只发主仓。仍需正式签名凭据 |
 

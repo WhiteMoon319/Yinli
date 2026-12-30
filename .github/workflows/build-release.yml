@@ -10,7 +10,7 @@ on:
         description: 预演不发布。正式发布请选择仓库并填写已存在的版本标签
         type: choice
         default: preview
-        options: [preview, both, main-only]
+        options: [preview, sign-only, both, main-only]
       tag:
         description: '正式发布填 v版本号，预演可留空'
         type: string
@@ -43,8 +43,8 @@ jobs:
           MODE: ${{ github.event_name == 'push' && (vars.YINLI_TAG_RELEASE || 'preview') || inputs.mode }}
         run: |
           set -euo pipefail
-          case "$MODE" in preview|both|main-only) ;; *) exit 1 ;; esac
-          if [[ "$MODE" != preview ]]; then
+          case "$MODE" in preview|sign-only|both|main-only) ;; *) exit 1 ;; esac
+          if [[ "$MODE" == both || "$MODE" == main-only ]]; then
             test "$GITHUB_REPOSITORY" = WhiteMoon319/Yinli
             test -n "$RELEASE_TAG"
             test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
@@ -101,7 +101,7 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.outputs.mode == 'both' || needs.build.outputs.mode == 'main-only'
+    if: needs.build.outputs.mode == 'both' || needs.build.outputs.mode == 'main-only' || needs.build.outputs.mode == 'sign-only'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -127,7 +127,19 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: bash tools/release/sign.sh
+      - name: 保存已签名验证包
+        if: needs.build.outputs.mode == 'sign-only'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-preview-${{ github.sha }}
+          path: |
+            build/distribution/Yinli-*.apk
+            build/distribution/SHA256SUMS.txt
+            build/distribution/release-notes.md
+          if-no-files-found: error
+          retention-days: 5
       - name: 上传草稿、核对摘要并发布
+        if: needs.build.outputs.mode == 'both' || needs.build.outputs.mode == 'main-only'
         env:
           GH_TOKEN: ${{ github.token }}
           MODULE_TOKEN: ${{ secrets.MODULE_TOKEN }}
