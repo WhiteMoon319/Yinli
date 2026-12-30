@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 
+import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -53,6 +54,20 @@ final class HookInstaller {
             Class<?> player=cl.loadClass(pkg+"CommonPlayer");
             Method factory=player.getMethod("setDataSource",cl.loadClass(pkg+"upstream.IDataSourceFactory"));
             xp.hook(factory).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                Object input=chain.getArg(0);
+                if(CloudStream.isOverrideFactory(input)) return chain.proceed();
+                try {
+                    android.content.Context ctx=Yinli.streamContext();
+                    ExtOverride.Binding binding=ExtOverride.match(ctx,cl,CloudStream.INSTANCE.localPath(input),chain.getThisObject());
+                    if(binding!=null) {
+                        Object override=CloudStream.overrideFactory(ctx,cl,binding);
+                        if(override!=null) {
+                            ExtOverride.markApplied(ctx,binding);
+                            Utils.log("ext override data source attached");
+                            return chain.proceed(new Object[]{override});
+                        }
+                    }
+                } catch(Throwable t) { Utils.logW("ext override stream "+t.getClass().getSimpleName()); }
                 Object replacement=null;
                 try { replacement=CloudStream.replaceLocal(Yinli.streamContext(),cl,chain.getArg(0)); }
                 catch(Throwable t) { Utils.logW("catalog factory unavailable "+t.getClass().getSimpleName()); }
@@ -74,7 +89,16 @@ final class HookInstaller {
                         Object arg=chain.getArg(uri?1:0);
                         if(track && arg!=null) arg=arg.getClass().getMethod("e").invoke(arg);
                         String raw=String.valueOf(arg);
-                        if(raw.contains("/yinli-library/ne-stream-") && CloudStream.bind(Yinli.streamContext(),cl,chain.getThisObject(),raw)) return null;
+                        try {
+                            android.content.Context ctx=Yinli.streamContext();
+                            ExtOverride.Binding binding=ExtOverride.match(ctx,cl,raw,chain.getThisObject());
+                            if(binding!=null && CloudStream.bindOverride(ctx,cl,chain.getThisObject(),binding)) {
+                                ExtOverride.markApplied(ctx,binding);
+                                Utils.log("ext override data source attached");
+                                return null;
+                            }
+                        } catch(Throwable overrideError) { Utils.logW("ext override stream "+overrideError.getClass().getSimpleName()); }
+                        if(CloudStream.handles(raw) && CloudStream.bind(Yinli.streamContext(),cl,chain.getThisObject(),raw)) return null;
                     } catch(Throwable ignored) { Utils.logW("catalog stream unavailable"); }
                     return chain.proceed();
                 });
@@ -94,8 +118,8 @@ final class HookInstaller {
                     Object self=chain.getThisObject();
                     String path=self==null?null:Songs.path(self);
                     android.content.Context ctx=Yinli.streamContext();
-                    if(ctx!=null && path!=null && path.contains("/yinli-library/ne-stream-")) {
-                        java.io.File f=CloudStream.INSTANCE.marker(ctx.getCacheDir(),path);
+                    if(ctx!=null && CloudStream.handles(path)) {
+                        java.io.File f=CloudStream.INSTANCE.markerAny(ctx.getCacheDir(),path);
                         if(f!=null && f.isFile() && f.length()>0) {
                             Utils.log("catalog ticket accepted by song file check");
                             return Boolean.TRUE;

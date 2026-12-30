@@ -28,7 +28,7 @@ internal data class Track(val key: String = "", val title: String = "", val arti
                           val duration: Long = 0, val audio: String = "", val cover: Bitmap? = null,
                           val accent: Int = 0xff36c69b.toInt(), val lines: List<Line> = emptyList(), val lyricsStatus: String = "正在读取歌词…",
                           val hostTitle: String = title, val hostArtist: String = artist,
-                          val artSource: ArtworkSource = ArtworkSource.SONG)
+                          val artSource: ArtworkSource = ArtworkSource.SONG, val sourceName: String = "")
 
 /** One instance per QQ Music process. The settings app owns edits, QQ Music owns its own cache. */
 internal object Yinli {
@@ -58,6 +58,24 @@ internal object Yinli {
     private val matching = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val checkCurrent = Runnable { async { songRef?.let { completeLyrics(it) } } }
     private var recentReport = ""
+    // Extension streams have no embedded artwork and QQ cannot look up a cover for the
+    // synthetic local track. Remember covers by title/artist so a manual or automatic
+    // source switch can keep showing the original QQ song's artwork.
+    private val inheritedCovers = object : LinkedHashMap<String, Bitmap>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > 4
+    }
+    private fun coverKey(title: String, artist: String) =
+        title.trim().lowercase(java.util.Locale.ROOT) + "\u0000" + artist.trim().lowercase(java.util.Locale.ROOT)
+    private fun rememberCover(title: String, artist: String, cover: Bitmap?) {
+        if (title.isBlank() || cover == null || cover.isRecycled || !cover.hasArtPixels()) return
+        synchronized(inheritedCovers) { inheritedCovers[coverKey(title, artist)] = cover }
+    }
+    private fun inheritedCover(title: String, artist: String): Bitmap? {
+        if (title.isBlank()) return null
+        return synchronized(inheritedCovers) {
+            inheritedCovers[coverKey(title, artist)]?.takeIf { !it.isRecycled && it.hasArtPixels() }
+        }
+    }
     private var reloadRetryDelay = 0L
     @Volatile private var targets: Targets? = null
     @JvmStatic fun targets(): Targets? = targets
@@ -68,7 +86,13 @@ internal object Yinli {
         val name = requireNotNull(t.likeInteractorMethod)
         type.getDeclaredConstructor().newInstance() to type.getDeclaredMethod(name,loader.loadClass(requireNotNull(t.songInfoClass))).apply { isAccessible=true }
     }
-    fun streamTrack(id:String)=id.isNotEmpty() && activeId==id && songRef?.let { Songs.path(it)?.contains("/yinli-library/ne-stream-") }==true
+    fun streamTrack(id:String)=id.isNotEmpty() && activeId==id && songRef?.let { ExtPaths.isNeStream(Songs.path(it)) }==true
+    fun extStream(id:String)=id.isNotEmpty() && activeId==id && songRef?.let { ExtPaths.isExtStream(Songs.path(it)) }==true
+    /** Reloads only the current track metadata after an in-place audio-source change. */
+    @JvmStatic fun refreshTrack() {
+        if (!primary || stopped) return
+        main.post { if (!stopped) songRef?.let { loadTrack(it, true) } }
+    }
     fun favoriteStream(id:String,shown:Boolean?,onlyAdd:Boolean,active:()->Boolean):CatalogFavorite.Result {
         val ctx=context ?: return CatalogFavorite.Result.STALE
         val ref=songRef ?: return CatalogFavorite.Result.STALE
@@ -79,6 +103,8 @@ internal object Yinli {
     fun wasLiked(id:String):Boolean? = runCatching {
         val song=songRef ?: return null
         if (id!=activeId || id.isEmpty() || identify(song)!=id) return null
+        // Extension streams are synthetic local entries and have no QQ/NetEase like record.
+        if (extStream(id)) return@runCatching false
         if(streamTrack(id)) return@runCatching CatalogFavorite.port(requireNotNull(context).classLoader,song).liked()
         if (targets?.likeInteractorClass==null || ServiceProbe.isTestSong(song) || CatalogPlayer.isCurrent(track) || CatalogPlayer.owned(Songs.path(song))) return null
         val (instance,method)=likeQuery
@@ -246,6 +272,7 @@ internal object Yinli {
             return
         }
         context = app
+        if (primary) runCatching { ExtOverride.reset(app) }.onFailure { GlassLog.w("ext override reset $it") }
         if (primary) runCatching { HostUi.register(app) }.onFailure { GlassLog.w("UI init $it") }
         async {
             version = runCatching { app.packageManager.getPackageInfo(QQ, 0).versionName }.getOrNull().orEmpty()
@@ -253,6 +280,24 @@ internal object Yinli {
             if (primary) runCatching { app.contentResolver.registerContentObserver(currentUri,true,songObserver) }
                 .onFailure { GlassLog.w("song observer $it") }
             reload()
+            // Each QQ Music main-process cold start asks the settings app to refresh
+            // URL/subscription sources once. The provider may still be starting after
+            // an install/force-stop, so retry briefly; it only enqueues work.
+            if (primary) {
+                val token = "pid:${android.os.Process.myPid()}:${System.currentTimeMillis()}"
+                var attempt = 0
+                val notify = object : Runnable {
+                    override fun run() {
+                        if (stopped) return
+                        val ok = runCatching {
+                            app.contentResolver.call(configUri, "extHostStart", token, Bundle())
+                        }.onFailure { if (attempt == 0) GlassLog.w("ext host start ${it.javaClass.simpleName}") }.isSuccess
+                        if (!ok && ++attempt < 5 && !stopped) main.postDelayed(this, 1200L)
+                    }
+                }
+                main.post(notify)
+            }
+            if (primary) runCatching { ExtAuto.start(app) }.onFailure { GlassLog.w("ext auto start ${it.javaClass.simpleName}") }
             if(primary) runCatching { CloudSession.restore(app) }
             if (primary) syncSong(true)
             repeatReport()
@@ -287,6 +332,7 @@ internal object Yinli {
                 // confirmed preferences, including an explicitly disabled network switch.
                 val mirror = c.getSharedPreferences(if (primary) "yinli_main" else "yinli_service", Context.MODE_PRIVATE)
                 config = json(mirror.getString("last",null))
+                syncExt(c,config)
                 ready=true;finishConfig()
                 if (primary) songRef?.let { loadTrack(it,true) }
             }
@@ -310,6 +356,7 @@ internal object Yinli {
         mirror.edit().putString("last",raw).apply()
         if(refreshMode!=HostOptions.Refresh.FULL) {
             config=newer
+            syncExt(c,newer)
             if(refreshMode==HostOptions.Refresh.SOURCE) {
                 if(primary) main.post {
                     if(!stopped) {
@@ -349,6 +396,7 @@ internal object Yinli {
             }.onFailure { GlassLog.w("$kind import failed ${it.javaClass.simpleName}") }
         }
         config = newer
+        syncExt(c,newer)
         if(primary && (!newer.enabled(CatalogPlayer.ALLOW) || !newer.enabled(CatalogSearch.OPT))) main.post { CloudLogin.cancel();CatalogPlayer.stop() }
         if (primary && old.enabled(CatalogSearch.OPT) && !newer.enabled(CatalogSearch.OPT)) main.post { CloudSearch.clear() }
         ready = true
@@ -379,6 +427,11 @@ internal object Yinli {
             }
         }
     }
+    /** Extension sources follow every config snapshot in every QQ process; the player process refreshes tickets. */
+    private fun syncExt(c:Context,config:JSONObject) {
+        runCatching { ExtCatalog.configure(c,config) }.onFailure { GlassLog.w("ext configure ${it.javaClass.simpleName}") }
+        if (primary) runCatching { ExtAuto.onConfig(config) }.onFailure { GlassLog.w("ext auto config ${it.javaClass.simpleName}") }
+    }
     fun configReady() = ready
     fun retry() { if (!stopped && !main.hasCallbacks(refresh)) main.postDelayed(refresh, 250) }
     @JvmStatic fun close() {
@@ -389,6 +442,8 @@ internal object Yinli {
         runCatching { context?.contentResolver?.unregisterContentObserver(observer) }
         if (primary) runCatching { context?.contentResolver?.unregisterContentObserver(songObserver) }
         if (primary) main.post { runCatching { CloudSearch.clear(true) };runCatching { HostSettings.close() };runCatching { HostUi.close() }; track = Track() }
+        runCatching { ExtAuto.stop() }.onFailure { GlassLog.w("ext stop ${it.javaClass.simpleName}") }
+        synchronized(inheritedCovers) { inheritedCovers.clear() }
         io.shutdownNow(); downloads.shutdownNow(); matches.shutdownNow()
     }
     fun identify(song: Any): String = keyFor(Songs.key(song) ?: "${Songs.title(song)}-${Songs.duration(song)}")
@@ -396,12 +451,14 @@ internal object Yinli {
         if (song == null || !primary || stopped) return
         val last = songRef
         songRef = song
+        context?.let { runCatching { ExtOverride.onSong(it, song) }.onFailure { error -> GlassLog.w("ext override song ${error.javaClass.simpleName}") } }
         if (last !== song || activeId.isBlank()) async {
             if (songRef === song) {
                 loadTrack(song, false)
                 main.postDelayed({ syncSong(false) },360L)
             }
         }
+        runCatching { ExtAuto.onSong(song) }.onFailure { GlassLog.w("ext auto song ${it.javaClass.simpleName}") }
     }
     private fun loadTrack(song: Any, force: Boolean, invalidateArt:Boolean=false) {
         val c = context ?: return
@@ -416,7 +473,15 @@ internal object Yinli {
         lastInfo = info.toString()
         report("song",lastInfo)
         val path=Songs.path(song)
-        val cloud=path?.contains("/yinli-library/ne-stream-")==true
+        val cloud=ExtPaths.isNeStream(path) || ExtPaths.isExtStream(path)
+        val extStream=ExtPaths.isExtStream(path)
+        val sourceName=when {
+            extStream -> path?.let { p ->
+                runCatching { ExtTicket.info(c, File(p))?.candidate?.sourceName }.getOrNull()
+            }.orEmpty().ifBlank { "扩展音源" }
+            cloud -> "网易云"
+            else -> runCatching { ExtOverride.activeSourceName(c, song) }.getOrDefault("")
+        }
         val file = path?.takeUnless { cloud }?.let { File(it) }?.takeIf { it.isFile }
         val audio = if (!enabled("audio")) "" else if(cloud) path.substringAfterLast('.').uppercase() else if(file!=null) audioInfo(file) else ""
         if (songRef !== song || stopped) return
@@ -426,7 +491,18 @@ internal object Yinli {
         }
         val art = (overrideFile(id) ?: c.record("art", id).takeIf { enabled("covers") && enabled("offline") && it.isFile })?.let { decode(it) }
             ?: if (file != null && enabled("covers")) CoverInjector.coverUrlFor(song)?.takeIf { it.startsWith("file://") }?.let { decode(File(it.removePrefix("file://"))) } else null
-        val raw = art?.takeIf { it.hasArtPixels() } ?: cachedArtwork(song,id)
+        val previous=track
+        val direct=art?.takeIf { it.hasArtPixels() } ?: cachedArtwork(song,id)
+        val inherited=if (direct==null && extStream) {
+            inheritedCover(info.txt("title"),info.txt("artist"))
+                ?: previous.cover?.takeIf {
+                    previous.hasArtwork &&
+                        coverKey(previous.title,previous.artist)==coverKey(info.txt("title"),info.txt("artist"))
+                }
+        } else null
+        val raw=direct ?: inherited
+        if (direct==null && inherited!=null) GlassLog.i("artwork inherited for extension stream")
+        if (raw!=null && !extStream) rememberCover(info.txt("title"),info.txt("artist"),raw)
         var doc = document(id)?.takeUnless { it.txt("source") == "本地" && !enabled("local") }
         if (!config.has("manual.$id") && enabled("local") && file != null) {
             LyricResolver.localOnly(song)?.let { text ->
@@ -445,6 +521,7 @@ internal object Yinli {
         val updated = Track(id, config.txt("title.$id", info.txt("title")), config.txt("artist.$id", info.txt("artist")),
             config.txt("album.$id", info.txt("album")), info.optLong("duration"), audio, raw,
             raw?.let(::color) ?: 0xff36c69b.toInt(), lines,state,info.txt("title"),info.txt("artist"))
+            .copy(sourceName = sourceName)
         main.post {
             if (!stopped && activeId == id) {
                 // A late image may have arrived after this store read started.
@@ -616,6 +693,9 @@ internal object Yinli {
         val accent=color(owned)
         main.post {
             if (wantsArt(id,source) && songRef===song && customArt(id)==custom && !owned.isRecycled) {
+                if (!ExtPaths.isExtStream(runCatching { Songs.path(song) }.getOrNull())) {
+                    rememberCover(track.title,track.artist,owned)
+                }
                 track=track.copy(cover=owned,accent=accent,artSource=source)
                 HostUi.trackChanged()
             }

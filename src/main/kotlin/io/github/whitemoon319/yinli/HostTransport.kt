@@ -99,9 +99,14 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
         // Local display overrides must not break the identity check against QQ's own metadata.
         val artist = m.getString(MediaMetadata.METADATA_KEY_ARTIST)
         val length = m.getLong(MediaMetadata.METADATA_KEY_DURATION)
+        // Extension/NetEase streams may replace the audio with a different length;
+        // QQ then reports the replacement's duration. Identity is already anchored
+        // by title/artist, so do not reject those sessions on duration.
+        val durationOk = length<=0 || song.duration<=0 || abs(length-song.duration)<=2000 ||
+            song.sourceName.isNotBlank()
         return !title.isNullOrBlank() && title.trim() == song.hostTitle.trim() &&
             (artist.isNullOrBlank() || song.hostArtist.isBlank() || artist.trim()==song.hostArtist.trim()) &&
-            (length<=0 || song.duration<=0 || abs(length-song.duration)<=2000)
+            durationOk
     }
     // A remembered playback flag cannot authorize a queue edit.
     fun pausedForProbe(song:Track):Boolean = runCatching {

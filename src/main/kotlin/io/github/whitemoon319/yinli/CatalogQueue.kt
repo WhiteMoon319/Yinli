@@ -141,7 +141,10 @@ internal object CatalogQueue {
         require(type.isInstance(api))
         return submit(Host(t,type,song,extra,requireNotNull(api),location,item,normal,mark),valid)
     }
-    fun localId(item:CatalogSong,path:String)=0x5100000000000L+keyFor("local:netease:${item.id}:$path").take(11).toLong(16)
+
+    // NetEase identities stay byte-identical; extension entries use their own namespace.
+    fun localId(item:CatalogSong,path:String)=0x5100000000000L+keyFor(
+        if(item.ext!=null) "local:ext:${item.ext.id}:$path" else "local:netease:${item.id}:$path").take(11).toLong(16)
     fun localSong(song:Class<*>,item:CatalogSong,path:String):Any {
         val id=localId(item,path)
         val obj=song.getConstructor(Long::class.javaPrimitiveType,Int::class.javaPrimitiveType).newInstance(id,0)
@@ -168,8 +171,8 @@ internal object CatalogQueue {
         private val byPos=type.getMethod("getNormalSongByPos",Int::class.javaPrimitiveType)
         private val local=song.getMethod(t.catalog("localCheck"))
         private val pathGetter=song.getMethod(t.songPathMethod)
-        private val marker=if(!content && path.contains("/yinli-library/ne-stream-")) {
-            File(path).parentFile?.parentFile?.let { CloudStream.marker(it,path) }
+        private val marker=if(!content && (path.contains("/yinli-library/ne-stream-") || path.contains("/yinli-library/ext-stream-"))) {
+            File(path).parentFile?.parentFile?.let { CloudStream.markerAny(it,path) }
         } else null
         private fun get(n:String?):Any {
             if(n==null) throw QueueIssue("api","QQ 队列接口尚未就绪")
@@ -184,7 +187,7 @@ internal object CatalogQueue {
             val f=runCatching { File(text.removePrefix("file://")).canonicalFile }.getOrNull() ?: return false
             if(f.name!=m.name) return false
             val root=m.parentFile?.parentFile ?: return false
-            return CloudStream.marker(root,f.path)==m
+            return CloudStream.markerAny(root,f.path)==m
         }
         private var marked=false
         private fun matched(obj:Any):Row {

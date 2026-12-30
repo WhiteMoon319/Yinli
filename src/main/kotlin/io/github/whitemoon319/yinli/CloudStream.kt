@@ -13,6 +13,110 @@ internal object CloudStream {
     private const val CACHE_LIMIT=512L*1024*1024
     private val cacheLock=Any()
     private var cachedBytes=-1L
+    private val overrideFactories=java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any,Boolean>())
+
+    @JvmStatic fun isOverrideFactory(value:Any?):Boolean = value!=null && overrideFactories.containsKey(value)
+
+    /** Whether this QQ build exposes the official local-file IDataSource used by in-place overrides. */
+    @JvmStatic fun localFileSourceAvailable(cl:ClassLoader):Boolean = runCatching {
+        val source=cl.loadClass(MP+"IDataSource")
+        val file=cl.loadClass(MP+"l")
+        source.isAssignableFrom(file) && runCatching { file.getConstructor(String::class.java) }.isSuccess
+    }.getOrDefault(false)
+
+    /** Whether this QQ build exposes the official InputStreamDataSource used by streaming overrides. */
+    @JvmStatic fun remoteSourceAvailable(cl:ClassLoader):Boolean = runCatching {
+        val source=cl.loadClass(MP+"IDataSource")
+        val p=cl.loadClass(MP+"p")
+        val a=cl.loadClass(MP+"p\$a")
+        val create=a.getMethod("create")
+        source.isAssignableFrom(p) &&
+            java.io.InputStream::class.java.isAssignableFrom(create.returnType) &&
+            runCatching { p.getConstructor(a) }.isSuccess &&
+            runCatching { cl.loadClass("com.tencent.qqmusic.mediaplayer.formatdetector.FormatDetector") }.isSuccess
+    }.getOrDefault(false)
+
+    /** Builds a decoder factory for an in-place override, tagged so nested setDataSource hooks do not replace it again. */
+    @JvmStatic fun overrideFactory(ctx:Context?,cl:ClassLoader,binding:ExtOverride.Binding?):Any? {
+        if(ctx==null || binding==null) return null
+        val factory=runCatching {
+            if(binding.stream) remoteFactory(ctx,cl,binding.ticket)
+            else {
+                val media=binding.media ?: return null
+                if(!ExtOverrideRules.isOwnedMedia(ExtOverrideRules.mediaDir(ctx.cacheDir),media)) {
+                    GlassLog.w("ext override media unavailable")
+                    return null
+                }
+                fileFactory(cl,media.absolutePath)
+            }
+        }
+            .onFailure { GlassLog.w("ext override factory ${it.javaClass.simpleName}") }.getOrNull() ?: return null
+        overrideFactories[factory]=true
+        return factory
+    }
+
+    /**
+     * Returns QQ's own FileDataSource for the downloaded extension audio. The native
+     * decoder therefore only ever calls back into QQ classes, never module bytecode.
+     */
+    private fun fileFactory(cl:ClassLoader,path:String):Any {
+        val factory=cl.loadClass(MP+"IDataSourceFactory")
+        val fileSource=cl.loadClass(MP+"l")
+        return Proxy.newProxyInstance(cl,arrayOf(factory)) { self,m,args ->
+            when(m.name) {
+                "hashCode" -> System.identityHashCode(self)
+                "equals" -> self===args?.getOrNull(0)
+                "toString" -> "YinliOverrideFile"
+                "createDataSource" -> fileSource.getConstructor(String::class.java).newInstance(path)
+                "createNativeDataSource" -> null
+                else -> throw UnsupportedOperationException(m.name)
+            }
+        }
+    }
+
+    /**
+     * Returns QQ's official InputStreamDataSource (`upstream.p`) for a streaming
+     * override. The native decoder calls QQ's class; only QQ's Java code calls our
+     * range-backed InputStream, so no module proxy is on the native JNI callback path.
+     */
+    private fun remoteFactory(ctx:Context,cl:ClassLoader,ticket:File):Any {
+        val factory=cl.loadClass(MP+"IDataSourceFactory")
+        return Proxy.newProxyInstance(cl,arrayOf(factory)) { self,m,args ->
+            when(m.name) {
+                "hashCode" -> System.identityHashCode(self)
+                "equals" -> self===args?.getOrNull(0)
+                "toString" -> "YinliOverrideStream"
+                "createDataSource" -> remoteSource(ctx,cl,ticket)
+                "createNativeDataSource" -> null
+                else -> throw UnsupportedOperationException(m.name)
+            }
+        }
+    }
+
+    private fun remoteSource(ctx:Context,cl:ClassLoader,ticket:File):Any {
+        val session=ExtRemoteSession(ctx,ticket)
+        val a=cl.loadClass(MP+"p\$a")
+        val aImpl=Proxy.newProxyInstance(cl,arrayOf(a)) { self,m,args ->
+            when(m.name) {
+                "hashCode" -> System.identityHashCode(self)
+                "equals" -> self===args?.getOrNull(0)
+                "toString" -> "YinliRemoteInputStream"
+                "create" -> session.open()
+                else -> throw UnsupportedOperationException(m.name)
+            }
+        }
+        return cl.loadClass(MP+"p").getConstructor(a).newInstance(aImpl)
+    }
+
+    /** Attaches an override factory when QQ calls a setDataSource overload that cannot take a factory directly. */
+    @JvmStatic fun bindOverride(ctx:Context?,cl:ClassLoader,player:Any?,binding:ExtOverride.Binding?):Boolean {
+        val factory=overrideFactory(ctx,cl,binding) ?: return false
+        return runCatching {
+            player!!.javaClass.getMethod("setDataSource",cl.loadClass(MP+"IDataSourceFactory")).invoke(player,factory)
+            true
+        }.getOrDefault(false)
+    }
+
     fun cacheDir(ctx:Context)=File(ctx.cacheDir,STREAM_CACHE)
     private fun block(ctx:Context,key:String,start:Long,size:Int)=File(File(cacheDir(ctx),key),"$start-$size.bin")
     fun cachedBlock(ctx:Context,key:String,start:Long,size:Int):ByteArray? {
@@ -176,8 +280,11 @@ internal object CloudStream {
         val exact=File(dir,f.name)
         return exact.takeIf { it.canonicalFile==it && it.isFile }
     }
+    // ne tickets keep their original validation; ext tickets are validated by ExtTicket.
+    fun markerAny(cache:File,raw:String):File? = marker(cache,raw) ?: ExtTicket.marker(cache,raw)
+    @JvmStatic fun handles(raw:String?):Boolean = ExtPaths.isNeStream(raw) || ExtPaths.isExtStream(raw)
     private fun stream(ctx:Context,cl:ClassLoader,raw:String):Any? {
-        if(!raw.contains("/yinli-library/ne-stream-")) return null
+        if(!ExtPaths.isNeStream(raw)) return null
         val f=marker(ctx.cacheDir,raw) ?: run { GlassLog.w("catalog marker unavailable");return null }
         return factory(cl,f.path) {
             if(!enabled()) { GlassLog.w("catalog stream options disabled");error("disabled") }
