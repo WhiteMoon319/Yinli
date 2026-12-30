@@ -3,9 +3,11 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import prepare
 import publish
+import prepare
 
 
 class ReleaseTests(unittest.TestCase):
@@ -24,6 +26,34 @@ class ReleaseTests(unittest.TestCase):
         for s in ('', '## 2.6.1\n\n## 2.6\nold', text + '\n## 2.6.1\nduplicate'):
             with self.assertRaises(ValueError):
                 prepare.section(s, '2.6.1')
+
+    def test_folia_release_cache_reuses_only_the_pinned_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkout = root/'repo'
+            out = root/'distribution'
+            (checkout/'src/main/kotlin/io/github/whitemoon319/yinli').mkdir(parents=True)
+            fake_sha = hashlib.sha256(b'archive').hexdigest()
+            (checkout/'src/main/kotlin/io/github/whitemoon319/yinli/FoliaPackSpec.kt').write_text(
+                'internal object FoliaPackSpec { const val NAME = "Yinli-Folia-'+fake_sha[:16]+'.zip"; '
+                'const val SIZE = 7L; const val SHA256 = "'+fake_sha+'" }')
+            (checkout/'src/main/kotlin/io/github/whitemoon319/yinli/StagePack.kt').write_text('internal const val stageTag = "v2.4"')
+            (checkout/'build/folia-release-cache').mkdir(parents=True)
+            cached = checkout/'build/folia-release-cache'/('Yinli-Folia-'+fake_sha[:16]+'.zip')
+            cached.write_bytes(b'archive')
+            with patch.object(prepare, 'ROOT', checkout), patch.object(prepare, 'OUT', out), \
+                 patch.object(prepare, 'KOTLIN', checkout/'src/main/kotlin/io/github/whitemoon319/yinli'), \
+                 patch.object(prepare, 'fetch', side_effect=AssertionError('cache should hit')):
+                result = prepare.folia()
+            self.assertEqual(b'archive', result.read_bytes())
+            cached.write_bytes(b'invalid')
+            result.write_bytes(b'invalid')
+            with patch.object(prepare, 'ROOT', checkout), patch.object(prepare, 'OUT', out), \
+                 patch.object(prepare, 'KOTLIN', checkout/'src/main/kotlin/io/github/whitemoon319/yinli'), \
+                 patch.object(prepare, 'fetch', side_effect=lambda tag, name, path: Path(path).write_bytes(b'archive')) as fetch:
+                prepare.folia()
+            self.assertEqual(1, fetch.call_count)
+            self.assertEqual(b'archive', cached.read_bytes())
 
     def test_monotonic(self):
         self.assertTrue(publish.newer('v2.10', 'v2.9', False))

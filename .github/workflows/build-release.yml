@@ -62,6 +62,14 @@ jobs:
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0' || "$sdkmanager" 'platforms;android-37' 'build-tools;36.0.0'
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: folia-cache
+        with:
+          path: |
+            folia/vendor
+            build/folia-source-cache.zip
+            build/folia-release-cache
+          key: ${{ runner.os }}-yinli-folia-${{ hashFiles('folia/upstream.json', 'src/main/kotlin/io/github/whitemoon319/yinli/FoliaPackSpec.kt') }}
       - name: 测试并构建，校验 Xposed 入口和 Folia 源码
         run: |
           python3 -B -m unittest discover -s tools/release -p 'test_*.py' -v
@@ -69,6 +77,15 @@ jobs:
           python3 tools/release/prepare.py --unsigned
           echo '构建通过。预演产物为未签名包，不能覆盖安装。' >> "$GITHUB_STEP_SUMMARY"
           cat build/distribution/release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: success() && steps.folia-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: |
+            folia/vendor
+            build/folia-source-cache.zip
+            build/folia-release-cache
+          key: ${{ steps.folia-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-${{ github.sha }}

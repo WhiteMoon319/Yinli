@@ -8,7 +8,8 @@
     <a href="https://github.com/Xposed-Modules-Repo/io.github.whitemoon319.yinli/releases/latest">LSPosed 模块仓</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="docs/usage.md">使用指南</a> ·
-    <a href="docs/releasing.md">发版指南</a>
+    <a href="docs/releasing.md">发版指南</a> ·
+    <a href="https://github.com/WhiteMoon319/Yinli/actions/workflows/build-release.yml">Actions 工作流</a>
   </p>
 </div>
 

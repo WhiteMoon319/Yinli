@@ -104,9 +104,18 @@ def folia():
     name, size, sha = stage_info()
     tag = one(r'stageTag = "(v[0-9.]+)"', (KOTLIN / 'StagePack.kt').read_text())
     dest = OUT / name
-    if not dest.is_file() or digest(dest) != sha:
-        fetch(tag, name, dest)
+    cached = ROOT / 'build/folia-release-cache' / name
+    for candidate in (cached, dest):
+        if candidate.is_file() and candidate.stat().st_size == size and digest(candidate) == sha:
+            if candidate != dest:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(candidate, dest)
+            return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fetch(tag, name, dest)
     require(dest.stat().st_size == size and digest(dest) == sha, 'Folia 舞台包校验失败')
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(dest, cached)
     return dest
 
 

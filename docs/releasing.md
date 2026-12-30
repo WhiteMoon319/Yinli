@@ -63,6 +63,7 @@ git push origin refs/tags/v2.6.1
 - 主仓标签为 `v<版本号>`，附件包含 `Yinli-<版本号>.apk`、对应的 `-source.zip`、`Yinli-Folia-<摘要>.zip`、`SHA256SUMS.txt`。应用的检查更新依赖这一 APK 文件名。
 - 模块仓标签为 `<版本码>-<版本号>`，指向其发布时的 `main`，附件只有同一份签名 APK。两仓发布说明使用同一正文和 APK 摘要。工作流不重写模块仓的 README 和作用域。
 - 源码包只纳入当前 Git 提交的文件及 `folia/upstream.json` 锁定的上游文件。缺失的上游文件优先从 2.6 配套源码中按 Git 对象 ID 校验和恢复。舞台包按 `StagePack.kt` 的 `stageTag` 获取，并与 `FoliaPackSpec.kt` 的名称、大小及 SHA-256 核对。`YINLI_FOLIA_DIR` 可指向存放舞台包和 `Yinli-2.6-source.zip` 的离线目录。
+- GitHub Actions 会按 `folia/upstream.json` 和 `FoliaPackSpec.kt` 的内容哈希缓存 Folia vendor、2.6 源码归档和舞台 ZIP。相同锁定内容可直接复用，内容更新时会重新获取，并继续按 blob、大小和 SHA-256 校验。Actions 缓存被平台淘汰后会重新下载。
 - 预演的 `unsigned-*` 产物仅供检查，不能直接安装。R8 的 `mapping.prt` 作为单独的 Actions 产物保存 30 天，发布时请归档需要长期保留的映射。
 - 双仓先检查标签与已有发布，再上传两个草稿并逐项核对 GitHub 返回的大小和 SHA-256。两份草稿都通过后依次公开。GitHub 无法跨仓原子发布，第二仓失败时，第一仓可能已经公开。
 - 本机请保留 `build/distribution/` 并使用 `--resume`。相同附件会跳过，缺少的会补传。若同名文件内容、提交或发布说明不同，流程会停止并保留已有附件。云端重新构建的字节可能不同，冲突时先核对原产物和草稿，勿强制改写已公开标签。
