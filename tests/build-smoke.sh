@@ -22,10 +22,10 @@ J=build/intermediates/javac/release/compileReleaseJavaWithJavac/classes
 OUT=$(mktemp -d build/lyrics-test-XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/$PKG"
-cp "$K/$PKG/"{CloudEapi,CloudApi,CloudStream,CloudLogin,CloudSession,CatalogFavorite,HostSettings,HostScreen,HostOptions,CatalogSearch,CatalogSong,CatalogQueue,CatalogPlayer,SearchAccess,SearchModel,SearchSlot,SearchLane,SearchRows,PlayerSheet,ServiceProbe,SettingsPage,YinliUi,HomeUpdates,ListeningSlot,HomeSource,HomePanel,HomeFeed,HomeRendering,PlayerBars,Frost,HostShell,ArtworkRing,PlayerArtworkKt,ArtworkSource,FavoriteState,ArtworkRetry,PlayerCoverFrame,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,LyricProjection,WordTimeline}*.class "$OUT/$PKG/"
+cp "$K/$PKG/"{EnhancedLrc,CloudEapi,CloudApi,CloudStream,CloudLogin,CloudSession,CatalogFavorite,HostSettings,HostScreen,HostOptions,CatalogSearch,CatalogSong,CatalogQueue,CatalogPlayer,SearchAccess,SearchModel,SearchSlot,SearchLane,SearchRows,PlayerSheet,ServiceProbe,SettingsPage,YinliUi,HomeUpdates,ListeningSlot,HomeSource,HomePanel,HomeFeed,HomeRendering,PlayerBars,Frost,HostShell,ArtworkRing,PlayerArtworkKt,ArtworkSource,FavoriteState,ArtworkRetry,PlayerCoverFrame,Backup,FloatingTransport,Glyph,FoliaInput,FoliaPane,FoliaStill,StageClient,FoliaPackSpec,StageArchive,StagePack,PlayerLayout,HostUiKt,HostViewsKt,PlayerControls,HostTransport,Track,LibraryKt,LyricFocus,LyricScene,LyricStyle,LyricsCanvas,Playback,RecordsKt,SongOverrides,Timing,LyricProjection,WordTimeline}*.class "$OUT/$PKG/"
 mkdir -p "$OUT/$PKG/glass"
 cp "$K/$PKG/glass/"{MinibarInk,HostNavigation,MinibarAlignment}*.class "$OUT/$PKG/glass/"
-cp "$J/$PKG/"{FakeQrc,NeteaseClient,SuperLyricBridge,DexScan,TargetDiscovery,CatalogDiscovery,Targets,Songs}*.class "$OUT/$PKG/"
+cp "$J/$PKG/"{EmbeddedLyrics,LyricInjector,Utils,FakeQrc,NeteaseClient,SuperLyricBridge,DexScan,TargetDiscovery,CatalogDiscovery,Targets,Songs}*.class "$OUT/$PKG/"
 RESOLVER=io/github/huleixin/tingyu/resolver
 mkdir -p "$OUT/$RESOLVER"
 cp -r "$J/io/github/huleixin/tingyu" "$OUT/io/github/huleixin/"
