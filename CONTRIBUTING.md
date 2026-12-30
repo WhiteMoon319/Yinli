@@ -22,6 +22,8 @@ bash build.sh
 
 仓库包含预构建的扩展脚本。修改 JavaScript 时请按[扩展运行时构建说明](tools/ext-runtime/README.md)同步源码、产物和许可。Folia 网页舞台使用[独立构建流程](folia/README.md#构建与分发)。
 
+正式版的版本号、签名校验、双仓发布和中断恢复见[发版指南](docs/releasing.md)。
+
 ## 选择验证方式
 
 | 改动 | 建议验证 |
