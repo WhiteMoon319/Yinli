@@ -1,0 +1,118 @@
+name: Yinli release
+run-name: Yinli · ${{ inputs.tag || github.ref_name }} · ${{ github.event_name == 'push' && (vars.YINLI_TAG_RELEASE || 'preview') || inputs.mode }}
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 预演不发布。正式发布请选择仓库并填写已存在的版本标签
+        type: choice
+        default: preview
+        options: [preview, both, main-only]
+      tag:
+        description: '正式发布填 v版本号，预演可留空'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+concurrency:
+  group: yinli-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      mode: ${{ steps.validate.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 核对标签、版本和发布说明
+        id: validate
+        env:
+          MODE: ${{ github.event_name == 'push' && (vars.YINLI_TAG_RELEASE || 'preview') || inputs.mode }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in preview|both|main-only) ;; *) exit 1 ;; esac
+          if [[ "$MODE" != preview ]]; then
+            test "$GITHUB_REPOSITORY" = WhiteMoon319/Yinli
+            test -n "$RELEASE_TAG"
+            test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          fi
+          python3 tools/release/prepare.py --check
+          if [[ -n "$RELEASE_TAG" ]]; then
+            test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: 安装 Android SDK
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0' || "$sdkmanager" 'platforms;android-37' 'build-tools;36.0.0'
+      - name: 测试并构建，校验 Xposed 入口和 Folia 源码
+        run: |
+          python3 -B -m unittest discover -s tools/release -p 'test_*.py' -v
+          YINLI_UNSIGNED_ONLY=1 YINLI_RUN_TESTS=1 bash build.sh
+          python3 tools/release/prepare.py --unsigned
+          echo '构建通过。预演产物为未签名包，不能覆盖安装。' >> "$GITHUB_STEP_SUMMARY"
+          cat build/distribution/release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ github.sha }}
+          path: build/distribution/
+          if-no-files-found: error
+          retention-days: 5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: r8-${{ github.sha }}
+          path: build/outputs/mapping/release/mapping.prt
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: build
+    if: needs.build.outputs.mode == 'both' || needs.build.outputs.mode == 'main-only'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-${{ github.sha }}
+          path: build/distribution/
+      - name: 签名并校验正式证书
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash tools/release/sign.sh
+      - name: 上传草稿、核对摘要并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODULE_TOKEN: ${{ secrets.MODULE_TOKEN }}
+          MODE: ${{ needs.build.outputs.mode }}
+        run: python3 tools/release/publish.py "--$MODE"
