@@ -138,7 +138,7 @@ internal object CloudSession {
         return null
     }
     fun recording(c:Context,raw:String?):Long? {
-        if(raw==null || !raw.contains("/yinli-library/ne-stream-")) return null
+        if(raw==null || !ExtPaths.isNeStream(raw)) return null
         return runCatching {
             val f=CloudStream.marker(c.cacheDir,raw) ?: return null
             val j=read(f);val id=j.getString("id");val tag=j.getString("tag")
