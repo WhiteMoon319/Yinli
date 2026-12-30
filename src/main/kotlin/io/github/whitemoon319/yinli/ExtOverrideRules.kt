@@ -74,4 +74,40 @@ internal object ExtOverrideRules {
     }
 
     fun matchesApplied(text: String?, token: String): Boolean = text?.trim() == token
+
+    enum class RollbackAction { NONE, RESTORE_PREVIOUS, CLEAR_AND_RELOAD }
+
+    /**
+     * A pending attempt may only act while its generation, extension switch,
+     * caller validity, target track/path and unique pending token all still
+     * match. A late task must clean its own files only; it must never reload
+     * whatever song happens to be current.
+     */
+    fun attemptCurrent(
+        expectedGeneration: Long,
+        currentGeneration: Long,
+        enabled: Boolean,
+        valid: Boolean,
+        sameTrack: Boolean,
+        samePath: Boolean,
+        pendingMatches: Boolean,
+    ): Boolean = enabled && valid && sameTrack && samePath && pendingMatches &&
+        expectedGeneration == currentGeneration
+
+    /** Post-rollback fallback after this attempt's pending file was removed. */
+    fun targetCurrent(
+        expectedGeneration: Long,
+        currentGeneration: Long,
+        enabled: Boolean,
+        valid: Boolean,
+        sameTrack: Boolean,
+        samePath: Boolean,
+    ): Boolean = enabled && valid && sameTrack && samePath &&
+        expectedGeneration == currentGeneration
+
+    fun rollbackAction(current: Boolean, previousUsable: Boolean): RollbackAction = when {
+        !current -> RollbackAction.NONE
+        previousUsable -> RollbackAction.RESTORE_PREVIOUS
+        else -> RollbackAction.CLEAR_AND_RELOAD
+    }
 }

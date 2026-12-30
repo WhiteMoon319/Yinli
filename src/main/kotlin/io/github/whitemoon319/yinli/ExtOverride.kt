@@ -76,6 +76,8 @@ internal object ExtOverride {
     private val generation = AtomicLong(0L)
     private val playerLock = Any()
     private val activationLock = Any()
+    /** Serializes state-file mutations so a commit cannot race a track-change clear. */
+    private val stateLock = Any()
     private var boundPlayer: WeakReference<Any>? = null
     private var boundToken = ""
 
@@ -97,20 +99,22 @@ internal object ExtOverride {
 
     /** Runtime clear: removes committed/pending state and only the resources those states reference. */
     private fun clearState(ctx: Context) {
-        generation.incrementAndGet()
-        val states = listOfNotNull(read(stateFile(ctx)), read(pendingFile(ctx)))
-        runCatching { stateFile(ctx).delete() }
-        runCatching { pendingFile(ctx).delete() }
-        runCatching { legacyAppliedFile(ctx).delete() }
-        for (state in states) {
-            if (state.mode == MODE_STREAM) {
-                deleteAck(ctx, state.token)
-            } else {
-                ExtDownload.discard(ctx, File(state.media))
-                deleteAck(ctx, state.token)
+        synchronized(stateLock) {
+            generation.incrementAndGet()
+            val states = listOfNotNull(read(stateFile(ctx)), read(pendingFile(ctx)))
+            runCatching { stateFile(ctx).delete() }
+            runCatching { pendingFile(ctx).delete() }
+            runCatching { legacyAppliedFile(ctx).delete() }
+            for (state in states) {
+                if (state.mode == MODE_STREAM) {
+                    deleteAck(ctx, state.token)
+                } else {
+                    ExtDownload.discard(ctx, File(state.media))
+                    deleteAck(ctx, state.token)
+                }
             }
+            clearBinding()
         }
-        clearBinding()
     }
 
     private fun deleteAck(ctx: Context, token: String) {
@@ -214,7 +218,6 @@ internal object ExtOverride {
             activateLocked(ctx, ticketPath, media, sourceName, valid, mode)
         } catch (e: InterruptedException) {
             GlassLog.w("ext override interrupted")
-            rollback(ctx, null, media, "", mode, null)
             Thread.currentThread().interrupt()
             false
         } catch (e: Throwable) {
@@ -291,15 +294,25 @@ internal object ExtOverride {
             if (media != null) ExtDownload.discard(ctx, media)
             return false
         }
+        val attemptGeneration = generation.get()
         val previous = read(stateFile(ctx))?.takeIf { usablePrevious(ctx, it, song) }
         clearBinding()
-        if (!write(pendingFile(ctx), state)) {
+        val pendingWritten = synchronized(stateLock) {
+            if (generation.get() != attemptGeneration || !Yinli.enabled(ExtKeys.ON) || !safeValid(valid)) {
+                false
+            } else {
+                write(pendingFile(ctx), state)
+            }
+        }
+        if (!pendingWritten) {
             if (media != null) ExtDownload.discard(ctx, media)
             return false
         }
         var interrupted = false
         val confirmed = try {
-            reloadCurrent(ctx) && waitApplied(ctx, state.token)
+            reloadCurrent(ctx) && waitAck(ctx, state.token) {
+                attemptCurrent(ctx, state, attemptGeneration, valid)
+            }
         } catch (e: InterruptedException) {
             interrupted = true
             false
@@ -309,13 +322,18 @@ internal object ExtOverride {
         }
         if (!confirmed) {
             GlassLog.i("ext override not confirmed")
-            rollback(ctx, previous, media, token, mode, song)
+            rollback(ctx, previous, media, token, state, attemptGeneration, valid)
             if (interrupted) Thread.currentThread().interrupt()
             return false
         }
-        if (!write(stateFile(ctx), state)) {
-            GlassLog.w("ext override commit failed")
-            rollback(ctx, previous, media, token, mode, song)
+        // Re-check and write atomically with respect to onSong/onConfig clears.
+        val committed = synchronized(stateLock) {
+            if (!attemptCurrent(ctx, state, attemptGeneration, valid)) false
+            else write(stateFile(ctx), state)
+        }
+        if (!committed) {
+            GlassLog.w("ext override commit skipped")
+            rollback(ctx, previous, media, token, state, attemptGeneration, valid)
             if (interrupted) Thread.currentThread().interrupt()
             return false
         }
@@ -329,6 +347,13 @@ internal object ExtOverride {
             }
         }
         deleteAck(ctx, state.token)
+        // A track change may have cleared the freshly committed state before
+        // this attempt finished its cleanup. Never report success for a new song.
+        if (read(stateFile(ctx))?.token != state.token) {
+            GlassLog.i("ext override commit superseded")
+            if (interrupted) Thread.currentThread().interrupt()
+            return false
+        }
         GlassLog.i("ext override armed mode=$mode token=${state.token}")
         runCatching { Yinli.refreshTrack() }
         if (interrupted) Thread.currentThread().interrupt()
@@ -358,18 +383,37 @@ internal object ExtOverride {
         previous: State?,
         newMedia: File?,
         newToken: String,
-        newMode: String,
-        song: Any?,
+        state: State,
+        attemptGeneration: Long,
+        valid: () -> Boolean,
     ) {
-        if (newMode == MODE_STREAM) deleteAck(ctx, newToken)
-        else if (newMedia != null) ExtDownload.discard(ctx, newMedia)
-        runCatching { pendingFile(ctx).delete() }
-        runCatching { legacyAppliedFile(ctx).delete() }
-        if (previous != null && song != null && usablePrevious(ctx, previous, song)) {
+        // A late attempt (track changed, switch off, generation moved, pending
+        // replaced, validity lost) must only remove its own resources. In
+        // particular it must never reload whatever song is current now.
+        if (!attemptCurrent(ctx, state, attemptGeneration, valid)) {
+            releaseAttempt(ctx, newMedia, newToken)
+            GlassLog.i("ext override stale rollback skipped")
+            return
+        }
+        dropAttemptResources(ctx, newMedia, newToken)
+        if (!targetCurrent(ctx, state, attemptGeneration, valid)) {
+            releaseAttempt(ctx, newMedia, newToken)
+            GlassLog.i("ext override rollback abandoned")
+            return
+        }
+        val song = runCatching { currentSong(ctx.classLoader) }.getOrNull()
+        val action = ExtOverrideRules.rollbackAction(
+            current = true,
+            previousUsable = previous != null && song != null && usablePrevious(ctx, previous, song),
+        )
+        if (action == ExtOverrideRules.RollbackAction.RESTORE_PREVIOUS && previous != null) {
             clearBinding()
             val restored = try {
-                reloadCurrent(ctx) && waitApplied(ctx, previous.token)
+                reloadCurrent(ctx) && waitAck(ctx, previous.token) {
+                    restoreCurrent(ctx, previous, attemptGeneration, valid)
+                }
             } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
                 false
             } catch (e: Throwable) {
                 GlassLog.w("ext override rollback ${e.javaClass.simpleName}")
@@ -382,9 +426,112 @@ internal object ExtOverride {
                 return
             }
         }
-        clearState(ctx)
-        reloadCurrent(ctx)
+        // No usable previous state, or restoring it failed. Re-check the track
+        // and switch once more before clearing committed state and reloading
+        // QQ's official source for this same song.
+        if (!targetCurrent(ctx, state, attemptGeneration, valid)) {
+            releaseAttempt(ctx, newMedia, newToken)
+            GlassLog.i("ext override rollback abandoned")
+            return
+        }
+        val cleared = synchronized(stateLock) {
+            if (!songStillTarget(ctx, state)) {
+                false
+            } else {
+                clearState(ctx)
+                true
+            }
+        }
+        if (!cleared) {
+            releaseAttempt(ctx, newMedia, newToken)
+            return
+        }
+        clearBinding()
+        if (songStillTarget(ctx, state)) reloadCurrent(ctx)
         runCatching { Yinli.refreshTrack() }
+    }
+
+    private fun safeValid(valid: () -> Boolean): Boolean = runCatching { valid() }.getOrDefault(false)
+
+    /** Full guard for a pending attempt before commit / during its acknowledgement wait. */
+    private fun attemptCurrent(
+        ctx: Context,
+        state: State,
+        attemptGeneration: Long,
+        valid: () -> Boolean,
+    ): Boolean {
+        val song = runCatching { currentSong(ctx.classLoader) }.getOrNull() ?: return false
+        return ExtOverrideRules.attemptCurrent(
+            expectedGeneration = attemptGeneration,
+            currentGeneration = generation.get(),
+            enabled = Yinli.enabled(ExtKeys.ON),
+            valid = safeValid(valid),
+            sameTrack = matches(state, song),
+            samePath = pathMatches(state, song, null),
+            pendingMatches = read(pendingFile(ctx))?.token == state.token,
+        )
+    }
+
+    /** Guard after this attempt's pending file was removed, before restoring/clearing. */
+    private fun targetCurrent(
+        ctx: Context,
+        state: State,
+        attemptGeneration: Long,
+        valid: () -> Boolean,
+    ): Boolean {
+        val song = runCatching { currentSong(ctx.classLoader) }.getOrNull() ?: return false
+        return ExtOverrideRules.targetCurrent(
+            expectedGeneration = attemptGeneration,
+            currentGeneration = generation.get(),
+            enabled = Yinli.enabled(ExtKeys.ON),
+            valid = safeValid(valid),
+            sameTrack = matches(state, song),
+            samePath = pathMatches(state, song, null),
+        )
+    }
+
+    /** Guard while waiting for a previous committed state to be acknowledged. */
+    private fun restoreCurrent(
+        ctx: Context,
+        previous: State,
+        attemptGeneration: Long,
+        valid: () -> Boolean,
+    ): Boolean {
+        if (!Yinli.enabled(ExtKeys.ON) || !safeValid(valid)) return false
+        if (generation.get() != attemptGeneration) return false
+        val song = runCatching { currentSong(ctx.classLoader) }.getOrNull() ?: return false
+        return matches(previous, song) && pathMatches(previous, song, null)
+    }
+
+    /** Used after clearState bumped generation, when caller validity is expected to be false. */
+    private fun songStillTarget(ctx: Context, state: State): Boolean {
+        if (!Yinli.enabled(ExtKeys.ON)) return false
+        val song = runCatching { currentSong(ctx.classLoader) }.getOrNull() ?: return false
+        return matches(state, song) && pathMatches(state, song, null)
+    }
+
+    /** Removes only resources owned by this attempt; never deletes a newer pending/committed state. */
+    private fun releaseAttempt(ctx: Context, media: File?, token: String) {
+        if (token.isNotEmpty()) deleteAck(ctx, token)
+        if (media != null && read(stateFile(ctx))?.media != media.absolutePath) {
+            ExtDownload.discard(ctx, media)
+        }
+        synchronized(stateLock) {
+            if (read(pendingFile(ctx))?.token == token) runCatching { pendingFile(ctx).delete() }
+        }
+    }
+
+    /** Removes this still-current attempt's pending file and unused new resources. */
+    private fun dropAttemptResources(ctx: Context, media: File?, token: String) {
+        if (token.isNotEmpty()) deleteAck(ctx, token)
+        if (media != null && read(stateFile(ctx))?.media != media.absolutePath) {
+            ExtDownload.discard(ctx, media)
+        }
+        synchronized(stateLock) {
+            val pending = read(pendingFile(ctx))
+            if (pending == null || pending.token == token) runCatching { pendingFile(ctx).delete() }
+            runCatching { legacyAppliedFile(ctx).delete() }
+        }
     }
 
     /**
@@ -495,22 +642,28 @@ internal object ExtOverride {
      */
     @JvmStatic fun markApplied(ctx: Context?, binding: Binding?) {
         if (ctx == null || binding == null) return
-        val pending = read(pendingFile(ctx))?.takeIf { pendingActive(ctx, it) }
-        val current = pending ?: read(stateFile(ctx)) ?: return
-        if (current.token != binding.token) return
+        // Acknowledging is best-effort after the host has already succeeded; a
+        // filesystem error here must not turn success into a host retry.
         runCatching {
+            val pending = read(pendingFile(ctx))?.takeIf { pendingActive(ctx, it) }
+            val current = pending ?: read(stateFile(ctx)) ?: return@runCatching
+            if (current.token != binding.token) return@runCatching
             ackFile(ctx, binding.token).store(binding.token.toByteArray(Charsets.UTF_8))
         }
     }
 
-    private fun waitApplied(ctx: Context, token: String): Boolean {
+    private fun waitAck(ctx: Context, token: String, guard: () -> Boolean): Boolean {
         val file = ackFile(ctx, token)
         val deadline = SystemClock.elapsedRealtime() + APPLY_TIMEOUT_MS
         while (SystemClock.elapsedRealtime() < deadline) {
+            if (!guard()) return false
             // Heartbeat for ROMs where cross-process liveness enumeration is restricted.
-            runCatching { pendingFile(ctx).setLastModified(System.currentTimeMillis()) }
+            runCatching {
+                val pending = pendingFile(ctx)
+                if (pending.isFile) pending.setLastModified(System.currentTimeMillis())
+            }
             val text = runCatching { if (file.isFile) file.readText() else null }.getOrNull()
-            if (ExtOverrideRules.matchesApplied(text, token)) return true
+            if (ExtOverrideRules.matchesApplied(text, token) && guard()) return true
             Thread.sleep(60L)
         }
         return false

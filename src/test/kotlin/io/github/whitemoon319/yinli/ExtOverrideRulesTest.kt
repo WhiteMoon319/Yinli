@@ -79,4 +79,76 @@ class ExtOverrideRulesTest {
             cache.deleteRecursively()
         }
     }
+
+    @Test
+    fun switchingTrackWhileWaitingForAckMakesTheOldAttemptStale() {
+        // A is waiting for confirmation when the user switches to B. onSong clears
+        // state and bumps generation, so A must not restore or reload B.
+        val current = ExtOverrideRules.attemptCurrent(
+            expectedGeneration = 10L, currentGeneration = 11L,
+            enabled = true, valid = false, sameTrack = false, samePath = false,
+            pendingMatches = false,
+        )
+        assertFalse(current)
+        assertEquals(
+            ExtOverrideRules.RollbackAction.NONE,
+            ExtOverrideRules.rollbackAction(current = false, previousUsable = true),
+        )
+    }
+
+    @Test
+    fun pendingReplacedOrSwitchDisabledMakesTheOldAttemptStale() {
+        val replaced = ExtOverrideRules.attemptCurrent(
+            expectedGeneration = 4L, currentGeneration = 4L,
+            enabled = true, valid = true, sameTrack = true, samePath = true,
+            pendingMatches = false,
+        )
+        assertFalse(replaced)
+        val disabled = ExtOverrideRules.attemptCurrent(
+            expectedGeneration = 4L, currentGeneration = 4L,
+            enabled = false, valid = true, sameTrack = true, samePath = true,
+            pendingMatches = true,
+        )
+        assertFalse(disabled)
+    }
+
+    @Test
+    fun rollbackRestoresPreviousOnlyWhileTheAttemptIsStillCurrent() {
+        val current = ExtOverrideRules.attemptCurrent(
+            expectedGeneration = 7L, currentGeneration = 7L,
+            enabled = true, valid = true, sameTrack = true, samePath = true,
+            pendingMatches = true,
+        )
+        assertTrue(current)
+        assertEquals(
+            ExtOverrideRules.RollbackAction.RESTORE_PREVIOUS,
+            ExtOverrideRules.rollbackAction(current = true, previousUsable = true),
+        )
+        assertEquals(
+            ExtOverrideRules.RollbackAction.CLEAR_AND_RELOAD,
+            ExtOverrideRules.rollbackAction(current = true, previousUsable = false),
+        )
+    }
+
+    @Test
+    fun targetCheckAfterPendingRemovalStillRequiresSameTrackPathAndGeneration() {
+        assertTrue(
+            ExtOverrideRules.targetCurrent(
+                expectedGeneration = 3L, currentGeneration = 3L,
+                enabled = true, valid = true, sameTrack = true, samePath = true,
+            ),
+        )
+        assertFalse(
+            ExtOverrideRules.targetCurrent(
+                expectedGeneration = 3L, currentGeneration = 4L,
+                enabled = true, valid = true, sameTrack = true, samePath = true,
+            ),
+        )
+        assertFalse(
+            ExtOverrideRules.targetCurrent(
+                expectedGeneration = 3L, currentGeneration = 3L,
+                enabled = true, valid = true, sameTrack = true, samePath = false,
+            ),
+        )
+    }
 }
