@@ -27,6 +27,21 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.section(s, '2.6.1')
 
+    def test_notes_fallback_and_heading_formats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'CHANGELOG.md').write_text('## [Unreleased]\n- pending change\n## [2.6.1] - date\n- tagged change\n## 2.6 · title\n- old')
+            with patch.object(prepare, 'ROOT', root):
+                self.assertIn('- tagged change', prepare.notes('2.6.1', 38))
+                self.assertNotIn('old', prepare.notes('2.6.1', 38))
+                self.assertIn('- pending change', prepare.notes('2.6.2', 39))
+            (root/'CHANGELOG.md').write_text('## [Unreleased]\n\n## 2.6\n- old')
+            with patch.object(prepare, 'ROOT', root), self.assertRaisesRegex(ValueError, '未发布'):
+                prepare.notes('2.6.2', 39)
+            (root/'CHANGELOG.md').write_text('## 2.6.2\n- text')
+            with patch.object(prepare, 'ROOT', root):
+                self.assertIn('- text', prepare.notes('2.6.2', 39))
+
     def test_folia_release_cache_reuses_only_the_pinned_archive(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

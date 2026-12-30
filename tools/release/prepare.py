@@ -49,10 +49,20 @@ def version():
     return version_info((ROOT / 'build.gradle.kts').read_text(), os.getenv('RELEASE_TAG', ''))
 
 
+def sections(markdown):
+    matches = list(re.finditer(r'^##[ \t]+(.+)$', markdown, flags=re.M))
+    for i, match in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(markdown)
+        heading = match.group(1).strip()
+        if heading.startswith('[') and ']' in heading:
+            token = heading[1:heading.index(']')]
+        else:
+            token = heading.split()[0] if heading else ''
+        yield token.removeprefix('v').strip(), markdown[match.end():end].strip()
+
+
 def section(markdown, ver):
-    parts = re.split(r'^##[ \t]+', markdown, flags=re.M)[1:]
-    matches = [p.partition('\n')[2].strip() for p in parts
-               if re.match(rf'{re.escape(ver)}(?:[ \t]|\n|$)', p)]
+    matches = [text for name, text in sections(markdown) if name == ver]
     require(len(matches) == 1 and matches[0], f'CHANGELOG.md 缺少唯一的非空 ## {ver} 章节')
     return matches[0]
 
@@ -65,7 +75,16 @@ def notes(ver, code):
                 f'请检查 {manual.name} 标题和正文')
         base = manual.parent
     else:
-        body = section((ROOT / 'CHANGELOG.md').read_text(), ver)
+        changelog = (ROOT / 'CHANGELOG.md').read_text()
+        exact = [text for name, text in sections(changelog) if name == ver]
+        if exact:
+            require(len(exact) == 1 and exact[0], f'CHANGELOG.md 的 ## {ver} 章节为空或重复')
+            body = exact[0]
+        else:
+            pending = [text for name, text in sections(changelog) if name.lower() in ('未发布', 'unreleased')]
+            require(len(pending) == 1 and pending[0],
+                    f'CHANGELOG.md 缺少 ## {ver} 章节，也未找到唯一的非空 ## 未发布/Unreleased 章节')
+            body = pending[0]
         base = ROOT
     for declared in re.findall(r'版本码\s*(\d+)', body):
         require(int(declared) == code, '发布说明版本码不匹配')
@@ -81,7 +100,6 @@ def notes(ver, code):
 
     body = re.sub(r'\]\(([^)\s]+)\)', absolute, body)
     return body + f'\n\n[源码与全部附件](https://github.com/{MAIN}/releases/tag/v{ver})'
-
 
 def stage_info():
     spec = (KOTLIN / 'FoliaPackSpec.kt').read_text()
