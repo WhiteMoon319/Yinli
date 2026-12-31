@@ -138,10 +138,10 @@ final class HostUiSmoke {
         last.setTextColor(0xff009988);
         middle.setTextColor(0x10ffffff);
         check(nav.dark(entries,null)==null, "accent and transparent labels");
-        check(nav.surface(null,null)==null && nav.surface(0xfffbf5ef,true)==0xfffbf5ef, "theme and explicit colour precedence");
-        check(Color.luminance(nav.surface(null,true))<.18f && Color.luminance(nav.surface(null,false))>.5f,
+        check(nav.surface(null)==null, "theme fallback");
+        check(Color.luminance(nav.surface(true))<.18f && Color.luminance(nav.surface(false))>.5f,
                 "matching surface polarity");
-        System.out.println("PASS host dark and light skins, accent exclusion, ambiguous fallback and custom RGB precedence");
+        System.out.println("PASS host dark and light skins, accent exclusion, ambiguous fallback and surface polarity");
 
         String key = "a".repeat(40);
         var overrides = SongOverrides.INSTANCE;

@@ -397,14 +397,6 @@ public final class LyricsSmoke {
             System.out.println("PASS "+count+" isolated assets, reject corruption and wrong sizes, rollback and removal");
         }
     }
-    private static void glass() throws Exception {
-        check("#AB10EE".equals(RecordsKt.normalizeGlassColor(" ab10Ee ")),"RGB normalization");
-        for (String bad:Arrays.asList("#000","#FFFFFFFF","#zzzzzz","#-fffff","aabbgg","", "##112233"))
-            check(RecordsKt.normalizeGlassColor(bad)==null,"invalid RGB");
-        check(RecordsKt.glassColor(new JSONObject())==null,"theme fallback");
-        check(RecordsKt.glassColor(new JSONObject().put("glassColor","#101114"))==0xff101114,"dark preset");
-        System.out.println("PASS glass RGB validation and theme fallback");
-    }
     private static void coverLayers(Context ctx) {
         android.widget.FrameLayout parent = new android.widget.FrameLayout(ctx);
         View ring = new View(ctx);
@@ -634,7 +626,7 @@ public final class LyricsSmoke {
             File dir=new File(args[0]);
             timing();enhancedTiming(dir);fakeTiming();backup(dir);folia();
             Context ctx=testContext();
-            glass();layout(ctx);MinibarSmoke.run(ctx);QueueProbeSmoke.run(dir);CatalogSmoke.run(ctx);CloudSmoke.rules();HostUiSmoke.run(ctx);HostScreenSmoke.run(ctx,dir);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
+            layout(ctx);MinibarSmoke.run(ctx);QueueProbeSmoke.run(dir);CatalogSmoke.run(ctx);CloudSmoke.rules();HostUiSmoke.run(ctx);HostScreenSmoke.run(ctx,dir);HomeSmoke.run(ctx,dir);WindowSmoke.run(ctx);
             for(String arg:args) if(arg.startsWith("--art-apk=")) MinibarSmoke.records(arg.substring("--art-apk=".length()));
             if (Arrays.asList(args).contains("--minibar-gpu")) {
                 if (android.os.Build.VERSION.SDK_INT < 34) throw new IllegalArgumentException("--minibar-gpu requires API 34+");
