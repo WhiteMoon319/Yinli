@@ -8,9 +8,12 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastCoerceAtMost
 import top.yukonga.miuix.kmp.blur.BackdropEffectScope
+import top.yukonga.miuix.kmp.blur.backdropTextureOrigin
+import top.yukonga.miuix.kmp.material.internal.InternalGraphicsResourceApi
 import top.yukonga.miuix.kmp.blur.runtimeShaderEffect
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
+@OptIn(InternalGraphicsResourceApi::class)
 fun BackdropEffectScope.lens(
     refractionHeight: Float,
     refractionAmount: Float,
@@ -38,7 +41,8 @@ fun BackdropEffectScope.lens(
     val sf = downscaleFactor.coerceAtLeast(1f)
     val scaledSizeW = size.width / sf
     val scaledSizeH = size.height / sf
-    val scaledPadding = padding / sf
+    // Miuix clips each edge independently. The actual origin is already in downscaled texels.
+    val origin = backdropTextureOrigin
     val scaledRefractionHeight = refractionHeight / sf
     val scaledRefractionAmount = refractionAmount / sf
     val scaledRadii = FloatArray(radii.size) { radii[it] / sf }
@@ -49,7 +53,7 @@ fun BackdropEffectScope.lens(
         uniformShaderName = "content",
     ) {
         setFloatUniform("size", scaledSizeW, scaledSizeH)
-        setFloatUniform("offset", -scaledPadding, -scaledPadding)
+        setFloatUniform("offset", -origin.x, -origin.y)
         setFloatUniform("cornerRadii", scaledRadii)
         setFloatUniform("refractionHeight", scaledRefractionHeight)
         setFloatUniform("refractionAmount", -scaledRefractionAmount)
