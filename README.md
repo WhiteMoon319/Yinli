@@ -4,7 +4,7 @@
   <p>在 QQ 音乐里看逐字歌词、用横屏播放页，按自己的习惯调整首页和导航。</p>
   <p><strong>LSPosed 模块</strong> · Android 13 及以上 · libxposed API 102</p>
   <p>
-    <a href="https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6.apk"><strong>下载音璃 2.6 APK</strong></a> ·
+    <a href="https://github.com/WhiteMoon319/Yinli/releases/download/v2.7/Yinli-2.7.apk"><strong>下载音璃 2.7 APK</strong></a> ·
     <a href="https://github.com/Xposed-Modules-Repo/io.github.whitemoon319.yinli/releases/latest">LSPosed 模块仓</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="docs/usage.md">使用指南</a> ·
@@ -57,11 +57,11 @@ QQ 音乐更新后，部分入口可能发生变化。若找不到设置或功�
 
 ## 下载与升级
 
-**稳定版 2.6（37）** · [发布说明](docs/releases/2.6.md) · [全部附件](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.6) · [配套源码](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6-source.zip) · [SHA-256 校验清单](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/SHA256SUMS.txt)
+**稳定版 2.7（39）** · [更新日志](CHANGELOG.md) · [全部附件](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.7) · [配套源码](https://github.com/WhiteMoon319/Yinli/releases/download/v2.7/Yinli-2.7-source.zip) · [SHA-256 校验清单](https://github.com/WhiteMoon319/Yinli/releases/download/v2.7/SHA256SUMS.txt)
 
-- 同签名的 2.4、2.5 和 2.5.1 可直接覆盖升级。完整重启 QQ 音乐即可，无需清空队列或缓存。若旧版检查更新弹窗看不到按钮，可直接[下载 APK](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-2.6.apk)。
+- 同签名的 2.4、2.5、2.5.1、2.6 和 2.6.1 可直接覆盖升级。完整重启 QQ 音乐即可，无需清空队列或缓存。若旧版检查更新弹窗看不到按钮，可直接[下载 APK](https://github.com/WhiteMoon319/Yinli/releases/download/v2.7/Yinli-2.7.apk)。
 - 现用包名为 `io.github.whitemoon319.yinli`。早期 `io.github.qqmusiclrc` 无法覆盖升级，请先备份并避免同时启用两个模块。
-- [Folia 舞台包](https://github.com/WhiteMoon319/Yinli/releases/download/v2.6/Yinli-Folia-8fc58e18434d6fbd.zip) 沿用 2.4 的同名 ZIP，已导入的无需重下。预览页和 QQ 播放页各自保存资源。[本机导入步骤](folia/README.md#本机导入)
+- [Folia 舞台包](https://github.com/WhiteMoon319/Yinli/releases/download/v2.7/Yinli-Folia-8fc58e18434d6fbd.zip) 沿用 2.4 的同名 ZIP，已导入的无需重下。预览页和 QQ 播放页各自保存资源。[本机导入步骤](folia/README.md#本机导入)
 
 ## 反馈与贡献
 
