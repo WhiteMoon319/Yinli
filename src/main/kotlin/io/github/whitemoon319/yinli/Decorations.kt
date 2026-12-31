@@ -9,11 +9,13 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.*
 import android.widget.*
-import io.github.whitemoon319.yinli.glass.GlassNavOverlay
 import io.github.whitemoon319.yinli.glass.QUEUE_RADIUS_DP
 import io.github.whitemoon319.yinli.glass.QueueGlassOverlay
 import java.util.WeakHashMap
 import kotlin.math.abs
+
+/** Identifies the software snapshot pass without changing any live View properties. */
+internal class FrostCanvas(bitmap: Bitmap) : Canvas(bitmap)
 
 /** Sample a small strip of a sibling subtree. Never include the view drawing this surface. */
 internal class Frost @JvmOverloads constructor(
@@ -72,20 +74,10 @@ internal class Frost @JvmOverloads constructor(
                     ?: Bitmap.createBitmap(w,h, Bitmap.Config.ARGB_8888)
             }
             target.getLocationOnScreen(a); sampleSource.getLocationOnScreen(b)
-            val c = Canvas(sample); sample.eraseColor(tint)
+            val c = FrostCanvas(sample); sample.eraseColor(tint)
             c.scale(w.toFloat()/target.width, h.toFloat()/target.height)
             c.translate((b[0]-a[0]).toFloat(),(b[1]-a[1]).toFloat())
-            // A software Canvas cannot replay the RuntimeShader backdrop used by
-            // the custom glass bars. Skip that overlay while sampling so the
-            // queue still gets the page pixels behind it.
-            val overlay = sampleSource.findViewWithTag<View>(GlassNavOverlay.TAG)
-            val overlayVisibility = overlay?.visibility
-            try {
-                if (overlay != null && overlay.visibility == View.VISIBLE) overlay.visibility = View.INVISIBLE
-                sampleSource.draw(c)
-            } finally {
-                if (overlay != null && overlayVisibility != null) overlay.visibility = overlayVisibility
-            }
+            sampleSource.draw(c)
             if (rawSample) {
                 val old = image
                 image = sample
@@ -172,12 +164,8 @@ internal class QueueStyle(private val panel: View, private val source: View?, pr
     private val hiddenSep = HashMap<View, Int>()
     private val watched = WeakHashMap<View, Pair<Class<*>, Any>>()
     private var lastSweep = 0L
-    private var lastSourceRequest = 0L
-    private var sourcePending = false
     private var closed = false
     private var backgroundOwned = false
-    private var sampleRetries = 0
-    private var geometryPending = false
     private var watching = false
     private var sourceWatching = false
     private var sourceObserver: ViewTreeObserver? = null
@@ -187,41 +175,14 @@ internal class QueueStyle(private val panel: View, private val source: View?, pr
     private var sampledHeight = -1
     private var sampledX = Int.MIN_VALUE
     private var sampledY = Int.MIN_VALUE
-    private val update: Runnable = Runnable {
-        if (!closed && panel.isAttachedToWindow) sampleNow(force = false)
-    }
-    private val trailingSourceSample: Runnable = Runnable {
-        sourcePending = false
-        if (closed || !panel.isAttachedToWindow || !panel.isShown) return@Runnable
-        lastSourceRequest = SystemClock.uptimeMillis()
-        panel.removeCallbacks(update)
-        // This is the coalesced final redraw; bypass Frost's own 120ms
-        // throttle so a delayed UI thread cannot drop it again.
-        sampleNow(force = true)
-    }
-    private val geometrySample: Runnable = Runnable {
-        geometryPending = false
-        sourcePending = false
-        panel.removeCallbacks(trailingSourceSample)
-        if (!closed && panel.isAttachedToWindow) sampleNow(force = true)
-    }
+    private val samples = QueueSampleScheduler(
+        now = SystemClock::uptimeMillis,
+        postAt = { task, at -> main.postAtTime(task, at) },
+        cancel = { main.removeCallbacks(it) },
+        capture = ::sampleNow,
+    )
     private val sourceDraw = ViewTreeObserver.OnDrawListener {
-        if (closed || !panel.isAttachedToWindow || !panel.isShown) return@OnDrawListener
-        val now = SystemClock.uptimeMillis()
-        val interval = if (Yinli.enabled("eco")) 400L else 200L
-        val elapsed = now - lastSourceRequest
-        if (elapsed >= interval) {
-            sourcePending = false
-            panel.removeCallbacks(trailingSourceSample)
-            lastSourceRequest = now
-            panel.removeCallbacks(update)
-            panel.postDelayed(update, 0)
-        } else if (!sourcePending) {
-            // Coalesce the last redraw inside the throttle window instead of
-            // dropping it and leaving the snapshot one frame behind.
-            sourcePending = true
-            panel.postDelayed(trailingSourceSample, interval - elapsed)
-        }
+        if (!closed && panel.isAttachedToWindow && panel.isShown) samples.sourceDraw(Yinli.enabled("eco"))
     }
     /**
      * The glass layer is a sibling directly below the native panel in its parent,
@@ -241,34 +202,27 @@ internal class QueueStyle(private val panel: View, private val source: View?, pr
         true
     }
 
-    private fun sampleNow(force: Boolean) {
-        if (force) sampleRetries = 0
-        val sampled = surface.update(source, true, force)
-        val snapshot = surface.snapshot()
-        glass?.update(snapshot)
-        if (sampled || force) {
-            panel.getLocationOnScreen(sampleLocation)
-            val geometryChanged = panel.width != sampledWidth || panel.height != sampledHeight ||
-                sampleLocation[0] != sampledX || sampleLocation[1] != sampledY
-            sampledWidth = panel.width
-            sampledHeight = panel.height
-            sampledX = sampleLocation[0]
-            sampledY = sampleLocation[1]
-            if (sampled) {
-                sampleRetries = 0
-                if (geometryChanged) {
-                    GlassLog.i("queue sample ${panel.width}x${panel.height}@${sampleLocation[0]},${sampleLocation[1]}")
-                }
-            }
+    private fun sampleNow(): Boolean {
+        if (closed || !panel.isAttachedToWindow || !panel.isShown) return true
+        // The scheduler already throttles the queue. Frost's header throttle must
+        // not discard the final source frame just after a geometry change.
+        val sampled = surface.update(source, true, force = true)
+        glass?.update(surface.snapshot())
+        panel.getLocationOnScreen(sampleLocation)
+        val geometryChanged = panel.width != sampledWidth || panel.height != sampledHeight ||
+            sampleLocation[0] != sampledX || sampleLocation[1] != sampledY
+        sampledWidth = panel.width
+        sampledHeight = panel.height
+        sampledX = sampleLocation[0]
+        sampledY = sampleLocation[1]
+        if (sampled && geometryChanged) {
+            GlassLog.i("queue sample ${panel.width}x${panel.height}@${sampleLocation[0]},${sampleLocation[1]}")
         }
-        if (!sampled && snapshot == null && sampleRetries < 2) {
-            sampleRetries++
-            panel.postDelayed(this@QueueStyle.update, 220L)
-        }
+        return sampled || source == null || HomeRendering.active(source)
     }
 
     private fun checkGeometrySample() {
-        if (closed || geometryPending) return
+        if (closed || !panel.isShown) return
         if (source == null) {
             if (!sourceWarned) {
                 sourceWarned = true
@@ -282,10 +236,7 @@ internal class QueueStyle(private val panel: View, private val source: View?, pr
         panel.getLocationOnScreen(sampleLocation)
         if (width == sampledWidth && height == sampledHeight &&
             sampleLocation[0] == sampledX && sampleLocation[1] == sampledY) return
-        geometryPending = true
-        val delay = if (sampledWidth < 0 || sampledHeight < 0) 0L
-        else if (Yinli.enabled("eco")) 200L else 80L
-        panel.postDelayed(geometrySample, delay)
+        samples.geometryChanged(Yinli.enabled("eco"))
     }
 
     private fun syncGlass() {
@@ -420,9 +371,7 @@ internal class QueueStyle(private val panel: View, private val source: View?, pr
     fun close(deferGlassRemoval: Boolean = false) {
         if (closed) return
         closed = true
-        panel.removeCallbacks(update); panel.removeCallbacks(geometrySample); panel.removeCallbacks(trailingSourceSample)
-        sourcePending = false
-        geometryPending = false
+        samples.close()
         panel.removeOnAttachStateChangeListener(this)
         if (watching) runCatching { panel.viewTreeObserver.removeOnPreDrawListener(watch) }
         watching = false

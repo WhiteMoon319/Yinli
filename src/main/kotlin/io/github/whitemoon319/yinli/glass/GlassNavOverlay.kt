@@ -5,6 +5,7 @@ import io.github.whitemoon319.yinli.enabled
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import io.github.whitemoon319.yinli.FrostCanvas
 import io.github.whitemoon319.yinli.GestureNavigation
 import io.github.whitemoon319.yinli.HostUi
 import io.github.whitemoon319.yinli.HomeRendering
@@ -33,7 +35,7 @@ import io.github.whitemoon319.yinli.hasArtwork
 import java.lang.ref.WeakReference
 
 object GlassNavOverlay {
-    internal const val TAG = "QQMusicLrc_GlassControls"
+    private const val TAG = "QQMusicLrc_GlassControls"
     private const val LEGACY_TAG = "QQMusicLrc_GlassNavBar"
     internal const val DETAIL_ACTIVITY = "com.tencent.qqmusic.activity.base.FragmentActivityWithMinibar"
     private const val HOST_ACTIVITY = "com.tencent.qqmusic.activity.AppStarterActivity"
@@ -475,6 +477,12 @@ object GlassNavOverlay {
     }
 
     private class TouchGate(context: Context) : FrameLayout(context) {
+        // RuntimeShader cannot draw into Frost's bitmap. Hiding this View to skip
+        // the pass would invalidate the source window and request another sample.
+        override fun dispatchDraw(canvas: Canvas) {
+            if (canvas !is FrostCanvas) super.dispatchDraw(canvas)
+        }
+
         val rect = RectF()
         var acceptNav = false
         var windowChanged: ((Boolean) -> Unit)? = null
