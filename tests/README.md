@@ -163,6 +163,8 @@ CLASSPATH="$PWD/recycler-home.jar:$PWD/lyrics-smoke.jar" timeout 75 app_process 
 
 ### 假逐字节奏估算
 
+`NativeLyricsTest` 在 JVM 上使用模拟的 QQ 歌词文档和 QRC 解析器，覆盖两种 LRC 类型、末行占位时长、单曲偏移、原始文档回读，以及已有字时间、纯文本、占位歌词、返回行不完整或字时间异常时的回退。实际 QQ 播放页效果需在设备上确认。
+
 `FakeQrcTest` 验证 6 个字合计正好 5000 毫秒、同刻多行共享结束时间、空时间行标记间奏、尾行回退和 1～150 毫秒短行的取整。每行检查字词首尾相接、时长为正、文本完整。
 
 `LyricsSmoke.fakeTiming` 还检查 QRC 行头、标点与空格的短过渡、同一行内的英文音节权重、助词缩短和句尾延长，以及重音拉丁词、ZWJ 表情和国旗的完整性。
