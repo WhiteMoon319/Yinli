@@ -104,23 +104,24 @@ public final class LyricsSmoke {
         List<FakeQrc.Ln> rows = FakeQrc.fromLrc(lrc, 30000);
         check(rows.size()==6,"fake row count");
         FakeQrc.Ln mixed = rows.get(0);
-        check(mixed.start==1000 && mixed.end>mixed.start && mixed.end<10000,"fake mixed line bounds");
+        check(mixed.start==1000 && mixed.end==10000,"fake mixed line bounds");
         StringBuilder joined = new StringBuilder();
         long cursor = mixed.start;
         for (FakeQrc.Wt w : mixed.words) {
             joined.append(w.text);
-            check(w.start>=cursor && w.dur>0 && w.start+w.dur<=mixed.end,"fake word ordering");
+            check(w.start==cursor && w.dur>0 && w.start+w.dur<=mixed.end,"fake word ordering");
             cursor = w.start + w.dur;
         }
-        check(joined.toString().equals(mixed.text),"fake words preserve lyric text");
+        check(cursor==mixed.end && joined.toString().equals(mixed.text),"fake words fill the line and preserve lyric text");
         long space = mixed.words.get(1).dur, comma = mixed.words.get(3).dur, bang = mixed.words.get(6).dur;
         long syllable = mixed.words.get(0).dur;
         check(space<syllable/4 && comma<syllable/4 && bang<syllable/4,"fake punctuation stays brief");
         FakeQrc.Ln strength = rows.get(1), beautiful = rows.get(2);
-        check(strength.start==beautiful.start && strength.end<=20000 && beautiful.end<=20000,
-                "simultaneous starts bounded by next line");
-        check(beautiful.end-beautiful.start > (strength.end-strength.start)*2,
-                "english syllables scale duration");
+        check(strength.start==beautiful.start && strength.end==20000 && beautiful.end==20000,
+                "simultaneous starts share the next distinct boundary");
+        FakeQrc.Ln english = FakeQrc.fromLrc("[00:00]strength beautiful\n[00:05]next", 0).get(0);
+        check(english.words.get(2).dur > english.words.get(0).dur*2,
+                "english syllables scale duration within one line");
         check(FakeQrc.tokenize("café").equals(Collections.singletonList("café")),"latin accent token");
         check(FakeQrc.weight("beautiful") > FakeQrc.weight("strength")*2,"syllable weights");
         FakeQrc.Ln emoji = rows.get(3);
@@ -141,11 +142,15 @@ public final class LyricsSmoke {
         long shi = held.words.get(2).dur, jie = held.words.get(3).dur;
         check(de < wo*4/5 && jie > shi*6/5,"particles shorten and phrase-final word holds");
         check(FakeQrc.weight("的") < FakeQrc.weight("我")*4/5,"short particle weight");
-        long tightGap = FakeQrc.fromLrc("[00:00.00]一二三四五\n[00:02.00]尾句",10000).get(0).end;
-        long looseGap = FakeQrc.fromLrc("[00:00.00]一二三四五\n[00:02.50]尾句",10000).get(0).end;
-        long restGap = FakeQrc.fromLrc("[00:00.00]一二三四五\n[00:20.00]尾句",30000).get(0).end;
-        check(looseGap > tightGap+250 && restGap < 4000,"line has limited gap-aware tempo stretch");
-        check(FakeQrc.toQrcContent(rows).contains("[1000,") && FakeQrc.toQrcContent(rows).contains("(1000,"),"fake qrc format");
+        String six = "[00:10]风吹过的山谷\n[00:15]\n[00:30]尾句";
+        List<FakeQrc.Ln> timed = FakeQrc.fromLrc(six, 0);
+        FakeQrc.Ln fiveSeconds = timed.get(0);
+        check(timed.size()==2 && fiveSeconds.words.size()==6 && fiveSeconds.end==15000,
+                "empty marker ends the phrase before the break");
+        long total = 0;
+        for (FakeQrc.Wt word : fiveSeconds.words) total += word.dur;
+        check(total==5000 && FakeQrc.toQrcContent(timed).startsWith("[10000,5000]风(10000,"),
+                "six characters fill five seconds in QRC");
         System.out.println("PASS fake karaoke timing, punctuation, syllables and grapheme tokens");
     }
     private static void backup(File root) throws Exception {
