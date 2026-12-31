@@ -1,8 +1,11 @@
 package io.github.whitemoon319.yinli;
 
+import com.hchen.superlyricapi.model.Line;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
 
@@ -24,6 +27,9 @@ final class LyricInjector {
 
     private static final Object LOCK = new Object();
     private static final WeakHashMap<Object, Boolean> INJECTED = new WeakHashMap<>();
+
+    // A later loader read must not cache estimated, possibly shifted words as native QRC.
+    private static final WeakHashMap<Object, Object> NATIVE_ORIGINALS = new WeakHashMap<>();
 
     private static Targets targets;
     private static Class<?> loaderBase;
@@ -267,11 +273,6 @@ final class LyricInjector {
         return parseTimedLine(res.lrc, song);
     }
 
-    /**
-     * 行级歌词：
-     *  1) 假逐字——按 LRC 行时长和字词权重合成字级 QRC 明文 → helper.c.g 解析成 type=20 的 k
-     *  2) 失败时回退真实 LRC 解析（helper.c.d）
-     */
     // The player may have finished parsing before the module was attached. Read the
     // existing, matching document without re-running or mutating the host loader.
     static Object loadedDocument(Object song) {
@@ -290,7 +291,7 @@ final class LyricInjector {
             Object loader = manager != null ? current.get(manager) : null;
             Object currentSong = Utils.getField(fLoaderSong, loader);
             if (currentSong == null || (currentSong != song && !Songs.key(song).equals(Songs.key(currentSong)))) return null;
-            return Utils.getField(fLoaderMain, loader);
+            return originalDocument(Utils.getField(fLoaderMain, loader));
         } catch (Throwable ignored) { return null; }
     }
 
@@ -299,7 +300,15 @@ final class LyricInjector {
             Object song = taskSong(task);
             if (song == null) return orig;
             Yinli.captureNative(orig, song);
-            if (Yinli.timeShift(song) != 0) {
+            long shift = Yinli.timeShift(song);
+            if (mHelperG != null && Yinli.enabled("word") && Yinli.enabled("fake")) {
+                Object estimated = estimateNative(orig, Songs.duration(song), shift);
+                if (estimated != null) {
+                    SuperLyricBridge.publish(estimated, song, "helper");
+                    return estimated;
+                }
+            }
+            if (shift != 0) {
                 Object shifted = Yinli.shiftOriginal(orig, song);
                 if (shifted != null) return shifted;
             }
@@ -307,6 +316,83 @@ final class LyricInjector {
         return orig;
     }
 
+    static Object originalDocument(Object parsed) {
+        synchronized (NATIVE_ORIGINALS) {
+            return NATIVE_ORIGINALS.getOrDefault(parsed, parsed);
+        }
+    }
+
+    // QQ 20.7 / 21.0: 10 = Lrc, 11 = Lrc_No_H, 20 = QRC, 30 = plain text, 40 = placeholder.
+    // Only replace a complete, timed main document. Never modify QQ's input or its auxiliary tracks.
+    static Object estimateNative(Object orig, long duration, long shift) {
+        if (orig == null || mHelperG == null) return null;
+        try {
+            Class<?> type = orig.getClass();
+            Field kind = fLyricType != null ? fLyricType : Utils.field(type, "a");
+            Field list = fLyricLines != null ? fLyricLines : Utils.field(type, "e");
+            if (kind == null || list == null) return null;
+            int code = kind.getInt(orig);
+            if (code != 10 && code != 11) return null;
+            if (!(list.get(orig) instanceof List<?> raw) || raw.isEmpty() || raw.size() > 6000) return null;
+            List<Line> lines = SuperLyricBridge.toLines(orig, duration);
+            if (lines.size() != raw.size()) return null;
+            ArrayList<FakeQrc.Raw> rows = new ArrayList<>(lines.size());
+            long previous = -1, chars = 0;
+            for (Line line : lines) {
+                String text = line.getText();
+                long start = line.getStart();
+                if (start < 0 || start < previous || text == null) return null;
+                chars += text.length();
+                if (chars > 420_000 || (line.getWords() != null && !line.getWords().isEmpty())) return null;
+                if (lines.size() == 1 && text.contains("微云音乐网盘")) return null;
+                previous = start;
+                // LrcParser uses 999999 as the final duration. Only the starts are reliable.
+                rows.add(new FakeQrc.Raw(Math.max(0, start + shift), text.trim().isEmpty() ? "" : text, 0));
+            }
+            if (previous == 0 && rows.size() > 1) return null;
+            List<FakeQrc.Ln> timed = FakeQrc.fromRows(rows, duration > 0 ? duration + shift : 0);
+            if (timed.isEmpty()) return null;
+            Object parsed = parseQrcContent(FakeQrc.toQrcContent(timed), false);
+            if (parsed == orig || !type.isInstance(parsed) || kind.getInt(parsed) != 20) return null;
+            List<Line> checked = SuperLyricBridge.toLines(parsed, duration);
+            if (checked.size() != timed.size()) return null;
+            for (int i = 0; i < timed.size(); i++) {
+                Line actual = checked.get(i);
+                FakeQrc.Ln expected = timed.get(i);
+                if (!expected.text.equals(actual.getText()) || actual.getStart() != expected.start
+                        || actual.getEnd() != expected.end || actual.getWords() == null
+                        || actual.getWords().size() != expected.words.size()) return null;
+                for (int j = 0; j < expected.words.size(); j++) {
+                    FakeQrc.Wt word = expected.words.get(j);
+                    var received = actual.getWords().get(j);
+                    if (received.getStart() != word.start || received.getEnd() != word.start + word.dur
+                            || !word.text.equals(received.getText())) return null;
+                }
+            }
+            // Preserve the title, artist, album and the host's own LRC offset on the new object.
+            for (String name : new String[]{"b", "c", "d", "f"}) {
+                Field field = Utils.field(type, name);
+                if (field != null && !Modifier.isStatic(field.getModifiers())
+                        && field.getType() == (name.equals("f") ? int.class : String.class)) {
+                    field.set(parsed, field.get(orig));
+                }
+            }
+            synchronized (NATIVE_ORIGINALS) {
+                NATIVE_ORIGINALS.put(parsed, orig);
+            }
+            Utils.log("QQ native LRC estimated as QRC: lines=" + timed.size());
+            return parsed;
+        } catch (Throwable t) {
+            Utils.logW("native lyric estimate skipped: " + t.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /**
+     * 行级歌词：
+     *  1) 假逐字——按 LRC 行时长和字词权重合成字级 QRC 明文 → helper.c.g 解析成 type=20 的 k
+     *  2) 失败时回退真实 LRC 解析（helper.c.d）
+     */
     static Object parseTimedLine(String lrc, Object song) {
         if (lrc == null) return null;
         if (Yinli.enabled("word") && Yinli.enabled("fake") && mHelperG != null) {

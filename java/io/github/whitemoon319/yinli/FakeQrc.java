@@ -132,70 +132,75 @@ final class FakeQrc {
 
     /** 把 LRC 文本解析成带假逐字的行列表；没有任何时间行时返回空列表。 */
     static List<Ln> fromLrc(String lrc, long songDurationMs) {
-        ArrayList<Ln> out = new ArrayList<>();
-        if (lrc == null) return out;
+        if (lrc == null) return new ArrayList<>();
         try {
             // 空时间行可标记间奏起点，只用来截断上一句。
-            List<Raw> uniq = timedText(lrc, true);
-            int next = 0;
-            int n = uniq.size();
-            for (int i = 0; i < n; i++) {
-                Raw cur = uniq.get(i);
-                if (cur.text.isEmpty()) continue;
-                if (next <= i) {
-                    next = i + 1;
-                    while (next < n && uniq.get(next).start == cur.start) next++;
-                }
-                long end = next < n ? uniq.get(next).start : songDurationMs;
-                List<String> toks = tokenize(cur.text);
-                if (toks.isEmpty()) continue;
-                double[] weights = new double[toks.size()];
-                double totalW = 0;
-                int finalVocal = -1;
-                for (int j = 0; j < toks.size(); j++) {
-                    double value = weight(toks.get(j));
-                    weights[j] = value > 0 ? value : 0.01;
-                    totalW += weights[j];
-                    if (hasVowelOrDigit(toks.get(j))) finalVocal = j;
-                }
-                // 句尾真正发声的词通常多拖一点；尾标点不计入。
-                if (finalVocal >= 0) {
-                    double original = weights[finalVocal];
-                    weights[finalVocal] = original * FINAL_VOCAL_BOOST;
-                    totalW += weights[finalVocal] - original;
-                }
-                // 只有末行缺少结束标记、且曲尾未知或可能有长尾奏时才估算行长。
-                if (next == n && (end <= cur.start || end - cur.start > MAX_LAST_LINE_MS)) {
-                    long estimate = Math.round(totalW * MS_PER_WEIGHT);
-                    end = cur.start + Math.min(MAX_LAST_LINE_MS, Math.max(500, estimate));
-                }
-
-                long span = end - cur.start;
-                if (span < toks.size()) {
-                    // QRC 的最小单位为 1 ms。时间过短时整句高亮，保留原文且不越界。
-                    out.add(new Ln(cur.text, cur.start, end, Collections.singletonList(
-                            new Wt(cur.text, cur.start, span))));
-                    continue;
-                }
-                ArrayList<Wt> words = new ArrayList<>(toks.size());
-                long cursor = cur.start;
-                double acc = 0;
-                for (int j = 0; j < toks.size(); j++) {
-                    acc += weights[j];
-                    int remaining = toks.size() - j - 1;
-                    // 对累计边界取整，给余下每个词至少留 1 ms，最后一个词恰好到行尾。
-                    long boundary = end;
-                    if (remaining > 0) {
-                        long target = cur.start + Math.round(span * acc / totalW);
-                        boundary = Math.max(cursor + 1, Math.min(target, end - remaining));
-                    }
-                    words.add(new Wt(toks.get(j), cursor, boundary - cursor));
-                    cursor = boundary;
-                }
-                out.add(new Ln(cur.text, cur.start, end, words));
-            }
+            return fromRows(timedText(lrc, true), songDurationMs);
         } catch (Throwable t) {
             Utils.log("FakeQrc.fromLrc failed: " + t);
+            return new ArrayList<>();
+        }
+    }
+
+    /** 已按起点排序的逐行歌词。QQ 已解析的行直接复用这些边界，不再解析正文中的方括号。 */
+    static List<Ln> fromRows(List<Raw> uniq, long songDurationMs) {
+        ArrayList<Ln> out = new ArrayList<>();
+        int next = 0;
+        int n = uniq.size();
+        for (int i = 0; i < n; i++) {
+            Raw cur = uniq.get(i);
+            if (cur.text.isEmpty()) continue;
+            if (next <= i) {
+                next = i + 1;
+                while (next < n && uniq.get(next).start == cur.start) next++;
+            }
+            long end = next < n ? uniq.get(next).start : songDurationMs;
+            List<String> toks = tokenize(cur.text);
+            if (toks.isEmpty()) continue;
+            double[] weights = new double[toks.size()];
+            double totalW = 0;
+            int finalVocal = -1;
+            for (int j = 0; j < toks.size(); j++) {
+                double value = weight(toks.get(j));
+                weights[j] = value > 0 ? value : 0.01;
+                totalW += weights[j];
+                if (hasVowelOrDigit(toks.get(j))) finalVocal = j;
+            }
+            // 句尾真正发声的词通常多拖一点；尾标点不计入。
+            if (finalVocal >= 0) {
+                double original = weights[finalVocal];
+                weights[finalVocal] = original * FINAL_VOCAL_BOOST;
+                totalW += weights[finalVocal] - original;
+            }
+            // 只有末行缺少结束标记、且曲尾未知或可能有长尾奏时才估算行长。
+            if (next == n && (end <= cur.start || end - cur.start > MAX_LAST_LINE_MS)) {
+                long estimate = Math.round(totalW * MS_PER_WEIGHT);
+                end = cur.start + Math.min(MAX_LAST_LINE_MS, Math.max(500, estimate));
+            }
+
+            long span = end - cur.start;
+            if (span < toks.size()) {
+                // QRC 的最小单位为 1 ms。时间过短时整句高亮，保留原文且不越界。
+                out.add(new Ln(cur.text, cur.start, end, Collections.singletonList(
+                        new Wt(cur.text, cur.start, span))));
+                continue;
+            }
+            ArrayList<Wt> words = new ArrayList<>(toks.size());
+            long cursor = cur.start;
+            double acc = 0;
+            for (int j = 0; j < toks.size(); j++) {
+                acc += weights[j];
+                int remaining = toks.size() - j - 1;
+                // 对累计边界取整，给余下每个词至少留 1 ms，最后一个词恰好到行尾。
+                long boundary = end;
+                if (remaining > 0) {
+                    long target = cur.start + Math.round(span * acc / totalW);
+                    boundary = Math.max(cursor + 1, Math.min(target, end - remaining));
+                }
+                words.add(new Wt(toks.get(j), cursor, boundary - cursor));
+                cursor = boundary;
+            }
+            out.add(new Ln(cur.text, cur.start, end, words));
         }
         return out;
     }
