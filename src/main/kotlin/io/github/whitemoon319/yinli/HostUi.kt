@@ -142,7 +142,7 @@ internal object HostUi : Application.ActivityLifecycleCallbacks {
                 val owner = dialogActivity?.let { runCatching { it.window?.decorView }.getOrNull() }
                     ?: lastActive?.get()?.let { act -> pages[act]?.root }
                     ?: pages.values.lastOrNull { it.active }?.root
-                val style = QueueStyle(panel, owner) { sheet = null }
+                val style = QueueStyle(panel, owner) { closed -> if (sheet === closed) sheet = null }
                 sheet = style
                 try {
                     style.apply()

@@ -4,49 +4,107 @@ import android.graphics.*
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.*
 import android.widget.*
+import io.github.whitemoon319.yinli.glass.GlassNavOverlay
+import io.github.whitemoon319.yinli.glass.QUEUE_RADIUS_DP
+import io.github.whitemoon319.yinli.glass.QueueGlassOverlay
 import java.util.WeakHashMap
 import kotlin.math.abs
 
 /** Sample a small strip of a sibling subtree. Never include the view drawing this surface. */
-internal class Frost(val target: View, private val radius: Float, private val headerMode: Boolean = false) : Drawable() {
+internal class Frost @JvmOverloads constructor(
+    private val target: View,
+    private val radius: Float,
+    private val headerMode: Boolean = false,
+    private val rawSample: Boolean = false,
+    private val tintFallback: Boolean = false,
+) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = target.density * .55f }
     private val frame = RectF()
     private val clip = Path()
     private val a = IntArray(2); private val b = IntArray(2)
     private var image: Bitmap? = null
+    private var spare: Bitmap? = null
     private var next = 0L
     private var active = false
-    private val custom = Yinli.config.glassColor()
-    private val dark = custom?.let { Color.luminance(it) < .18f } ?: target.dark()
-    private var tint = custom ?: if (dark) 0xff0d0d0d.toInt() else 0xfffafafa.toInt()
+    val dark = target.dark()
+    private var tint = if (dark) 0xff0d0d0d.toInt() else 0xfffafafa.toInt()
     private val backdrop = Paint(Paint.FILTER_BITMAP_FLAG)
     private var progress=0f
     private var lastDraw=0L
-    private val blur = Yinli.config.optInt("blur",4).coerceIn(0,20)
+    /** Kept as a void entry point for source/binary compatibility with smoke callers. */
     fun update(source: View?, scrolled: Boolean) {
+        update(source, scrolled, false)
+    }
+
+    fun update(source: View?, scrolled: Boolean, force: Boolean): Boolean {
         val sampleSource=source?.takeUnless { HomeRendering.active(it) }
-        if (sampleSource==null && image!=null) { image=null;invalidateSelf() }
+        if (sampleSource==null && (image!=null || spare!=null)) { image=null;spare=null;invalidateSelf() }
         val now = SystemClock.uptimeMillis()
-        if (active == scrolled && (now < next || headerMode && !scrolled)) return
+        if (!force && active == scrolled && (now < next || headerMode && !scrolled)) return false
         active = scrolled
         next = now + if (Yinli.enabled("eco")) 330 else 120
         val bg = if (dark) 0xff19191c.toInt() else 0xfffafafa.toInt()
-        if (!headerMode) tint = custom ?: if (Yinli.enabled("dynamic")) mix(bg, Yinli.track.accent, if (dark) .125f else .07f) else bg
+        if (!headerMode) tint = if (Yinli.enabled("dynamic")) mix(bg, Yinli.track.accent, if (dark) .125f else .07f) else bg
+        var sampled = false
         if (sampleSource != null && scrolled && target.width > 0 && target.height > 0 && sampleSource !== target) runCatching {
-            val scale = (6 + blur * 2).coerceIn(if (headerMode) 24 else 6,38)
-            val w = (target.width/scale).coerceAtLeast(2); val h = (target.height/scale).coerceAtLeast(2)
-            val sample = image?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w,h, Bitmap.Config.ARGB_8888)
+            val scale = when {
+                rawSample -> 2f
+                headerMode -> 24f
+                tintFallback -> 8f
+                else -> 3f
+            }
+            val w = (target.width/scale).toInt().coerceAtLeast(2)
+            val h = (target.height/scale).toInt().coerceAtLeast(2)
+            // The queue snapshot is read by Compose while a new sample may be
+            // written; alternate two buffers instead of overwriting the bitmap
+            // that may still be on screen.
+            val sample = if (rawSample) {
+                spare?.takeIf { it.width == w && it.height == h }
+                    ?: Bitmap.createBitmap(w,h, Bitmap.Config.ARGB_8888)
+            } else {
+                image?.takeIf { it.width == w && it.height == h }
+                    ?: Bitmap.createBitmap(w,h, Bitmap.Config.ARGB_8888)
+            }
             target.getLocationOnScreen(a); sampleSource.getLocationOnScreen(b)
             val c = Canvas(sample); sample.eraseColor(tint)
             c.scale(w.toFloat()/target.width, h.toFloat()/target.height)
             c.translate((b[0]-a[0]).toFloat(),(b[1]-a[1]).toFloat())
-            sampleSource.draw(c); image = sample
-        }.onFailure { image = null }
+            // A software Canvas cannot replay the RuntimeShader backdrop used by
+            // the custom glass bars. Skip that overlay while sampling so the
+            // queue still gets the page pixels behind it.
+            val overlay = sampleSource.findViewWithTag<View>(GlassNavOverlay.TAG)
+            val overlayVisibility = overlay?.visibility
+            try {
+                if (overlay != null && overlay.visibility == View.VISIBLE) overlay.visibility = View.INVISIBLE
+                sampleSource.draw(c)
+            } finally {
+                if (overlay != null && overlayVisibility != null) overlay.visibility = overlayVisibility
+            }
+            if (rawSample) {
+                val old = image
+                image = sample
+                spare = old?.takeIf { it !== sample && it.width == w && it.height == h }
+            } else {
+                image = sample
+            }
+            sampled = true
+        }.onFailure { image = null; spare = null; GlassLog.w("frost sample failed: $it") }
         invalidateSelf()
+        return sampled
+    }
+    fun snapshot(): Bitmap? = image
+    fun clear() {
+        if (image != null) {
+            image = null
+            invalidateSelf()
+        }
+        spare = null
     }
     override fun draw(c:Canvas) {
         if (bounds.isEmpty) return
@@ -73,43 +131,193 @@ internal class Frost(val target: View, private val radius: Float, private val he
         frame.set(bounds); frame.inset(edge.strokeWidth/2,edge.strokeWidth/2)
         clip.rewind(); clip.addRoundRect(frame,radius,radius,Path.Direction.CW)
         val save = c.save(); c.clipPath(clip)
-        if (active) image?.let { c.drawBitmap(it,null,frame,backdrop) }
-        paint.color = alpha(tint, if (active && image != null) (Yinli.config.optInt("opacity",62)*2.55f).toInt().coerceIn(126,244) else 224)
-        c.drawRect(frame,paint)
+        val bitmap = if (active) image else null
+        if (bitmap != null) {
+            c.drawBitmap(bitmap,null,frame,backdrop)
+            if (tintFallback) {
+                // Fallback (no Compose backdrop): soften the low-resolution page
+                // snapshot with a translucent theme tint instead of drawing it sharp.
+                paint.color = alpha(tint, 160)
+                c.drawRect(frame, paint)
+            }
+        } else {
+            // Opaque fallback only when no snapshot is available.
+            paint.color = alpha(tint, 224)
+            c.drawRect(frame,paint)
+        }
         edge.color = alpha(if (dark) Color.WHITE else Color.GRAY,if (active) 88 else 40)
         c.drawPath(clip,edge); c.restoreToCount(save)
     }
+
     override fun setAlpha(value:Int) = Unit
     override fun setColorFilter(filter:ColorFilter?) = Unit
     @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-internal class QueueStyle(private val panel: View, private val source: View?, private val dismissed: ()->Unit) : View.OnAttachStateChangeListener {
+internal class QueueStyle(private val panel: View, private val source: View?, private val dismissed: (QueueStyle)->Unit) : View.OnAttachStateChangeListener {
+    private val container = panel.parent as? ViewGroup
+    private val main = Handler(Looper.getMainLooper())
+    private val overlap = container is FrameLayout ||
+        container?.javaClass?.name?.contains("CoordinatorLayout") == true
     private val original = panel.background
     private val outline = panel.outlineProvider
     private val clipped = panel.clipToOutline
+    private val elevation = panel.elevation
     private val lp = panel.layoutParams as? ViewGroup.MarginLayoutParams
     private val margins = intArrayOf(lp?.leftMargin ?: 0,lp?.rightMargin ?: 0,lp?.bottomMargin ?: 0)
-    private val radius = panel.dp(26).toFloat()
-    private val surface = Frost(panel,radius)
+    private val radius = panel.dp(QUEUE_RADIUS_DP).toFloat()
+    private val surface = Frost(panel,radius,rawSample = overlap,tintFallback = !overlap)
+    private val glass = container?.takeIf { overlap }?.let { QueueGlassOverlay(panel.context, surface.dark) }
     private val saved = HashMap<View, Drawable?>()
     private val hiddenSep = HashMap<View, Int>()
     private val watched = WeakHashMap<View, Pair<Class<*>, Any>>()
     private var lastSweep = 0L
-    private val update = Runnable { if (panel.isAttachedToWindow && panel.background === surface) surface.update(source,true) }
-    private val watch = ViewTreeObserver.OnPreDrawListener {
+    private var lastSourceRequest = 0L
+    private var sourcePending = false
+    private var closed = false
+    private var backgroundOwned = false
+    private var sampleRetries = 0
+    private var geometryPending = false
+    private var watching = false
+    private var sourceWatching = false
+    private var sourceObserver: ViewTreeObserver? = null
+    private var sourceWarned = false
+    private val sampleLocation = IntArray(2)
+    private var sampledWidth = -1
+    private var sampledHeight = -1
+    private var sampledX = Int.MIN_VALUE
+    private var sampledY = Int.MIN_VALUE
+    private val update: Runnable = Runnable {
+        if (!closed && panel.isAttachedToWindow) sampleNow(force = false)
+    }
+    private val trailingSourceSample: Runnable = Runnable {
+        sourcePending = false
+        if (closed || !panel.isAttachedToWindow || !panel.isShown) return@Runnable
+        lastSourceRequest = SystemClock.uptimeMillis()
+        panel.removeCallbacks(update)
+        // This is the coalesced final redraw; bypass Frost's own 120ms
+        // throttle so a delayed UI thread cannot drop it again.
+        sampleNow(force = true)
+    }
+    private val geometrySample: Runnable = Runnable {
+        geometryPending = false
+        sourcePending = false
+        panel.removeCallbacks(trailingSourceSample)
+        if (!closed && panel.isAttachedToWindow) sampleNow(force = true)
+    }
+    private val sourceDraw = ViewTreeObserver.OnDrawListener {
+        if (closed || !panel.isAttachedToWindow || !panel.isShown) return@OnDrawListener
         val now = SystemClock.uptimeMillis()
-        if (panel.isAttachedToWindow && panel.background === surface && now - lastSweep >= 60L) {
+        val interval = if (Yinli.enabled("eco")) 400L else 200L
+        val elapsed = now - lastSourceRequest
+        if (elapsed >= interval) {
+            sourcePending = false
+            panel.removeCallbacks(trailingSourceSample)
+            lastSourceRequest = now
+            panel.removeCallbacks(update)
+            panel.postDelayed(update, 0)
+        } else if (!sourcePending) {
+            // Coalesce the last redraw inside the throttle window instead of
+            // dropping it and leaving the snapshot one frame behind.
+            sourcePending = true
+            panel.postDelayed(trailingSourceSample, interval - elapsed)
+        }
+    }
+    /**
+     * The glass layer is a sibling directly below the native panel in its parent,
+     * never a child of the panel. The native dialog therefore owns the height
+     * completely; the overlay only follows the panel's bounds each pre-draw.
+     */
+    private val watch = ViewTreeObserver.OnPreDrawListener {
+        if (panel.isAttachedToWindow) {
+            syncGlass()
+            checkGeometrySample()
+        }
+        val now = SystemClock.uptimeMillis()
+        if (panel.isAttachedToWindow && now - lastSweep >= 60L) {
             lastSweep = now
             runCatching { sweep() }
         }
         true
     }
 
+    private fun sampleNow(force: Boolean) {
+        if (force) sampleRetries = 0
+        val sampled = surface.update(source, true, force)
+        val snapshot = surface.snapshot()
+        glass?.update(snapshot)
+        if (sampled || force) {
+            panel.getLocationOnScreen(sampleLocation)
+            val geometryChanged = panel.width != sampledWidth || panel.height != sampledHeight ||
+                sampleLocation[0] != sampledX || sampleLocation[1] != sampledY
+            sampledWidth = panel.width
+            sampledHeight = panel.height
+            sampledX = sampleLocation[0]
+            sampledY = sampleLocation[1]
+            if (sampled) {
+                sampleRetries = 0
+                if (geometryChanged) {
+                    GlassLog.i("queue sample ${panel.width}x${panel.height}@${sampleLocation[0]},${sampleLocation[1]}")
+                }
+            }
+        }
+        if (!sampled && snapshot == null && sampleRetries < 2) {
+            sampleRetries++
+            panel.postDelayed(this@QueueStyle.update, 220L)
+        }
+    }
+
+    private fun checkGeometrySample() {
+        if (closed || geometryPending) return
+        if (source == null) {
+            if (!sourceWarned) {
+                sourceWarned = true
+                GlassLog.w("queue sample source unavailable")
+            }
+            return
+        }
+        val width = panel.width
+        val height = panel.height
+        if (width <= 0 || height <= 0) return
+        panel.getLocationOnScreen(sampleLocation)
+        if (width == sampledWidth && height == sampledHeight &&
+            sampleLocation[0] == sampledX && sampleLocation[1] == sampledY) return
+        geometryPending = true
+        val delay = if (sampledWidth < 0 || sampledHeight < 0) 0L
+        else if (Yinli.enabled("eco")) 200L else 80L
+        panel.postDelayed(geometrySample, delay)
+    }
+
+    private fun syncGlass() {
+        val view = glass?.view ?: return
+        if (view.parent == null) return
+        val width = panel.width
+        val height = panel.height
+        if (width <= 0 || height <= 0) return
+        val params = view.layoutParams ?: return
+        if (params.width != width || params.height != height) {
+            params.width = width
+            params.height = height
+            view.layoutParams = params
+        }
+        if (view.x != panel.x) view.x = panel.x
+        if (view.y != panel.y) view.y = panel.y
+        if (view.scaleX != panel.scaleX) view.scaleX = panel.scaleX
+        if (view.scaleY != panel.scaleY) view.scaleY = panel.scaleY
+        glass.updateScale(panel.scaleX, panel.scaleY)
+        if (view.rotation != panel.rotation) view.rotation = panel.rotation
+        if (view.pivotX != panel.pivotX) view.pivotX = panel.pivotX
+        if (view.pivotY != panel.pivotY) view.pivotY = panel.pivotY
+        if (view.alpha != panel.alpha) view.alpha = panel.alpha
+        val visible = panel.visibility == View.VISIBLE
+        val glassVisible = view.visibility == View.VISIBLE
+        if (visible != glassVisible) view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
     /**
      * Runtime structural clean-up of the dialog's own chrome (no resource ids):
      *  - full-width containers carrying a background plate become transparent so
-     *    the Frost surface is visible through the whole sheet;
+     *    the glass surface is visible through the whole sheet;
      *  - full-width childless thin Views (native divider/shadow strips) are hidden
      *    without changing layout;
      *  - every RecyclerView child is cleaned synchronously when attached/bound so
@@ -179,25 +387,90 @@ internal class QueueStyle(private val panel: View, private val source: View?, pr
             panel.layoutParams = lp
         }
         panel.outlineProvider = panel.rounded(radius); panel.clipToOutline = true
-        panel.background = surface
-        panel.viewTreeObserver.addOnPreDrawListener(watch)
+        val container = container
+        val glass = glass
+        if (container != null && glass != null) {
+            panel.background = null
+            panel.elevation = 0f
+            backgroundOwned = true
+            val index = container.indexOfChild(panel).coerceAtLeast(0)
+            container.addView(
+                glass.view,
+                index,
+                ViewGroup.LayoutParams(panel.width.coerceAtLeast(0), panel.height.coerceAtLeast(0)),
+            )
+            glass.view.outlineProvider = panel.rounded(radius)
+            glass.view.clipToOutline = true
+            glass.view.x = panel.x
+            glass.view.y = panel.y
+            glass.update(null)
+        } else {
+            // Keep the previous sampled surface if the panel has no parent container.
+            panel.background = surface
+            backgroundOwned = true
+        }
+        if (panel.isAttachedToWindow) startWatching()
         sweep(); lastSweep = SystemClock.uptimeMillis()
-        surface.update(null,false); panel.postDelayed(update,260)
-        GlassLog.i("queue glass ${panel.kind} ${panel.width}x${panel.height}")
+        GlassLog.i(
+            "queue glass ${panel.kind} ${panel.width}x${panel.height} parent=${container?.javaClass?.name} " +
+                "layer=${glass?.let { container?.indexOfChild(it.view) }} panel=${container?.indexOfChild(panel)} " +
+                "source=${source != null}",
+        )
     }
-    fun close() {
-        panel.removeCallbacks(update); panel.removeOnAttachStateChangeListener(this)
-        runCatching { panel.viewTreeObserver.removeOnPreDrawListener(watch) }
+    fun close(deferGlassRemoval: Boolean = false) {
+        if (closed) return
+        closed = true
+        panel.removeCallbacks(update); panel.removeCallbacks(geometrySample); panel.removeCallbacks(trailingSourceSample)
+        sourcePending = false
+        geometryPending = false
+        panel.removeOnAttachStateChangeListener(this)
+        if (watching) runCatching { panel.viewTreeObserver.removeOnPreDrawListener(watch) }
+        watching = false
+        if (sourceWatching) runCatching { sourceObserver?.removeOnDrawListener(sourceDraw) }
+        sourceWatching = false
+        sourceObserver = null
+        val glassView = glass?.view
+        glass?.close()
+        if (glassView != null) {
+            val parent = glassView.parent as? ViewGroup
+            if (parent != null) {
+                if (deferGlassRemoval || !panel.isAttachedToWindow) {
+                    // Removing a child while the parent is dispatching detach
+                    // shifts its recorded child range; defer until that walk ends.
+                    main.post { if (glassView.parent === parent) parent.removeView(glassView) }
+                } else {
+                    parent.removeView(glassView)
+                }
+            }
+        }
+        surface.clear()
         watched.forEach { (rv, p) -> runCatching { rv.javaClass.getMethod("removeOnChildAttachStateChangeListener", p.first).invoke(rv, p.second) } }
         watched.clear()
-        if (panel.background === surface) panel.background = original
+        if (backgroundOwned && (panel.background == null || panel.background === surface)) {
+            panel.background = original
+        }
+        panel.elevation = elevation
         panel.outlineProvider=outline; panel.clipToOutline=clipped
         hiddenSep.forEach { (v, vis) -> if (v.visibility == View.INVISIBLE) v.visibility = vis }; hiddenSep.clear()
         saved.forEach { (v,d) -> if (v.background == null) v.background = d }; saved.clear()
         if (lp != null) { lp.leftMargin=margins[0];lp.rightMargin=margins[1];lp.bottomMargin=margins[2];panel.layoutParams=lp }
     }
-    override fun onViewAttachedToWindow(v:View) = Unit
-    override fun onViewDetachedFromWindow(v:View) { close(); dismissed() }
+    private fun startWatching() {
+        if (closed || watching) return
+        panel.viewTreeObserver.addOnPreDrawListener(watch)
+        watching = true
+        val source = source ?: return
+        if (!sourceWatching) {
+            runCatching {
+                val observer = source.viewTreeObserver
+                observer.addOnDrawListener(sourceDraw)
+                sourceObserver = observer
+                sourceWatching = true
+            }
+        }
+    }
+    override fun onViewAttachedToWindow(v:View) = startWatching()
+    override fun onViewDetachedFromWindow(v:View) { close(deferGlassRemoval = true); dismissed(this) }
 }
 
 /** A rebuilt account row. Native account containers are never drawn; the four kept
@@ -251,7 +524,6 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
     private class Shape(val provider: ViewOutlineProvider?, val clip: Boolean, val mine: ViewOutlineProvider)
     private val shapes = WeakHashMap<View, Shape>()
     private val headers = HashMap<View, DesktopHeader>()
-    private val myPages = WeakHashMap<View, Boolean>()
     private val worthRounding = Regex("(Album|PlayList|SongList|Cover).*(ImageView|CoverView|ImageLayout)", RegexOption.IGNORE_CASE)
     private var running = false
     private var folded = false
@@ -280,10 +552,6 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
             if (p.javaClass.simpleName.contains("ViewPager")) return cur
             cur = p
         }
-    }
-
-    private fun isMinePage(page: View): Boolean = myPages.getOrPut(page) {
-        allNodes(page).any { it is TextView && it.javaClass.simpleName == "LightTextView" }
     }
 
     private fun applyNow() {
@@ -491,14 +759,14 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
 
         // Avatar: QQ uses AsyncEffectImageView in the top-left of the account row.
         val avatar = nodes.filterIsInstance<ImageView>().filter {
-            it !== name && it.javaClass.simpleName.contains("AsyncEffectImageView") &&
+            it.javaClass.simpleName.contains("AsyncEffectImageView") &&
                 it.width >= card.width * 0.10f && it.width <= card.width * 0.45f &&
                 it.height >= card.height * 0.20f && it.height <= card.height * 0.95f &&
                 abs(it.width - it.height) <= minOf(it.width, it.height) * 0.25f &&
                 rectIn(it, card).left <= card.width * 0.45f
         }.maxByOrNull { it.width.toLong() * it.height }
             ?: nodes.filterIsInstance<ImageView>().filter {
-                it !== name && it.width >= card.width * 0.10f &&
+                it.width >= card.width * 0.10f &&
                     abs(it.width - it.height) <= minOf(it.width, it.height) * 0.25f &&
                     rectIn(it, card).left <= card.width * 0.30f && rectIn(it, card).top < card.height * 0.45f
             }.maxByOrNull { it.width.toLong() * it.height }
@@ -509,7 +777,7 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
 
         val avRect = rectIn(avatar, card)
         val badge = nodes.filterIsInstance<ImageView>().filter {
-            it !== avatar && it !== name &&
+            it !== avatar &&
                 it.javaClass.simpleName == "ImageView" &&
                 it.width in 1..(avatar.width * 0.5f).toInt() &&
                 it.height in 1..(avatar.height * 0.5f).toInt() &&
@@ -522,7 +790,7 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
 
         val nr = rectIn(name, card)
         val arrow = nodes.filterIsInstance<ImageView>().filter {
-            it !== avatar && it !== badge && it !== name &&
+            it !== avatar && it !== badge &&
                 it.width in 1..(card.width * 0.14f).toInt() && it.height in 1..(card.height * 0.35f).toInt() &&
                 rectIn(it, card).left >= nr.right - name.width * 0.15f &&
                 rectIn(it, card).left <= nr.right + card.width * 0.18f &&
@@ -744,7 +1012,6 @@ internal class Decorations(private val root:View) : ViewTreeObserver.OnGlobalLay
             if (promo && (name.contains("VipEarningModeEntrance") || name == "AdVipView" ||
                     name.contains("VipGiftView") || name.contains("VipBannerView"))) hide(v)
             if (promo && v is TextView && isVipPromoTitle(v.text?.toString())) foldPromoSection(v)
-            if (promo && v is View && isUsername(v)) { /* handled above */ }
             if (mine && myPageRef != null && pageOf(v) === myPageRef) mineRule(v)
             if (opts.enabled("round") && v is ImageView) roundImage(v)
             if (v is TextView && v.isShown && v.width < root.dp(165) && v.text?.length in 2..6) {
