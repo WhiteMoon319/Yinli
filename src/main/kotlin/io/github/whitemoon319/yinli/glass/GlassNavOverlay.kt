@@ -54,7 +54,7 @@ object GlassNavOverlay {
     private var started = false
     fun reconfigure() = ui {
         val options = Yinli.config
-        val key = listOf("glass", "playerGlass", "edge", "immersive", "bottom", "corner", "width", "side", "tabs").joinToString { options.optString(it) }
+        val key = listOf("glass", "glassStyle", "glassColor", "playerGlass", "edge", "immersive", "bottom", "corner", "width", "side", "tabs").joinToString { options.optString(it) }
         if (key != layoutKey) {
             layoutKey = key
             current?.close()

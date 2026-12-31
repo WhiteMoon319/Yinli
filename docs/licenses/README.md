@@ -1,4 +1,6 @@
-# SuperLyricApi 4.0 来源与授权
+# 依赖许可及来源
+
+## SuperLyricApi 4.0 来源与授权
 
 音璃在 `libs/SuperLyricApi-4.0.jar` 中使用 HChenX 的 API 库。主应用 SuperLyric 和 API 库分别维护。API 库的版本信息如下。
 
@@ -8,3 +10,9 @@
 - 如需重建或替换该库，在解压后的上游目录以 JDK 21、Android SDK 37 运行 `bash gradlew :api:assembleRelease`。取产物 AAR 中的 `classes.jar`，按音璃构建工具支持的 JDK 版本编译或适配，替换 `libs/SuperLyricApi-4.0.jar`，再在音璃工程运行 `bash build.sh` 并使用自己的密钥签名。仅修改类文件的版本标记不能保证任意新版本的 Java 字节码兼容。
 
 APK 内的舞台导出包包含音璃编译使用的 API JAR。本目录另外提供 API 上游源码和两份许可文本，分发时应同时提供。
+
+## Liquid Glass
+
+音璃从 [SukiSU Nova 的 UI 组件](https://github.com/SukiSU-Nova/SukiSU-Nova/tree/4d2be92086794b33afad813e7e032dab99a97623/manager/app/src/main/java/com/sukisu/nova/ui/component) 移植 `FloatingBottomBar.kt`、`liquid/` 下的 `Lens.kt`、`Vibrancy.kt`、`CombinedBackdrop.kt`、`InnerShadow.kt`，以及 `InteractiveHighlight.kt` 和 `DragGestureInspector.kt`。感谢 SukiSU Nova 贡献者。[上游仓库许可](https://github.com/SukiSU-Nova/SukiSU-Nova/blob/4d2be92086794b33afad813e7e032dab99a97623/LICENSE) 为 [GPLv3](../../LICENSE)。
+
+底栏和透镜保留上游对 [Miuix](https://github.com/compose-miuix-ui/miuix) 示例和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 的 [Apache 2.0](../../tools/ext-runtime/licenses/LX-Music-Apache-2.0.txt) 归属。音璃调整了包名、尺寸、颜色、重力高光共享和手势回调，沿用音璃的拖动动画、原生标签确认与双击回顶逻辑，并将透镜用于迷你播放器和悬浮播放队列。

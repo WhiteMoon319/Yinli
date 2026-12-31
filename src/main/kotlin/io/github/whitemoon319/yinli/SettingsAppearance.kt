@@ -11,7 +11,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun SettingsActivity.glassSettings() {
+    val style = settings.glassStyle()
     group("玻璃效果") {
+        row("玻璃材质", style.title + "  ·  底栏、迷你播放器与队列", {
+            choice("玻璃材质", GlassStyle.entries.map { if (it == style) "✓  ${it.title}" else it.title }) {
+                change("glassStyle", GlassStyle.entries[it].id)
+            }
+        }) { arrow() }
         toggle("glass", "玻璃底栏")
         toggle("playerGlass", "迷你播放器玻璃")
         toggle("topGlass", "滚动玻璃顶栏", "顶部融入页面，滚动后显示磨砂背景")
@@ -20,6 +26,13 @@ internal fun SettingsActivity.glassSettings() {
     }
     group("颜色") {
         toggle("dynamic", "封面动态取色")
+        if (style == GlassStyle.LIQUID) glassPicker()
+    }
+    if (style == GlassStyle.LIQUID) group("Liquid Glass") {
+        toggle("motion", "重力高光", "倾斜手机时移动边缘高光，省电模式下暂停")
+        number("blur", "模糊半径", 4, 0..20, 1)
+        number("lens", "折射强度", 24, 0..36, 2)
+        number("opacity", "底板不透明度", 62, 20..98, 4, "%")
     }
     group("尺寸与位置") {
         number("corner", "播放器圆角", 25, 12..32, 1)

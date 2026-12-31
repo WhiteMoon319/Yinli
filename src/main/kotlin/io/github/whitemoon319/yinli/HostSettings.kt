@@ -23,7 +23,7 @@ internal object HostOptions {
         SettingsPage.HOME to mapOf("homePanel" to "音璃首页"),
         SettingsPage.PLAYER to linkedMapOf("player" to "音璃播放页","directPlayer" to "从迷你播放器直达","breathing" to "封面呼吸","audio" to "显示音频参数"),
         SettingsPage.LYRICS to linkedMapOf("glow" to "逐字发光","spring" to "弹簧滚动","trans" to "翻译歌词","roma" to "音译歌词"),
-        SettingsPage.GLASS to linkedMapOf("glass" to "玻璃底栏","playerGlass" to "迷你播放器玻璃","topGlass" to "滚动玻璃顶栏","queue" to "悬浮播放队列","round" to "统一圆角","dynamic" to "封面动态取色"),
+        SettingsPage.GLASS to linkedMapOf("glass" to "玻璃底栏","playerGlass" to "迷你播放器玻璃","topGlass" to "滚动玻璃顶栏","queue" to "悬浮播放队列","round" to "统一圆角","dynamic" to "封面动态取色","motion" to "重力高光"),
         SettingsPage.NAV to linkedMapOf("edge" to "适配手势小白条","immersive" to "沉浸式底部","mine" to "精简我的页面","live" to "隐藏直播入口","shop" to "隐藏商城入口","hint" to "隐藏搜索推荐词","tips" to "隐藏悬浮挂件","dots" to "隐藏红点"),
         SettingsPage.GESTURES to linkedMapOf("doubleTop" to "双击标签回到顶部","swipeUp" to "上滑打开播放页","timer" to "长按播放设置定时关闭","doubleLike" to "双击封面收藏","seek" to "拖动封面调节进度","lyricActions" to "长按歌词操作"),
         SettingsPage.DIAGNOSTICS to mapOf("eco" to "省电模式"))
@@ -35,7 +35,7 @@ internal object HostOptions {
         ExtKeys.ON,ExtKeys.REPLACE,ExtKeys.QUALITY,ExtKeys.SOURCES,ExtKeys.REV,
         ExtKeys.AUTO_UPDATE,ExtKeys.UPDATE_AT)
     private val appearanceKeys=flags.filterKeys { it in setOf(SettingsPage.GESTURES,SettingsPage.NAV,SettingsPage.GLASS) }
-        .values.flatMap { it.keys }.toSet() - "dynamic" + setOf("lyricSize","lyricGap","stageBackground","stageTone","lyricStyle","glow","spring","trans","roma","actions","playerOrientation","breathing")
+        .values.flatMap { it.keys }.toSet() - "dynamic" + setOf("glassStyle","glassColor","blur","lens","opacity","lyricSize","lyricGap","stageBackground","stageTone","lyricStyle","glow","spring","trans","roma","actions","playerOrientation","breathing")
     fun refresh(before:JSONObject,after:JSONObject):Refresh {
         var result:Refresh?=null
         for(k in before.keys().asSequence()+after.keys().asSequence()) {
@@ -59,6 +59,7 @@ internal object HostOptions {
             return raw.takeIf { parts.distinct()==parts && parts.all { it in choices } && (key!="actions" || "播放" in parts) }
         }
         return when(key) {
+            "glassStyle" -> raw.takeIf { it in GlassStyle.choices }
             "playerOrientation" -> raw.toIntOrNull()?.takeIf { it in orientation.indices }
             "homeShelfCount" -> raw.toIntOrNull()?.takeIf { it in 1..10 }
             "homeSongCount" -> raw.toIntOrNull()?.takeIf { it in 1..12 }
@@ -320,7 +321,11 @@ internal object HostSettings {
                     choose("lyricSize","歌词字号",(16..38).associate { "$it" to "${it}sp" },"24")
                     choose("lyricGap","歌词行距",(10..44).associate { "$it" to "$it" },"23")
                 }
+                if (page == SettingsPage.GLASS) {
+                    choose("glassStyle", "玻璃材质", GlassStyle.choices, GlassStyle.LIQUID.id)
+                }
                 HostOptions.flags[page]?.forEach { (k,label) ->
+                    if (k == "motion" && data.glassStyle() != GlassStyle.LIQUID) return@forEach
                     if(k!=CatalogSearch.OPT && k!=CatalogPlayer.ALLOW) toggle(k,label)
                 }
                 when(page) {

@@ -85,7 +85,7 @@ QQ 音乐更新后，部分入口可能发生变化。若找不到设置或功�
 <details>
 <summary>界面与歌词动效参考</summary>
 
-- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。底栏、迷你播放器与队列使用 Miuix 的 `GlassNavigationBar` / `glassPanel` / `GlassMaterials`；滚动顶栏与队列回退采样基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
+- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。底栏移植自 [SukiSU Nova](docs/licenses/README.md#liquid-glass) 的 Liquid Glass 实现，迷你播放器与队列复用透镜效果。HyperOS 4 材质使用 Miuix 的 `GlassNavigationBar` 和 `glassPanel`。滚动顶栏与队列回退采样基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
 - 歌词动效参考 [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics)、[Gramophone](https://github.com/FoedusProgramme/Gramophone) 和 [InnerTune](https://github.com/z-huang/InnerTune)，未将其源码或依赖打入安装包。
 - 界面使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）与 AndroidX / Kotlin 组件。
 

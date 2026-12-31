@@ -2,6 +2,9 @@ package io.github.whitemoon319.yinli.glass
 
 import io.github.whitemoon319.yinli.GestureNavigation
 import io.github.whitemoon319.yinli.Yinli
+import io.github.whitemoon319.yinli.GlassStyle
+import io.github.whitemoon319.yinli.glassStyle
+import io.github.whitemoon319.yinli.glassColor
 import io.github.whitemoon319.yinli.enabled
 
 import android.graphics.Rect
@@ -69,6 +72,7 @@ internal class NativeBottom private constructor(
     private val d = nav.resources.displayMetrics.density
     private val desktop = DesktopInsets(page, nav)
     private val glass = !detail && Yinli.enabled("glass")
+    private val custom = if (Yinli.config.glassStyle() == GlassStyle.LIQUID) Yinli.config.glassColor() else null
     private val playerGlass = Yinli.enabled("playerGlass")
     private var hostDark:Boolean? = null
     private var nextSkinCheck=0L
@@ -248,7 +252,7 @@ internal class NativeBottom private constructor(
         var expandedPx = 0
         if (showPlayer && playerGlass) {
             p.changed = true
-            p.contrast(now,layoutChanged || previous.hostDark!=hostDark,HostNavigation.surface(hostDark))
+            p.contrast(now,layoutChanged || previous.hostDark!=hostDark,custom ?: HostNavigation.surface(hostDark))
             p.background?.let(::mask)
             // The 54dp square artwork starts at the top left of the 68dp native touch area.
             // Scale the actual root, so MotionEvent coordinates follow the artwork and buttons.

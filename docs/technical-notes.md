@@ -161,10 +161,11 @@ Android 17，WebView 159，预览页使用 800 × 1664 虚拟显示和 800 × 81
 - 弹出长按菜单或小窗抢焦点时，玻璃随原生控件一起保留。页面是否可见由宿主视图和页面状态决定。完整播放页默认使用 QQ 音乐原界面。
 - 主页面去掉原有底栏的固定外边距。适配的歌曲列表可在玻璃下方滚动，滚到末尾时留出底部控件所需的空间。选中不同布局或特殊皮肤时，效果可能有差异。
 - 迷你播放器按 `MinibarRootLayout` 的实际高度展开。小封面和 `MinibarRectProgressView` 的圆角共用一套尺寸，跟随原生进度，关闭动态取色时保留原色。
-- 底栏、迷你播放器和队列使用 Miuix HyperOS4 玻璃材质；滚动顶栏与队列使用页面底部的局部快照作为背景。队列按面板尺寸以 1/2 线性采样源页面（无 Compose 玻璃时的回退底板改为 1/8 粗采样、双线性放大并叠加半透明主题色），优先取对话框所属 Activity 的 `decorView`，仅在该 Activity 无法解析时回退到最近的活动页面；首个 `OnPreDraw` 投递立即采样，面板尺寸或位置变化后重新采样。自定义首页可见时跳过采样，无快照或采样失败时回退为主题纯色。采样只保存在进程内，独立 Surface 的视频画面可能无法进入背景。
+- `glassStyle` 缺省或未知时使用 `liquid`，`hyperos4` 使用 Miuix 的 `GlassNavigationBar` 和 `glassPanel`。Liquid Glass 在 `drawBackdrop` 中叠加饱和度、模糊与圆角透镜。选中胶囊合成标签和页面两层，按压时加入色散、内阴影及速度形变。迷你播放器与队列使用较弱的深度折射。
+- 滚动顶栏与队列使用页面底部的局部快照作为背景。队列按面板尺寸以 1/2 线性采样源页面（无 Compose 玻璃时的回退底板改为 1/8 粗采样、双线性放大并叠加半透明主题色），优先取对话框所属 Activity 的 `decorView`，仅在该 Activity 无法解析时回退到最近的活动页面；首个 `OnPreDraw` 投递立即采样，面板尺寸或位置变化后重新采样。自定义首页可见时跳过采样，无快照或采样失败时回退为主题纯色。采样只保存在进程内，独立 Surface 的视频画面可能无法进入背景。
 - 玻璃可见时由宿主帧驱动 `PageSampler`：按约 1/4 分辨率采样，并按采样开销在 80/110/160 毫秒（省电 260 毫秒）内节流；同时最多排一个采样任务，内容相同时复用已显示的图像。`QueueSampleScheduler` 将队列的源窗口重绘、面板位置或尺寸变化和失败重试合并到一个主线程回调。首帧立即采样，后续源窗口重绘按上次实际采样时间间隔 200 毫秒（省电 400 毫秒）合并。面板移动或尺寸变化可把任务提前到 80 毫秒后（省电 200 毫秒）。采样失败时最多额外重试两次，关闭时取消回调。
 - `FrostCanvas` 采样时，底栏 `TouchGate` 跳过玻璃子视图的绘制，保留底栏的可见性，避免采样引起源窗口再次重绘。
-- `PageSampler` 在窗口隐藏时停止待执行的采样并释放缓存位图；队列在面板 detach 时关闭 Compose 层并清空快照引用。`motion` 与旧的自定义模糊/折射设置已随 Miuix HyperOS4 材质迁移移除。
+- `PageSampler` 在窗口隐藏时停止待执行的采样并释放缓存位图；队列在面板 detach 时关闭 Compose 层并清空快照引用。Liquid Glass 沿用 `motion`、`glassColor`、`blur`、`lens` 和 `opacity`。底栏与迷你播放器共享倾斜传感器，省电模式或无采样时使用静态高光。
 - 模块使用独立的 Compose 生命周期。热重载时旧实例移除监听器和视图，再还原宿主控件。
 - 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。滚动顶栏与队列采样参考 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 中的模板和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)，保留源码中的来源与许可说明。
 

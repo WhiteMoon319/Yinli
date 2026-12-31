@@ -1,5 +1,7 @@
 package io.github.whitemoon319.yinli.glass
 
+import io.github.whitemoon319.yinli.GlassStyle
+import io.github.whitemoon319.yinli.glassStyle
 import io.github.whitemoon319.yinli.HomePanel
 import io.github.whitemoon319.yinli.Yinli
 import io.github.whitemoon319.yinli.enabled
@@ -82,18 +84,6 @@ internal fun GlassBarScreen(
         val options = Yinli.style
         val paint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
         val dst = remember { android.graphics.Rect() }
-        val accentColor = accent?.let {
-            lerp(Color(it), if (dark) Color.White else Color.Black, if (dark) 0.32f else 0.44f)
-        }
-        val selectedColor = accentColor ?: if (MiuixTheme.isDynamicColor) {
-            MiuixTheme.colorScheme.primary
-        } else {
-            MiuixTheme.colorScheme.onBackground
-        }
-        val indicatorColor = accentColor?.copy(alpha = if (dark) 0.18f else 0.12f)
-            ?: GlassNavigationBarDefaults.indicatorColor()
-        val indicatorPressedColor = accentColor?.copy(alpha = if (dark) 0.30f else 0.20f)
-            ?: GlassNavigationBarDefaults.indicatorPressedColor()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             // Only this layer reads the changing bitmap. The original controls are siblings above us.
             if (effects) Box(Modifier.matchParentSize().alpha(0f).layerBackdrop(backdrop).drawBehind {
@@ -115,39 +105,23 @@ internal fun GlassBarScreen(
                 dst.set(0, 0, size.width.toInt(), size.height.toInt())
                 drawIntoCanvas { it.nativeCanvas.drawBitmap(bmp, null, dst, paint) }
             })
-            if (bars.player && options.enabled("playerGlass")) {
+            val player = if (bars.player && options.enabled("playerGlass")) {
                 val extra = with(LocalDensity.current) { bars.expandedPx.toDp() }
-                PlayerGlass(backdrop, effects, dark, Modifier
-                    .padding(start = BarSize.side, end = BarSize.side, bottom = BarSize.playerBottom(bars.nav))
-                    .fillMaxWidth().height(BarSize.playerHeight + extra))
-            }
-            if (bars.nav && options.enabled("glass") && tabs.isNotEmpty()) key(tabs) {
-                val selected = tabs.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
-                val items = remember(tabs) {
-                    tabs.map { GlassNavigationItem(icon = it.icon(), label = it.title, contentDescription = it.title) }
-                }
-                Box(
-                    Modifier.padding(start = BarSize.side, end = BarSize.side, bottom = BarSize.bottom)
-                        .width(BarSize.navWidth(tabs.size))
-                        .onGloballyPositioned { onBarBounds(it.boundsInRoot()) },
-                ) {
-                    GlassNavigationBar(
-                        items = items,
-                        selectedIndex = selected,
-                        onSelect = { index -> tabs.getOrNull(index)?.let { onSelect(it.key) } },
-                        backdrop = if (effects) backdrop else null,
-                        modifier = Modifier.fillMaxWidth(),
-                        defaultWindowInsetsPadding = false,
-                        style = GlassDefaults.style(dark),
-                        material = GlassMaterials.puredThinGlass(dark),
-                        stroke = GlassEdgeStrokes.forTheme(dark),
-                        shadow = GlassShadows.Float,
-                        height = BarSize.navHeight,
-                        indicatorColor = indicatorColor,
-                        indicatorPressedColor = indicatorPressedColor,
-                        selectedColor = selectedColor,
-                    )
-                }
+                Modifier.padding(start = BarSize.side, end = BarSize.side, bottom = BarSize.playerBottom(bars.nav))
+                    .fillMaxWidth().height(BarSize.playerHeight + extra)
+            } else null
+            val nav = if (bars.nav && options.enabled("glass") && tabs.isNotEmpty()) {
+                Modifier.padding(start = BarSize.side, end = BarSize.side, bottom = BarSize.bottom)
+                    .width(BarSize.navWidth(tabs.size))
+                    .onGloballyPositioned { onBarBounds(it.boundsInRoot()) }
+            } else null
+            val selected = tabs.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
+            val select: (Int) -> Unit = { index -> tabs.getOrNull(index)?.let { onSelect(it.key) } }
+            if (options.glassStyle() == GlassStyle.LIQUID) {
+                LiquidBars(backdrop, effects, dark, accent, player, bars.expandedPx > 0, nav, tabs, selected, select)
+            } else {
+                if (player != null) PlayerGlass(backdrop, effects, dark, player)
+                if (nav != null) key(tabs) { HyperNavigation(nav, tabs, selected, select, backdrop, effects, dark, accent) }
             }
         }
     }
@@ -170,4 +144,44 @@ private fun PlayerGlass(backdrop: Backdrop, enabled: Boolean, dark: Boolean, mod
         shading = false,
         fallback = Modifier.background(MiuixTheme.colorScheme.surfaceContainer, shape),
     ))
+}
+
+@Composable
+private fun HyperNavigation(
+    modifier: Modifier, tabs: List<GlassTab>, selected: Int, select: (Int) -> Unit,
+    backdrop: Backdrop, effects: Boolean, dark: Boolean, accent: Int?,
+) {
+    val accentColor = accent?.let {
+        lerp(Color(it), if (dark) Color.White else Color.Black, if (dark) 0.32f else 0.44f)
+    }
+    val selectedColor = accentColor ?: if (MiuixTheme.isDynamicColor) {
+        MiuixTheme.colorScheme.primary
+    } else {
+        MiuixTheme.colorScheme.onBackground
+    }
+    val indicatorColor = accentColor?.copy(alpha = if (dark) 0.18f else 0.12f)
+        ?: GlassNavigationBarDefaults.indicatorColor()
+    val indicatorPressedColor = accentColor?.copy(alpha = if (dark) 0.30f else 0.20f)
+        ?: GlassNavigationBarDefaults.indicatorPressedColor()
+    val items = remember(tabs) {
+        tabs.map { GlassNavigationItem(icon = it.icon(), label = it.title, contentDescription = it.title) }
+    }
+    Box(modifier) {
+        GlassNavigationBar(
+            items = items,
+            selectedIndex = selected,
+            onSelect = select,
+            backdrop = if (effects) backdrop else null,
+            modifier = Modifier.fillMaxWidth(),
+            defaultWindowInsetsPadding = false,
+            style = GlassDefaults.style(dark),
+            material = GlassMaterials.puredThinGlass(dark),
+            stroke = GlassEdgeStrokes.forTheme(dark),
+            shadow = GlassShadows.Float,
+            height = BarSize.navHeight,
+            indicatorColor = indicatorColor,
+            indicatorPressedColor = indicatorPressedColor,
+            selectedColor = selectedColor,
+        )
+    }
 }

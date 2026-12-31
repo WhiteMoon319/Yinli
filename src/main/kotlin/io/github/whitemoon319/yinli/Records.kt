@@ -44,7 +44,18 @@ internal fun sameOption(a:Any?, b:Any?):Boolean {
         else -> left==right
     }
 }
-private val defaultOn = setOf("directPlayer", "edge", "glass", "playerGlass", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic", "trans", "roma", "extAutoUpdate")
+private val defaultOn = setOf("directPlayer", "edge", "glass", "playerGlass", "motion", "local", "network", "word", "fake", "super", "covers", "offline", "doubleTop", "audio", "glow", "spring", "breathing", "lyricActions", "seek", "swipeUp", "timer", "dynamic", "trans", "roma", "extAutoUpdate")
+// Keep opaque RGB separate from the user's existing material opacity setting.
+internal fun normalizeGlassColor(text: String): String? {
+    val hex = text.trim().removePrefix("#")
+    if (hex.length != 6 || hex.any { it !in "0123456789abcdefABCDEF" }) return null
+    return "#" + hex.uppercase(java.util.Locale.ROOT)
+}
+internal fun JSONObject.glassColor(): Int? = normalizeGlassColor(txt("glassColor"))?.let {
+    it.substring(1).toInt(16) or 0xff000000.toInt()
+}
+internal fun JSONObject.glassStyle() = GlassStyle.from(txt("glassStyle"))
+internal fun JSONObject.liquidOptics() = LiquidOptics(optInt("blur", 4), optInt("lens", 24), optInt("opacity", 62))
 internal fun JSONObject.order(k: String, default: String = "") = txt(k, default).split(',', '，', '、', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 internal fun Context.prefs() = getSharedPreferences("yinli2", Context.MODE_PRIVATE)
 internal fun Context.options() = json(prefs().getString("options", null))

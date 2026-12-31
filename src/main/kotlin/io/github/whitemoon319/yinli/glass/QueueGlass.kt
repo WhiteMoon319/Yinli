@@ -1,5 +1,10 @@
 package io.github.whitemoon319.yinli.glass
 
+import io.github.whitemoon319.yinli.GlassStyle
+import io.github.whitemoon319.yinli.glassStyle
+import io.github.whitemoon319.yinli.Yinli
+import io.github.whitemoon319.yinli.liquidOptics
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
@@ -39,7 +44,7 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 /** Queue sheet corner radius shared by the native outline and the Compose glass surface. */
 internal const val QUEUE_RADIUS_DP = 26
 
-/** Miuix HyperOS4 glass surface used behind the native QQ queue content. */
+/** Glass surface used behind the native QQ queue content. */
 internal class QueueGlassOverlay(context: Context, private val dark: Boolean) {
     private val owner = GlassLifecycleOwner()
     private val frame = mutableStateOf<Bitmap?>(null)
@@ -142,6 +147,8 @@ private fun QueueGlassPanel(
     val paint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
     val shape = remember { GlassShape(cornerRadius = QUEUE_RADIUS_DP.dp) }
     MiuixTheme(colors = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }) {
+        val options = Yinli.style
+        val liquid = options.glassStyle() == GlassStyle.LIQUID
         // Mirror Miuix GlassDialog's HyperOS4 surface recipe, including its
         // dynamic-color adaptation when a color scheme mode is present.
         val material = GlassDialogDefaults.material()
@@ -162,11 +169,18 @@ private fun QueueGlassPanel(
                             )
                         }
                         // Miuix dialog/sheet surfaces scrim the backdrop before blur.
-                        drawRect(GlassDialogDefaults.ScrimColor)
+                        if (!liquid) drawRect(GlassDialogDefaults.ScrimColor)
                     },
                 )
             }
-            Box(
+            if (liquid) {
+                val effects = bitmap != null && isRuntimeShaderSupported()
+                val rim = rememberGravityRotatedHighlight(liquidAngle(effects), extraDegrees = -45f)
+                // Match the native queue's text contrast independently of the bar color.
+                val surface = GlassDialogDefaults.containerColor()
+                LiquidPanel(Modifier.matchParentSize(), glassBackdrop, effects, QUEUE_RADIUS_DP.dp,
+                    remember(options) { options.liquidOptics() }, rim, surface, surface, expanded = true)
+            } else Box(
                 Modifier.matchParentSize().glassPanel(
                     backdrop = if (bitmap != null) glassBackdrop else null,
                     shape = shape,

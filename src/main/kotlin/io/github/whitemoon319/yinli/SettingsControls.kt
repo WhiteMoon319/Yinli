@@ -1,5 +1,8 @@
 package io.github.whitemoon319.yinli
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.InputTransformation
@@ -86,6 +89,28 @@ internal fun arrow() {
     )
 }
 
+@Composable
+internal fun SettingsActivity.glassPicker() {
+    val presets = listOf("跟随主题" to null, "夜黑" to "#101114", "石墨" to "#252832",
+        "雾蓝" to "#21374D", "松绿" to "#173C36", "暖白" to "#FAF6ED", "浅灰" to "#EDF0F5")
+    val current = normalizeGlassColor(settings.txt("glassColor"))
+    val name = presets.firstOrNull { it.second == current }?.first ?: "自定义"
+    row("玻璃颜色", listOfNotNull(name,current).joinToString("  ·  ") + "  ·  底栏和迷你播放器", {
+        choice("玻璃颜色", presets.map { (title,rgb) ->
+            (if (rgb == current) "✓  " else "") + listOfNotNull(title,rgb).joinToString("     ")
+        } + "自定义颜色…") { i ->
+            if (i < presets.size) change("glassColor", presets[i].second)
+            else dialog("输入六位颜色值，如 #16191D",current ?: "#16191D") { text ->
+                val rgb = normalizeGlassColor(text)
+                if (rgb == null) toast("请输入六位十六进制颜色值") else change("glassColor",rgb)
+            }
+        }
+    }) {
+        Box(Modifier.size(24.dp).background(settings.glassColor()?.let { Color(it) }
+            ?: MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(8.dp)))
+        arrow()
+    }
+}
 @Composable
 internal fun SettingsActivity.toggle(k: String, name: String, hint: String = "") {
     val on = settings.enabled(k)
