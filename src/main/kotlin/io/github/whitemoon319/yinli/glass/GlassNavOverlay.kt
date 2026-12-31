@@ -5,7 +5,6 @@ import io.github.whitemoon319.yinli.enabled
 
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -22,22 +21,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.whitemoon319.yinli.GestureNavigation
 import io.github.whitemoon319.yinli.HostUi
 import io.github.whitemoon319.yinli.HomeRendering
 import io.github.whitemoon319.yinli.order
 import io.github.whitemoon319.yinli.GlassLog
+import io.github.whitemoon319.yinli.activityOf
+import io.github.whitemoon319.yinli.hasArtwork
 import java.lang.ref.WeakReference
 
 object GlassNavOverlay {
-    private const val TAG = "QQMusicLrc_GlassControls"
+    internal const val TAG = "QQMusicLrc_GlassControls"
     private const val LEGACY_TAG = "QQMusicLrc_GlassNavBar"
     internal const val DETAIL_ACTIVITY = "com.tencent.qqmusic.activity.base.FragmentActivityWithMinibar"
     private const val HOST_ACTIVITY = "com.tencent.qqmusic.activity.AppStarterActivity"
@@ -56,7 +52,7 @@ object GlassNavOverlay {
     private var started = false
     fun reconfigure() = ui {
         val options = Yinli.config
-        val key = listOf("glass", "glassColor", "playerGlass", "edge", "immersive", "bottom", "corner", "width", "side", "tabs").joinToString { options.optString(it) }
+        val key = listOf("glass", "playerGlass", "edge", "immersive", "bottom", "corner", "width", "side", "tabs").joinToString { options.optString(it) }
         if (key != layoutKey) {
             layoutKey = key
             current?.close()
@@ -80,7 +76,6 @@ object GlassNavOverlay {
         current?.takeIf { it.controller === controller }?.let {
             it.onDesktop = active
             it.layoutChanged = true
-            it.dirty = true
             if (!active) it.gate.acceptNav = false
             it.gate.invalidate()
         }
@@ -131,7 +126,6 @@ object GlassNavOverlay {
                     old.tabs = items
                     old.observedCount = container.childCount
                     old.selectedKey = actual
-                    old.dirty = true
                     return@post
                 }
                 old?.close()
@@ -172,15 +166,6 @@ object GlassNavOverlay {
             val top=act.javaClass.getMethod("getTopInAnimation").invoke(act)
             top?.javaClass?.simpleName?.let { it=="MainDesktopFragment" }
         }.getOrNull()
-    }
-
-    private fun activityOf(context: Context): Activity? {
-        var c = context
-        while (c is ContextWrapper) {
-            if (c is Activity) return c
-            c = c.baseContext
-        }
-        return null
     }
 
     // One-time migration from the proof of concept. Its listener belongs to the old loader.
@@ -240,7 +225,7 @@ object GlassNavOverlay {
     }
 
     private class Session(val act: Activity, val bottom: NativeBottom, initial: List<GlassTab>, key: Int) :
-        ViewTreeObserver.OnPreDrawListener, ViewTreeObserver.OnScrollChangedListener,
+        ViewTreeObserver.OnPreDrawListener,
         ViewTreeObserver.OnGlobalLayoutListener, View.OnAttachStateChangeListener {
         val controller = if (bottom.detail) null else GlassNavOverlay.controller(act)
         var onDesktop = !bottom.detail && (GlassNavOverlay.onDesktop(act,controller) ?: true)
@@ -248,19 +233,36 @@ object GlassNavOverlay {
         var tabs by mutableStateOf(initial)
         var observedCount = bottom.nav.childCount
         var selectedKey by mutableStateOf(key)
+        private var accent by mutableStateOf(
+            if (Yinli.enabled("dynamic") && Yinli.track.hasArtwork) Yinli.track.accent else null,
+        )
         private var bars by mutableStateOf(Bars(false, false))
         private var homeLayer by mutableStateOf<HomeLayer?>(null)
         private val panelLocation=IntArray(2)
         private var suspended=false
         private val sampler = PageSampler(main, bottom.page, gate)
-        private val owner = Owner()
+        private val owner = GlassLifecycleOwner()
         private val cv = ComposeView(act)
         private var closed = false
-        private var capturedWidth = 0
-        private var capturedHeight = 0
-        var dirty = true
+        private var sampling = false
         var layoutChanged = true
         private val compactHeight = (BarSize.sampleHeight.value * bottom.host.resources.displayMetrics.density + 0.5f).toInt()
+
+        /** Low-frequency fallback for a stationary page; real frames sample from onPreDraw. */
+        private val sampleTick = object : Runnable {
+            override fun run() {
+                sampling = false
+                if (closed || gate.visibility != View.VISIBLE || homeLayer != null || !gate.isShown) return
+                sampler.request(SystemClock.uptimeMillis())
+                startSampling()
+            }
+        }
+
+        private fun startSampling() {
+            if (sampling || closed || gate.visibility != View.VISIBLE || homeLayer != null || !gate.isShown) return
+            sampling = true
+            main.postDelayed(sampleTick, if (Yinli.enabled("eco")) 2000L else 1000L)
+        }
 
         fun attached()=!closed && gate.isAttachedToWindow && bottom.frame.parent===bottom.host && bottom.nav.isAttachedToWindow
 
@@ -272,9 +274,13 @@ object GlassNavOverlay {
                 if (!closed) {
                     owner.running(visible && (bars.nav || bars.player))
                     if (visible) {
-                        dirty = true
                         layoutChanged = true
-                    } else sampler.stop(release = true)
+                        startSampling()
+                    } else {
+                        sampler.stop(release = true)
+                        main.removeCallbacks(sampleTick)
+                        sampling = false
+                    }
                 }
             }
             gate.visibility = View.INVISIBLE
@@ -284,7 +290,7 @@ object GlassNavOverlay {
             // The private owner and recomposer make hot reload independent of the previous loader.
             cv.setParentCompositionContext(cv.createLifecycleAwareWindowRecomposer(lifecycle = owner.lifecycle))
             cv.setContent {
-                GlassBarScreen(tabs, selectedKey, bars, sampler.frame, homeLayer, ::select) { r ->
+                GlassBarScreen(tabs, selectedKey, bars, sampler.frame, homeLayer, accent, ::select) { r ->
                     gate.rect.set(r.left, r.top, r.right, r.bottom)
                 }
             }
@@ -299,7 +305,6 @@ object GlassNavOverlay {
             gate.addOnAttachStateChangeListener(this)
             with(host.viewTreeObserver) {
                 addOnPreDrawListener(this@Session)
-                addOnScrollChangedListener(this@Session)
                 addOnGlobalLayoutListener(this@Session)
             }
             GlassLog.i("attached isolated glass, tabs=$tabs selected=$selectedKey desktop=$onDesktop")
@@ -324,13 +329,15 @@ object GlassNavOverlay {
             val source=panel?.glass
             val prior=homeLayer
             if (panel==null || source==null || !panel.isHardwareAccelerated && !source.node.hasDisplayList()) {
-                if (prior!=null) { homeLayer=null;dirty=true }
+                if (prior!=null) homeLayer=null
                 return
             }
             panel.getLocationInWindow(panelLocation);gate.getLocationInWindow(screen)
             val dx=panelLocation[0]-screen[0];val dy=panelLocation[1]-screen[1]
             if (prior?.source!==source || prior.dx!=dx || prior.dy!=dy) {
                 sampler.stop(release=true)
+                main.removeCallbacks(sampleTick)
+                sampling=false
                 homeLayer=HomeLayer(source,dx,dy)
             }
         }
@@ -366,12 +373,11 @@ object GlassNavOverlay {
             gate.acceptNav = false
             main.post { if (!v.isAttachedToWindow) close() }
         }
-        override fun onScrollChanged() { dirty = true }
         override fun onGlobalLayout() {
             val lp=gate.layoutParams as? ViewGroup.MarginLayoutParams
             val guard=GestureNavigation.overlap(bottom.host)
             if (lp!=null && lp.bottomMargin!=guard) {
-                lp.bottomMargin=guard; gate.layoutParams=lp; dirty=true
+                lp.bottomMargin=guard; gate.layoutParams=lp
             }
             layoutChanged = true
             // The user can add or remove tabs without changing the current selection.
@@ -380,15 +386,12 @@ object GlassNavOverlay {
                 observedCount = count
                 onNavChanged(bottom.nav, selectedKey)
             }
-            if (bottom.page.isDirty || gate.width != capturedWidth || gate.height != capturedHeight) {
-                capturedWidth = gate.width
-                capturedHeight = gate.height
-                dirty = true
-            }
         }
 
         override fun onPreDraw(): Boolean {
             if (closed) return true
+            val nextAccent = if (Yinli.enabled("dynamic") && Yinli.track.hasArtwork) Yinli.track.accent else null
+            if (accent != nextAccent) accent = nextAccent
             if (retired || act.isDestroyed || act.isFinishing || !gate.isAttachedToWindow) {
                 main.post { close() }
                 return true
@@ -400,7 +403,7 @@ object GlassNavOverlay {
                 return true
             }
             if (suspended) {
-                suspended=false;dirty=true;layoutChanged=true;owner.running(bars.nav || bars.player)
+                suspended=false;layoutChanged=true;owner.running(bars.nav || bars.player)
             }
             if (gate.windowVisibility != View.VISIBLE) return true
             try {
@@ -422,16 +425,20 @@ object GlassNavOverlay {
                     gate.visibility = if (visible) View.VISIBLE else View.INVISIBLE
                     owner.running(visible)
                     if (report && next.nav) selected(bottom.nav)?.let { selectedKey = it }
-                    if (!next.nav && !next.player) sampler.stop()
-                    dirty = true
+                    if (!next.nav && !next.player) {
+                        sampler.stop()
+                        main.removeCallbacks(sampleTick)
+                        sampling = false
+                    }
                     if (report) GlassLog.i("nav=${next.nav} player=${next.player} desktop=$onDesktop selected=$selectedKey expanded=${next.expandedPx}")
                 }
                 syncHomeLayer()
-                // No timer on a stationary page. A native invalidation, scroll or layout
-                // requests one coalesced update after this traversal has completed.
-                if (gate.visibility == View.VISIBLE && (dirty || bottom.page.isDirty)) {
-                    if (homeLayer==null) sampler.request(now)
-                    dirty = false
+                // Real scroll/animation frames refresh through onPreDraw. sampleTick
+                // is only a low-frequency fallback for a stationary page, so idle
+                // windows are not woken every 60ms just to redraw an unchanged page.
+                if (gate.visibility == View.VISIBLE && homeLayer == null) {
+                    sampler.request(now)
+                    startSampling()
                 }
             } catch (t: Throwable) {
                 GlassLog.e("glass draw failed, restoring native controls", t)
@@ -447,13 +454,14 @@ object GlassNavOverlay {
             if (current === this) current = null
             gate.acceptNav = false
             gate.windowChanged = null
+            main.removeCallbacks(sampleTick)
+            sampling = false
             bottom.nav.removeOnAttachStateChangeListener(this)
             gate.removeOnAttachStateChangeListener(this)
             with(bottom.host.viewTreeObserver) {
                 if (isAlive) {
                     removeOnPreDrawListener(this@Session)
                     removeOnGlobalLayoutListener(this@Session)
-                    removeOnScrollChangedListener(this@Session)
                 }
             }
             runCatching { bottom.restore() }
@@ -487,15 +495,4 @@ object GlassNavOverlay {
         }
     }
 
-    private class Owner : SavedStateRegistryOwner {
-        private val registry = LifecycleRegistry(this)
-        private val saved = SavedStateRegistryController.create(this).apply { performRestore(null) }
-        override val lifecycle: Lifecycle get() = registry
-        override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
-        init { registry.currentState = Lifecycle.State.CREATED }
-        fun running(value: Boolean) {
-            registry.currentState = if (value) Lifecycle.State.RESUMED else Lifecycle.State.CREATED
-        }
-        fun destroy() { registry.currentState = Lifecycle.State.DESTROYED }
-    }
 }

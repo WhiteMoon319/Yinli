@@ -70,15 +70,17 @@ dependencies {
     // LX Music / MusicFree plugins are modern JavaScript (async/await, promises).
     implementation("wang.harlon.quickjs:wrapper-android:3.2.3")
     compileOnly("androidx.activity:activity:1.12.4") { isTransitive = false }
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4") { isTransitive = false }
-    compileOnly("top.yukonga.miuix.kmp:miuix-core-android:0.9.4") { isTransitive = false }
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-core-android:0.9.5-rc08") { isTransitive = false }
     compileOnly("androidx.core:core:1.16.0") { isTransitive = false }
     compileOnly("androidx.lifecycle:lifecycle-viewmodel-android:2.9.4") { isTransitive = false }
     compileOnly("androidx.navigationevent:navigationevent-android:1.1.2") { isTransitive = false }
     compileOnly(files("provided/libxposed-api-102.jar"))
     implementation(files("libs/SuperLyricApi-4.0.jar"))
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc08")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc08")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains:annotations:23.0.0")
     testImplementation("junit:junit:4.13.2")
