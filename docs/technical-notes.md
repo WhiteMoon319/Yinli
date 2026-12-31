@@ -161,11 +161,11 @@ Android 17，WebView 159，预览页使用 800 × 1664 虚拟显示和 800 × 81
 - 弹出长按菜单或小窗抢焦点时，玻璃随原生控件一起保留。页面是否可见由宿主视图和页面状态决定。完整播放页默认使用 QQ 音乐原界面。
 - 主页面去掉原有底栏的固定外边距。适配的歌曲列表可在玻璃下方滚动，滚到末尾时留出底部控件所需的空间。选中不同布局或特殊皮肤时，效果可能有差异。
 - 迷你播放器按 `MinibarRootLayout` 的实际高度展开。小封面和 `MinibarRectProgressView` 的圆角共用一套尺寸，跟随原生进度，关闭动态取色时保留原色。
-- 两块玻璃共用页面底部的局部低分辨率采样，支持模糊、折射和边缘高光。采样只保存在进程内，独立 Surface 的视频画面可能无法进入背景。
-- 1.5 版把背景采样安排在当前绘制结束后。滑动或布局变化触发刷新，同时最多排一个采样任务。宽高各取原来的四分之一，按采样开销把两次采样的间隔控制在 80 到 160 毫秒。内容相同时复用已显示的图像。
-- 两个底板和选中指示器共用一次姿态监听。窗口隐藏时停止待执行的采样并释放两张缓存位图。
+- 底栏、迷你播放器和队列使用 Miuix HyperOS4 玻璃材质；滚动顶栏与队列使用页面底部的局部快照作为背景。队列按面板尺寸以 1/2 线性采样源页面（无 Compose 玻璃时的回退底板改为 1/8 粗采样、双线性放大并叠加半透明主题色），优先取对话框所属 Activity 的 `decorView`，仅在该 Activity 无法解析时回退到最近的活动页面；首个 `OnPreDraw` 投递立即采样，面板尺寸或位置变化后重新采样。自定义首页可见时跳过采样，无快照或采样失败时回退为主题纯色。采样只保存在进程内，独立 Surface 的视频画面可能无法进入背景。
+- 玻璃可见时由宿主帧驱动 `PageSampler`：按约 1/4 分辨率采样，并按采样开销在 80/110/160 毫秒（省电 260 毫秒）内节流；同时最多排一个采样任务，内容相同时复用已显示的图像。队列不按固定周期重绘源页面：仅在源窗口实际绘制时合并请求，最多每 200 毫秒（省电 400 毫秒）采样一次；节流窗口内的最后一次重绘会保留一次到期补采样，关闭时取消，面板几何变化仍立即重新采样。
+- `PageSampler` 在窗口隐藏时停止待执行的采样并释放缓存位图；队列在面板 detach 时关闭 Compose 层并清空快照引用。`motion` 与旧的自定义模糊/折射设置已随 Miuix HyperOS4 材质迁移移除。
 - 模块使用独立的 Compose 生命周期。热重载时旧实例移除监听器和视图，再还原宿主控件。
-- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。底栏与折射代码基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 中的模板和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)，保留源码中的来源与许可说明。
+- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。滚动顶栏与队列采样参考 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 中的模板和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)，保留源码中的来源与许可说明。
 
 ## Hook 点（名字由运行时 discovery 得到，下列为 20.7.5.8 实际值）
 
@@ -222,7 +222,7 @@ Android 17，WebView 159，预览页使用 800 × 1664 虚拟显示和 800 × 81
 - **播放页**（`HostViews.kt`）：以全屏 `TouchEventAwareFrameLayout` 为页面根（与音璃 `PlayerPanel` 是兄弟节点），在底部寻找横向排列的 5 个可点击叶子控件；中间按钮明显大于两侧（播放键）且位于下半屏，即识别为 循环/上一首/播放/下一首/队列。进度条取最宽的可见 `SeekBar`；收起按钮取左上角小可点击控件；封面取最大近方形可见图片。播放键/进度条/模式/原生根都不再回退旧资源 ID。
 - **首页/我的净化**（`Decorations.kt`）：分类标签按 `*TabView*` 容器筛选标题文本；顶栏按 `TranslationListenableRelativeLayout` 找到 `*SearchInputAnimationView` 的可点击祖先，按全宽 `ImageView` 找背景图；账号卡由 `LightTextView` 向上找到 `RecyclerView` 直接子项，以头像 `AsyncEffectImageView` 与用户名几何关系确定头像、昵称、箭头并重建 `AccountPanel`。
 - **账号卡重建**：把保留的头像/角标/昵称/箭头移入 `AccountPanel`，其余原生子视图隐藏但**保留在视图树中**，让宿主 ViewHolder 的延迟 `findView` 仍能返回非空；不摘除子视图。
-- **队列玻璃**（`QueueStyle`）：打开时及每帧 `OnPreDrawListener` 遍历面板，按几何结构隐藏全宽无子控件的细条（原生分隔/阴影）、清除全宽底板背景；给 `RecyclerView` 安装子视图挂载监听，翻页/回收绑定的新行在附加时同步清底板，避免快速滚动闪黑底。
+- **队列玻璃**（`QueueStyle`）：仅在父容器为 `FrameLayout` 或 `CoordinatorLayout` 时，把 `QueueGlassOverlay` 作为面板的兄弟层插入，按面板的尺寸、位置和变换同步 ComposeView，清空原生底板并把面板 elevation 归零；其他父容器保守回退为 `Frost` 采样背景。首帧和几何变化时用 `Frost` 采样源页面，采样层只作为 backdrop 源，材质按 Miuix `GlassDialog` 配方绘制。打开时及每帧 `OnPreDrawListener` 遍历面板，按几何结构隐藏全宽无子控件的细条（原生分隔/阴影）、清除全宽底板背景；给 `RecyclerView` 安装子视图挂载监听，翻页/回收绑定的新行在附加时同步清底板，避免快速滚动闪黑底。
 - **播放页收藏与更多**（2.1.2）：`PlayerPanel` 的「更多操作」与收藏按钮不再缺失入口，改为从原生播放页根遍历可点击叶子并按尺寸/形状筛选图标：`更多` 取播放控制栏正上方那一排等距图标的最右项，`收藏` 取右侧中部、位于该行上方的同尺寸图标；不依赖资源 ID 或混淆类名。2.1.3 起两者共用一次图标扫描，并清理 `DesktopInsets` 残留的旧版资源 ID 与未使用的 `HostUi.hostId/child`，桌面父容器改按父子结构判断。
 - **边缘手势/顶栏/迷你播放器**：`GestureNavigation` 以 `TouchEventAwareFrameLayout` 和 `ClipBottomConstraintLayout` 定位；`DesktopHeader`/`NativeBottom` 以类名与层级关系定位，不写死混淆 ID。
 
