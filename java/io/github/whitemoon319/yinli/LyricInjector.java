@@ -269,7 +269,7 @@ final class LyricInjector {
 
     /**
      * 行级歌词：
-     *  1) 假逐字——把 LRC 行按字数均摊合成字级 QRC 明文 → helper.c.g 解析成 type=20 的 k
+     *  1) 假逐字——按 LRC 行时长和字词权重合成字级 QRC 明文 → helper.c.g 解析成 type=20 的 k
      *  2) 失败时回退真实 LRC 解析（helper.c.d）
      */
     // The player may have finished parsing before the module was attached. Read the

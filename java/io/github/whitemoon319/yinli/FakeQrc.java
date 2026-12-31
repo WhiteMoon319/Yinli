@@ -2,6 +2,7 @@ package io.github.whitemoon319.yinli;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -32,7 +33,6 @@ final class FakeQrc {
     private static final double MS_PER_WEIGHT = 330.0;
     private static final double LATIN_SYLLABLE_WEIGHT = 1.45;
     private static final double FINAL_VOCAL_BOOST = 1.25;
-    private static final double MAX_LINE_STRETCH = 1.35;
     private static final long MAX_LAST_LINE_MS = 8000L;
     /** 单字虚词通常比实词短；整行空间不足时仍会统一压缩。 */
     private static final String SHORT_PARTICLES = "的了着吗呢吧啊呀哦嗯嘛啦呗么";
@@ -81,6 +81,10 @@ final class FakeQrc {
 
     // Translation and pronunciation only need timestamps, never estimated words.
     static List<Raw> timedText(String lrc) {
+        return timedText(lrc, false);
+    }
+
+    private static List<Raw> timedText(String lrc, boolean keepEmptyMarkers) {
         long offset = 0;
         Matcher om = OFFSET_TAG.matcher(lrc);
         if (om.find()) {
@@ -105,7 +109,7 @@ final class FakeQrc {
             }
             if (times.isEmpty()) continue;
             String text = line.substring(lastEnd).trim();
-            if (text.isEmpty()) continue;
+            if (text.isEmpty() && !keepEmptyMarkers) continue;
             // A repeated timestamp expands the same text into multiple word timelines.
             expanded += (long) times.size() * text.length();
             if (expanded > 420_000 || raws.size() + times.size() > 6000) return new ArrayList<>();
@@ -131,10 +135,18 @@ final class FakeQrc {
         ArrayList<Ln> out = new ArrayList<>();
         if (lrc == null) return out;
         try {
-            List<Raw> uniq = timedText(lrc);
+            // 空时间行可标记间奏起点，只用来截断上一句。
+            List<Raw> uniq = timedText(lrc, true);
+            int next = 0;
             int n = uniq.size();
             for (int i = 0; i < n; i++) {
                 Raw cur = uniq.get(i);
+                if (cur.text.isEmpty()) continue;
+                if (next <= i) {
+                    next = i + 1;
+                    while (next < n && uniq.get(next).start == cur.start) next++;
+                }
+                long end = next < n ? uniq.get(next).start : songDurationMs;
                 List<String> toks = tokenize(cur.text);
                 if (toks.isEmpty()) continue;
                 double[] weights = new double[toks.size()];
@@ -152,50 +164,33 @@ final class FakeQrc {
                     weights[finalVocal] = original * FINAL_VOCAL_BOOST;
                     totalW += weights[finalVocal] - original;
                 }
-                if (totalW <= 0) {
-                    totalW = toks.size();
-                    for (int j = 0; j < weights.length; j++) weights[j] = 1.0;
+                // 只有末行缺少结束标记、且曲尾未知或可能有长尾奏时才估算行长。
+                if (next == n && (end <= cur.start || end - cur.start > MAX_LAST_LINE_MS)) {
+                    long estimate = Math.round(totalW * MS_PER_WEIGHT);
+                    end = cur.start + Math.min(MAX_LAST_LINE_MS, Math.max(500, estimate));
                 }
 
-                long est = Math.round(totalW * MS_PER_WEIGHT);
-                if (est < 500) est = 500;
-
-                long end;
-                long nextStart = nextDistinctStart(uniq, i);
-                if (nextStart > cur.start) {
-                    long gap = nextStart - cur.start;
-                    long target;
-                    if (gap < est) {
-                        target = gap; // dense line: use available time
-                    } else {
-                        // Leave some breath before the next line, but don't drag a short line
-                        // through a long instrumental pause. This also lets line tempo vary.
-                        long upper = Math.round(est * MAX_LINE_STRETCH);
-                        long stretch = Math.round(gap * 0.88);
-                        target = Math.max(est, Math.min(stretch, upper));
-                        target = Math.min(target, gap);
-                    }
-                    end = cur.start + Math.max(1, target);
-                    if (end <= cur.start) end = cur.start + Math.max(1, Math.min(gap, 600));
-                } else {
-                    long remain = songDurationMs > cur.start ? songDurationMs - cur.start : 0;
-                    long cap = remain > 0 ? Math.min(remain, est) : est;
-                    if (cap > MAX_LAST_LINE_MS) cap = MAX_LAST_LINE_MS;
-                    end = cur.start + Math.max(cap, 300);
+                long span = end - cur.start;
+                if (span < toks.size()) {
+                    // QRC 的最小单位为 1 ms。时间过短时整句高亮，保留原文且不越界。
+                    out.add(new Ln(cur.text, cur.start, end, Collections.singletonList(
+                            new Wt(cur.text, cur.start, span))));
+                    continue;
                 }
-
                 ArrayList<Wt> words = new ArrayList<>(toks.size());
-                long span = Math.max(1, end - cur.start);
+                long cursor = cur.start;
                 double acc = 0;
                 for (int j = 0; j < toks.size(); j++) {
-                    String tok = toks.get(j);
-                    long ws = cur.start + (long) Math.floor(span * acc / totalW + 1e-9);
                     acc += weights[j];
-                    long we = (j == toks.size() - 1)
-                            ? end
-                            : cur.start + (long) Math.floor(span * acc / totalW + 1e-9);
-                    if (we <= ws) we = ws + 1;
-                    words.add(new Wt(tok, ws, we - ws));
+                    int remaining = toks.size() - j - 1;
+                    // 对累计边界取整，给余下每个词至少留 1 ms，最后一个词恰好到行尾。
+                    long boundary = end;
+                    if (remaining > 0) {
+                        long target = cur.start + Math.round(span * acc / totalW);
+                        boundary = Math.max(cursor + 1, Math.min(target, end - remaining));
+                    }
+                    words.add(new Wt(toks.get(j), cursor, boundary - cursor));
+                    cursor = boundary;
                 }
                 out.add(new Ln(cur.text, cur.start, end, words));
             }
@@ -203,16 +198,6 @@ final class FakeQrc {
             Utils.log("FakeQrc.fromLrc failed: " + t);
         }
         return out;
-    }
-
-    /** 后续行可能与前一行共享时间戳；寻找真正更晚的起点，避免前一行被拉得过长。 */
-    private static long nextDistinctStart(List<Raw> rows, int index) {
-        long origin = rows.get(index).start;
-        for (int i = index + 1; i < rows.size(); i++) {
-            long start = rows.get(i).start;
-            if (start > origin) return start;
-        }
-        return origin;
     }
 
     /** 生成 QQ QRC 明文 content：`[行起点,行时长]词(字起点,字时长)版(...)...` */
