@@ -69,7 +69,7 @@ internal object ExtPicker {
         }
         val showing = active?.get()
         if (showing != null && showing.isShowing) {
-            if (showing.trackKey == track.key) return // 同一首歌的面板已打开
+            if (showing.trackKey == track.key && showing.belongsTo(act)) return // 当前 Activity 已打开同一首歌
             runCatching { showing.dismiss() }
         }
         val sheet = PickerSheet(act, track, sources)
@@ -125,6 +125,7 @@ internal object ExtPicker {
         private val bannerText: TextView
 
         val trackKey: String get() = key
+        fun belongsTo(activity: Activity): Boolean = host === activity
 
         private fun dp(n: Int): Int = root.dp(n)
 
@@ -145,7 +146,7 @@ internal object ExtPicker {
             setCanceledOnTouchOutside(true)
             val w = requireNotNull(window)
             w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            w.setDimAmount(.32f)
+            w.setDimAmount(YinliUi.dialogDim)
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             w.setGravity(Gravity.BOTTOM)
             w.setWindowAnimations(0)

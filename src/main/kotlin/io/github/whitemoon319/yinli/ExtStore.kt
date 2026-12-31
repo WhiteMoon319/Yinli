@@ -138,7 +138,7 @@ internal object ExtStore {
     }
 
     /** Marks the result of an update check without touching the script. */
-    fun touch(ctx: Context, id: String, at: Long, error: String = "") = synchronized(lock) {
+    fun touch(ctx: Context, id: String, at: Long, error: String = ""): Unit = synchronized(lock) {
         val list = sources(ctx)
         if (list.none { it.id == id }) return
         // checkedAt/error do not change the script or its capabilities; avoid
@@ -156,7 +156,7 @@ internal object ExtStore {
         save(ctx, sources(ctx).map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
 
-    fun markError(ctx: Context, id: String, error: String) = synchronized(lock) {
+    fun markError(ctx: Context, id: String, error: String): Unit = synchronized(lock) {
         val list = sources(ctx)
         if (list.none { it.id == id && it.error != error.take(160) }) return
         save(ctx, list.map { if (it.id == id) it.copy(error = error.take(160)) else it }, bumpRev = false)

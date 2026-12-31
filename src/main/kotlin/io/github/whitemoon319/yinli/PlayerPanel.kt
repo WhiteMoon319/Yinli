@@ -5,7 +5,6 @@ import android.content.*
 import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -83,11 +82,19 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private val title = label("",24,255,true)
     private val artist = label("",16,184)
     // "换源" chip beside the song title: opens the extension-source picker (ui owns ExtPicker).
-    private val sourceChip = label("换源",12,220,true).apply {
-        contentDescription="更换音源"; gravity=Gravity.CENTER
-        setPadding(dp(9),dp(3),dp(9),dp(3))
-        maxWidth=dp(150)
-        background=glass(99,0x2effffff,0x46ffffff)
+    private val sourceChip = label(
+        SourceChipStyle.FALLBACK_LABEL,
+        SourceChipStyle.TEXT_SIZE,
+        SourceChipStyle.TEXT_ALPHA,
+        true,
+    ).apply {
+        contentDescription=SourceChipStyle.FALLBACK_DESCRIPTION; gravity=Gravity.CENTER
+        setPadding(
+            dp(SourceChipStyle.PAD_H_DP),dp(SourceChipStyle.PAD_V_DP),
+            dp(SourceChipStyle.PAD_H_DP),dp(SourceChipStyle.PAD_V_DP),
+        )
+        maxWidth=dp(SourceChipStyle.MAX_WIDTH_DP)
+        background=SourceChipStyle.background(resources.displayMetrics.density)
     }
     private val titleRow=LinearLayout(act).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
     private val hint = label("",12,165)
@@ -180,7 +187,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         mini.visibility=if (lyrics && !wide) VISIBLE else GONE
         mode.visibility=if (mini.visibility==VISIBLE) GONE else VISIBLE
         fullButton.visibility=if (wide) VISIBLE else GONE
-        card.background=if (lyrics && !wide) null else glass(YinliUi.playerRadius,0x2effffff,0x46ffffff)
+        card.background=if (lyrics && !wide) null else glassDrawable(resources.displayMetrics.density,YinliUi.playerRadius,0x2effffff,0x46ffffff)
         val x=dp(if (compact) 5 else 13);val y=dp(if (compact) 1 else 10)
         card.setPadding(x,y,x,y)
         row.layoutParams=row.layoutParams.apply { height=dp(if (wide) 54 else if (lyrics) 62 else 78) }
@@ -237,7 +244,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         val available=if (sourceChip.visibility==View.VISIBLE) {
             val spec=View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED)
             sourceChip.measure(spec,spec)
-            main-padding-sourceChip.measuredWidth-dp(8)
+            main-padding-sourceChip.measuredWidth-dp(SourceChipStyle.GAP_DP)
         } else main-padding
         if (available>0 && title.maxWidth!=available) {
             title.maxWidth=available
@@ -245,9 +252,6 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         }
     }
     private fun LinearLayout.item(v:View, w:Int, h:Int, weight:Float=0f) = addView(v,LinearLayout.LayoutParams(w,h,weight))
-    private fun glass(radius:Int, fill:Int, edge:Int):GradientDrawable = GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(fill,alpha(fill,(Color.alpha(fill)*.55f).toInt()))).apply {
-        cornerRadius=dp(radius).toFloat(); setStroke(maxOf(1,dp(1)/2),edge)
-    }
     private fun toast(text:String) = Toast.makeText(act,text,Toast.LENGTH_SHORT).show()
     private fun action(block:()->Unit) { runCatching(block).onFailure { GlassLog.w("player action $it"); toast("当前版本暂不支持该操作") } }
     init {
@@ -322,7 +326,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         // ellipsize so the chip always stays on screen.
         titleRow.item(title,-2,-2)
         titleRow.addView(sourceChip,LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            marginStart=dp(8)
+            marginStart=dp(SourceChipStyle.GAP_DP)
         })
         titleRow.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> fitTitle() }
         sourceChip.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> fitTitle() }
@@ -330,14 +334,14 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         artist.setPadding(0,dp(6),0,0)
         info.item(artist,-1,-2)
         artist.setOnLongClickListener {
-            if (Yinli.enabled(ExtKeys.ON) && song.title.isNotBlank()) ExtPicker.open(act,song)
+            if (sourceEntryAvailable() && song.title.isNotBlank()) ExtPicker.open(act,song)
             true
         }
-        sourceChip.setOnClickListener { if (Yinli.enabled(ExtKeys.ON) && song.title.isNotBlank()) ExtPicker.open(act,song) }
+        sourceChip.setOnClickListener { if (sourceEntryAvailable() && song.title.isNotBlank()) ExtPicker.open(act,song) }
         hint.setPadding(0,dp(6),0,0);info.item(hint,-1,-2)
         info.setOnLongClickListener { action { editSong() };true }
         if ("收藏" in selectedActions) { details.item(favorite,dp(51),dp(56));favorite.setOnClickListener { invoke("收藏") } }
-        body.item(card,-1,-2); card.background=glass(YinliUi.playerRadius,0x2effffff,0x46ffffff)
+        body.item(card,-1,-2); card.background=glassDrawable(resources.displayMetrics.density,YinliUi.playerRadius,0x2effffff,0x46ffffff)
         card.item(seek,-1,dp(32))
         val times = LinearLayout(act).apply { setPadding(dp(8),0,dp(8),0); gravity=Gravity.CENTER_VERTICAL }
         times.item(leading,dp(62),-2); times.item(tip,0,-1,1f); tip.gravity=Gravity.CENTER
@@ -534,8 +538,8 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             if (options.enabled("timer")) add("定时关闭")
             if ("队列" in selectedActions) add("完整队列")
             if (track.title.isNotBlank()) add("复制歌曲信息")
-            // Own tickets (NetEase or extension) may be re-sourced again; keep the entry available.
-            if (track.title.isNotBlank() && Yinli.enabled(ExtKeys.ON)) add("更换音源…")
+            // Own tickets (NetEase or extension) may be re-sourced again while a usable source is enabled.
+            if (track.title.isNotBlank() && sourceEntryAvailable()) add("更换音源…")
             add("QQ 音乐更多操作")
         }
         menu(track.title.ifBlank { "更多操作" },optionsList) { i ->
@@ -869,27 +873,42 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         }
         title.text=song.title.ifBlank { "正在播放" }
         artist.text=song.artist
-        val extOn=Yinli.enabled(ExtKeys.ON)
-        if (extOn) {
-            val sourceLabel=song.sourceName.ifBlank { "换源" }
-            if (sourceChip.text.toString()!=sourceLabel) {
-                sourceChip.text=sourceLabel
-                sourceChip.contentDescription=if (song.sourceName.isNotBlank()) "当前音源：${song.sourceName}，点按更换音源" else "更换音源"
-            }
-        } else if (sourceChip.text.toString()!="换源") {
-            sourceChip.text="换源"
-            sourceChip.contentDescription="更换音源"
-        }
-        val chipVisibility=if (extOn) View.VISIBLE else View.GONE
-        if (sourceChip.visibility!=chipVisibility) {
-            sourceChip.visibility=chipVisibility
-            fitTitle()
-        }
+        syncSourceChip()
         miniTitle.text=title.text;miniArtist.text=artist.text
         mode.text=song.album.ifBlank { "正在播放" }
         hint.text=song.audio;hint.visibility=if (hint.text.isNullOrBlank() || (wide && height<dp(450))) GONE else VISIBLE
         words.status=song.lyricsStatus
         if (showingWords && !lyricPane.stageOnly) words.update(song.lines,current,playing)
+    }
+
+    /** Refresh only the source entry; extension switches or usable sources can change without replacing Track. */
+    fun refreshSourceEntry() {
+        syncSourceChip()
+    }
+
+    /** The entry is useful only when extensions are on and at least one enabled source can search and resolve. */
+    private fun sourceEntryAvailable(): Boolean =
+        Yinli.enabled(ExtKeys.ON) && runCatching { ExtCatalog.enabled() }.getOrDefault(false)
+
+    private fun syncSourceChip() {
+        val available=sourceEntryAvailable()
+        if (available) {
+            val sourceLabel=SourceChipStyle.label(song.sourceName)
+            val sourceDescription=SourceChipStyle.description(song.sourceName)
+            if (sourceChip.text.toString()!=sourceLabel) sourceChip.text=sourceLabel
+            if (sourceChip.contentDescription?.toString()!=sourceDescription) {
+                sourceChip.contentDescription=sourceDescription
+            }
+        } else if (sourceChip.text.toString()!=SourceChipStyle.FALLBACK_LABEL ||
+            sourceChip.contentDescription?.toString()!=SourceChipStyle.FALLBACK_DESCRIPTION) {
+            sourceChip.text=SourceChipStyle.FALLBACK_LABEL
+            sourceChip.contentDescription=SourceChipStyle.FALLBACK_DESCRIPTION
+        }
+        val chipVisibility=if (available) View.VISIBLE else View.GONE
+        if (sourceChip.visibility!=chipVisibility) {
+            sourceChip.visibility=chipVisibility
+            fitTitle()
+        }
     }
     private fun sync(now:Long) {
         if (inFlight || now < readAt || now < waitSeek) return
