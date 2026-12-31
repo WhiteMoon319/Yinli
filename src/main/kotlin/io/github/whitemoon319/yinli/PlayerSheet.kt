@@ -36,7 +36,7 @@ internal class PlayerSheet(private val host:Activity, title:String, labels:List<
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setCancelable(true);setCanceledOnTouchOutside(true)
         val w=requireNotNull(window)
-        w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));w.setDimAmount(.26f)
+        w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));w.setDimAmount(YinliUi.dialogDim)
         w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         w.setGravity(Gravity.BOTTOM);w.setWindowAnimations(0)
         w.setDecorFitsSystemWindows(false)

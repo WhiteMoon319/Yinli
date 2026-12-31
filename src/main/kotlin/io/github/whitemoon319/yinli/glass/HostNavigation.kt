@@ -86,9 +86,13 @@ internal object HostNavigation {
         return if (dark==light) null else dark
     }
 
-    fun surface(custom:Int?, dark:Boolean?):Int? = custom ?: when (dark) {
+    fun surface(dark:Boolean?):Int? = when (dark) {
         true -> 0xff191b20.toInt()
         false -> 0xfff6f7fa.toInt()
         null -> null
     }
+
+    /** Legacy two-argument entry point for precompiled smoke callers. */
+    @Deprecated("Use surface(dark)")
+    fun surface(custom:Int?, dark:Boolean?):Int? = custom ?: surface(dark)
 }

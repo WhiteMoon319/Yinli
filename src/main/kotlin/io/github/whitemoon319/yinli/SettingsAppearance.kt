@@ -18,13 +18,8 @@ internal fun SettingsActivity.glassSettings() {
         toggle("queue", "悬浮播放队列")
         toggle("round", "统一专辑与歌单圆角")
     }
-    group("颜色与质感") {
-        glassPicker()
+    group("颜色") {
         toggle("dynamic", "封面动态取色")
-        toggle("motion", "重力高光")
-        number("blur", "模糊半径", 4, 0..20, 1)
-        number("lens", "折射强度", 24, 0..36, 2)
-        number("opacity", "底板不透明度", 62, 20..98, 4, "%")
     }
     group("尺寸与位置") {
         number("corner", "播放器圆角", 25, 12..32, 1)

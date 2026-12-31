@@ -23,7 +23,7 @@ internal object HostOptions {
         SettingsPage.HOME to mapOf("homePanel" to "音璃首页"),
         SettingsPage.PLAYER to linkedMapOf("player" to "音璃播放页","directPlayer" to "从迷你播放器直达","breathing" to "封面呼吸","audio" to "显示音频参数"),
         SettingsPage.LYRICS to linkedMapOf("glow" to "逐字发光","spring" to "弹簧滚动","trans" to "翻译歌词","roma" to "音译歌词"),
-        SettingsPage.GLASS to linkedMapOf("glass" to "玻璃底栏","playerGlass" to "迷你播放器玻璃","topGlass" to "滚动玻璃顶栏","queue" to "悬浮播放队列","round" to "统一圆角","dynamic" to "封面动态取色","motion" to "重力高光"),
+        SettingsPage.GLASS to linkedMapOf("glass" to "玻璃底栏","playerGlass" to "迷你播放器玻璃","topGlass" to "滚动玻璃顶栏","queue" to "悬浮播放队列","round" to "统一圆角","dynamic" to "封面动态取色"),
         SettingsPage.NAV to linkedMapOf("edge" to "适配手势小白条","immersive" to "沉浸式底部","mine" to "精简我的页面","live" to "隐藏直播入口","shop" to "隐藏商城入口","hint" to "隐藏搜索推荐词","tips" to "隐藏悬浮挂件","dots" to "隐藏红点"),
         SettingsPage.GESTURES to linkedMapOf("doubleTop" to "双击标签回到顶部","swipeUp" to "上滑打开播放页","timer" to "长按播放设置定时关闭","doubleLike" to "双击封面收藏","seek" to "拖动封面调节进度","lyricActions" to "长按歌词操作"),
         SettingsPage.DIAGNOSTICS to mapOf("eco" to "省电模式"))

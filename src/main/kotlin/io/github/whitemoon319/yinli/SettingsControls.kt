@@ -1,23 +1,25 @@
 package io.github.whitemoon319.yinli
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.window.WindowDialog
-import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.icon.symbol.ArrowRight
+import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
 internal fun SettingsActivity.buttons(confirm: String = "确定", accept: () -> Unit) {
@@ -30,11 +32,16 @@ internal fun SettingsActivity.buttons(confirm: String = "确定", accept: () -> 
 }
 internal fun SettingsActivity.dialog(title: String, content: String, action: (String) -> Unit) {
     overlay = {
-        var field by remember { mutableStateOf(content) }
+        val field = rememberTextFieldState(initialText = content)
         WindowDialog(show=true, title=title, onDismissRequest={ overlay=null }) {
             Column {
-                TextField(value=field,onValueChange={ field=it.take(200) },modifier=Modifier.fillMaxWidth(),singleLine=true)
-                buttons { action(field.trim()) }
+                TextField(
+                    state = field,
+                    modifier = Modifier.fillMaxWidth(),
+                    inputTransformation = InputTransformation.maxLengthTrim(200),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                )
+                buttons { action(field.text.toString().trim()) }
             }
         }
     }
@@ -71,31 +78,14 @@ internal fun row(label:String, hint:String="", action:(()->Unit)?=null, end:(@Co
 }
 @Composable
 internal fun arrow() {
-    Icon(MiuixIcons.Basic.ArrowRight,null,tint=MiuixTheme.colorScheme.onSurfaceVariantActions)
+    Symbol(
+        MiuixIcons.Symbol.ArrowRight,
+        null,
+        Modifier.size(22.dp),
+        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+    )
 }
 
-@Composable
-internal fun SettingsActivity.glassPicker() {
-    val presets = listOf("跟随主题" to null, "夜黑" to "#101114", "石墨" to "#252832",
-        "雾蓝" to "#21374D", "松绿" to "#173C36", "暖白" to "#FAF6ED", "浅灰" to "#EDF0F5")
-    val current = normalizeGlassColor(settings.txt("glassColor"))
-    val name = presets.firstOrNull { it.second == current }?.first ?: "自定义"
-    row("玻璃颜色", listOfNotNull(name,current).joinToString("  ·  ") + "  ·  底栏和迷你播放器", {
-        choice("玻璃颜色", presets.map { (title,rgb) ->
-            (if (rgb == current) "✓  " else "") + listOfNotNull(title,rgb).joinToString("     ")
-        } + "自定义颜色…") { i ->
-            if (i < presets.size) change("glassColor", presets[i].second)
-            else dialog("输入六位颜色值，如 #16191D",current ?: "#16191D") { text ->
-                val rgb = normalizeGlassColor(text)
-                if (rgb == null) toast("请输入六位十六进制颜色值") else change("glassColor",rgb)
-            }
-        }
-    }) {
-        Box(Modifier.size(24.dp).background(settings.glassColor()?.let { Color(it) }
-            ?: MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(8.dp)))
-        arrow()
-    }
-}
 @Composable
 internal fun SettingsActivity.toggle(k: String, name: String, hint: String = "") {
     val on = settings.enabled(k)

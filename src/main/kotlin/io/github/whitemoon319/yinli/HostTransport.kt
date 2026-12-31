@@ -111,7 +111,10 @@ internal class HostTransport(ctx: Context, private val changed: (Boolean) -> Uni
     // A remembered playback flag cannot authorize a queue edit.
     fun pausedForProbe(song:Track):Boolean = runCatching {
         val c=current ?: return false
-        c.playbackInfo?.playbackType==MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL &&
+        // The framework getter can be null before the controller is connected.
+        val info: MediaController.PlaybackInfo? = c.playbackInfo
+        if (info == null) return false
+        info.playbackType==MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL &&
             matches(c,song,true) && c.playbackState?.state==PlaybackState.STATE_PAUSED && current===c && active
     }.getOrDefault(false)
     data class Reading(val ms: Long?, val duration: Long, val playing: Boolean, val speed: Float, val liked: Boolean?)

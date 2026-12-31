@@ -361,6 +361,7 @@ internal object Yinli {
                 if(primary) main.post {
                     if(!stopped) {
                         style=config
+                        HostUi.refreshSourceEntry()
                         if(!newer.enabled(CatalogSearch.OPT) || !newer.enabled(CatalogPlayer.ALLOW)) {
                             CloudLogin.cancel()
                             if(!newer.enabled(CatalogSearch.OPT)) CloudSearch.clear() else CatalogPlayer.stop()

@@ -6,6 +6,8 @@ internal object YinliUi {
     const val cardRadius=21
     const val tileRadius=14
     const val playerRadius=28
+    /** Dim shared by Yinli-owned host sheets (source picker and player menus). */
+    const val dialogDim=0.32f
     fun page(dark:Boolean)=if (dark) 0xff101316.toInt() else 0xfff6f8fa.toInt()
     fun surface(dark:Boolean)=if (dark) 0xff1c2329.toInt() else 0xffffffff.toInt()
     fun text(dark:Boolean)=if (dark) 0xfff5f7fa.toInt() else 0xff15202a.toInt()

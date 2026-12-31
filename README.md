@@ -38,7 +38,7 @@
 
 ## 两种可选的音源功能
 
-**给正在播放的歌曲换源**　打开音璃应用的「音源与缓存 → 扩展音源」，启用后导入可信的 LX Music 或 MusicFree 脚本。在音璃播放页点歌名旁的「换源」，选择匹配版本。换源保留当前队列位置，切歌后释放。音璃不附带音源脚本。[导入、订阅和换源指南](docs/ext-sources.md)
+**给正在播放的歌曲换源**　打开音璃应用的「音源与缓存 → 扩展音源」，启用后导入可信的 LX Music 或 MusicFree 脚本。在音璃播放页点歌名旁的「换源」，选择匹配版本；QQ 原生播放页在音璃播放页关闭或回退时也会显示独立换源入口。换源保留当前队列位置，切歌后释放。音璃不附带音源脚本。[导入、订阅和换源指南](docs/ext-sources.md)
 
 **在 QQ 音乐里搜索网易云单曲**　进入 QQ 音乐的「设置 → 音璃设置 → 音源与缓存」，打开「网易云单曲混排」。需要点播时再开启「QQ 内播放」，在这里扫码登录。先从普通歌单播放一首歌，再点带网易云标记的搜索结果。[点播、收藏和登录指南](docs/catalog-search.md)
 
@@ -85,7 +85,7 @@ QQ 音乐更新后，部分入口可能发生变化。若找不到设置或功�
 <details>
 <summary>界面与歌词动效参考</summary>
 
-- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。底栏与折射代码基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
+- 视图注入思路参考 [QFun](https://github.com/oneQAQone/QFun)。底栏、迷你播放器与队列使用 Miuix 的 `GlassNavigationBar` / `glassPanel` / `GlassMaterials`；滚动顶栏与队列回退采样基于 [miuix-liquid-glass-nav](https://github.com/zoulin3/miuix-liquid-glass-nav) 和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），源码中保留了来源说明。
 - 歌词动效参考 [Apple Music-like Lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics)、[Gramophone](https://github.com/FoedusProgramme/Gramophone) 和 [InnerTune](https://github.com/z-huang/InnerTune)，未将其源码或依赖打入安装包。
 - 界面使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）与 AndroidX / Kotlin 组件。
 

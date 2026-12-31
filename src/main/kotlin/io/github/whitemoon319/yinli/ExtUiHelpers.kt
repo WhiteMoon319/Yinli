@@ -1,6 +1,10 @@
 package io.github.whitemoon319.yinli
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -63,16 +67,16 @@ internal fun SettingsActivity.extPrompt(
     onConfirm: (String) -> Unit,
 ) {
     overlay = {
-        var field by remember { mutableStateOf(initial) }
+        val field = rememberTextFieldState(initialText = initial)
         WindowDialog(show = true, title = title, summary = hint.takeIf { it.isNotBlank() }, onDismissRequest = { overlay = null }) {
             Column(Modifier.fillMaxWidth()) {
                 TextField(
-                    value = field,
-                    onValueChange = { field = it.take(maxLength) },
+                    state = field,
                     modifier = Modifier.fillMaxWidth().then(if (multiline) Modifier.heightIn(min = 140.dp, max = 260.dp) else Modifier),
-                    singleLine = !multiline,
+                    inputTransformation = InputTransformation.maxLengthTrim(maxLength),
+                    lineLimits = if (multiline) TextFieldLineLimits.Default else TextFieldLineLimits.SingleLine,
                 )
-                buttons(confirm) { onConfirm(field.trim()) }
+                buttons(confirm) { onConfirm(field.text.toString().trim()) }
             }
         }
     }

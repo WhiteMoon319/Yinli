@@ -2,6 +2,10 @@ package io.github.whitemoon319.yinli
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthTrim
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -454,8 +458,8 @@ private fun SettingsActivity.ExtTestDialog(id: String) {
         LaunchedEffect(id) { overlay = null }
         return
     }
-    var title by remember { mutableStateOf("") }
-    var artist by remember { mutableStateOf("") }
+    val title = rememberTextFieldState()
+    val artist = rememberTextFieldState()
     WindowDialog(
         show = true,
         title = "测试音源",
@@ -469,21 +473,31 @@ private fun SettingsActivity.ExtTestDialog(id: String) {
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 13.sp,
             )
-            TextField(value = title, onValueChange = { title = it.take(80) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            TextField(
+                state = title,
+                modifier = Modifier.fillMaxWidth(),
+                inputTransformation = InputTransformation.maxLengthTrim(80),
+                lineLimits = TextFieldLineLimits.SingleLine,
+            )
             Text(
                 "歌手（可选）",
                 Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 13.sp,
             )
-            TextField(value = artist, onValueChange = { artist = it.take(80) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            TextField(
+                state = artist,
+                modifier = Modifier.fillMaxWidth(),
+                inputTransformation = InputTransformation.maxLengthTrim(80),
+                lineLimits = TextFieldLineLimits.SingleLine,
+            )
             extDialogButtons("开始测试") {
-                val q = title.trim()
+                val q = title.text.toString().trim()
                 if (q.isEmpty()) {
                     toast("请输入歌名")
                     false
                 } else {
-                    startExtTest(id, q, artist.trim())
+                    startExtTest(id, q, artist.text.toString().trim())
                     true
                 }
             }
