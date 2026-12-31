@@ -403,7 +403,14 @@ private class Page(private val act: Activity) {
         }
     }
     fun resume() {
-        nativeSession.resume()
+        // A singleTop instance may still own a paused panel, or get another bind
+        // while active. Restore QQ's subtree before either resume path can use it.
+        nativeSession.resume {
+            root.removeCallbacks(clearBypass)
+            root.removeCallbacks(attachPlayer)
+            root.removeCallbacks(attachRetry)
+            if (player != null) removePlayer() else if (active) updateNativeSource()
+        }
         if (active) return
         attachRetryRound = 0
         active = true

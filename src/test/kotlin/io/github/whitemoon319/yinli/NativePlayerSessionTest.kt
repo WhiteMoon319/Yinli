@@ -71,6 +71,22 @@ class NativePlayerSessionTest {
     }
 
     @Test
+    fun reusedPageDropsRetainedPanelBeforeResumeAndConsumesChoiceOnce() {
+        val launch = Launch()
+        val session = session({ 0L }, launch)
+        var retained = true
+        session.resume { error("ordinary resume must retain the panel") }
+        launch.preference = true
+        session.resume {
+            assertTrue(session.userNative)
+            retained = false
+        }
+        assertFalse(retained)
+        session.resume { error("duplicate bind must not close a second panel") }
+        assertTrue(session.bypassing())
+    }
+
+    @Test
     fun explicitNativeChoiceWinsOverTransientLaunch() {
         var now = 0L
         val launch = Launch().apply {

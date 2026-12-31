@@ -22,8 +22,8 @@ internal class NativePlayerSession(
     }
 
     /** Called when the Activity resumes so a reused player page adopts a new choice. */
-    fun resume() {
-        adoptLaunch()
+    fun resume(onNativeLaunch: () -> Unit = {}) {
+        if (adoptLaunch()) onNativeLaunch()
     }
 
     fun chooseNative() {
@@ -46,15 +46,15 @@ internal class NativePlayerSession(
 
     fun clearTransient() = policy.clearTransient()
 
-    private fun adoptLaunch() {
+    private fun adoptLaunch(): Boolean {
         val explicit = consumePreference()
         val transient = consumeTransient()
         if (explicit) {
-            policy.clearTransient()
-            userNative = true
+            chooseNative()
         } else if (transient) {
             userNative = false
             policy.consume(true)
         }
+        return explicit
     }
 }
