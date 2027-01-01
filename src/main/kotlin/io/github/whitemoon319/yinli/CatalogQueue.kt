@@ -148,7 +148,8 @@ internal object CatalogQueue {
         if (message != SENT || afterStart == null || !valid()) return message
         return runCatching {
             val state = host.snapshot()
-            if (!state.usable() || state.position() != state.focus) return message
+            if (!state.usable() || state.position() != state.focus || host.playback().let { it.state != 4 || it.interrupted })
+                return "未确认目标歌曲起播，请检查 QQ 播放栏"
             afterStart {
                 valid() && host.snapshot() == state && host.playback().let { it.state == 4 && !it.interrupted } && valid()
             }

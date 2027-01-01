@@ -17,7 +17,7 @@ internal fun SettingsActivity.songPanel(song: JSONObject, status: JSONObject) {
                 val choices = if (conflict) listOf("冲突时保留已有跨设备设置", "冲突时采用本机设置") else listOf("确认迁移当前歌曲")
                 choice("合并当前歌曲的绑定", choices) { index ->
                     work("迁移歌曲绑定") {
-                        RecordingBindings.migrate(this, id, portable, index == 1)
+                        RecordingBindings.migrate(this@songPanel, id, portable, index == 1)
                         runOnUiThread { settings = options(); toast("已迁移，请重新导出备份") }
                     }
                 }

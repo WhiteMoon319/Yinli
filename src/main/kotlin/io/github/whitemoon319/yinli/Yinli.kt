@@ -406,7 +406,10 @@ internal object Yinli {
             return
         }
         CoverInjector.reset()
-        val coverChanged = newer.optLong("cover.${bindingKey(activeId, newer)}") != old.optLong("cover.${bindingKey(activeId, old)}") || bindingKey(activeId, old) != bindingKey(activeId, newer) || newer.enabled("covers") != old.enabled("covers")
+        val oldBinding = bindingKey(activeId, old)
+        val newBinding = bindingKey(activeId, newer)
+        val coverChanged = oldBinding != newBinding || newer.optLong("cover.$newBinding") != old.optLong("cover.$oldBinding") ||
+            newer.enabled("covers") != old.enabled("covers")
         // A title, artist, album or offset edit refreshes the track in place. Rebuilding
         // HostShell here would close the inline player and lose the lyric position.
         if (displayOnly) {
@@ -460,7 +463,7 @@ internal object Yinli {
         RecordingBindings.resolve(options, id, recordingKeys.get(id))
     private fun bindingFor(song: Any): String {
         val id = identify(song)
-        if (Looper.myLooper() != Looper.getMainLooper()) resolveRecording(song, id)
+        if (!Utils.isMainThread()) resolveRecording(song, id)
         return bindingKey(id)
     }
     fun currentHostSong(): Any? = playingSong()
@@ -481,7 +484,7 @@ internal object Yinli {
     private fun loadTrack(song: Any, force: Boolean, invalidateArt:Boolean=false) {
         val c = context ?: return
         val id = identify(song)
-        val portable = resolveRecording(song, id)
+        val portable = if (Utils.isMainThread()) recordingKeys.get(id) else resolveRecording(song, id)
         if (!force && id == activeId && track.key == id && track.title.isNotBlank() && json(lastInfo).txt("title")==Songs.title(song)) return
         val info = JSONObject().put("key", id).put("portable", portable).put("title", Songs.title(song).orEmpty()).put("artist", Songs.artist(song).orEmpty())
             .put("album", Songs.album(song).orEmpty()).put("duration", Songs.duration(song))

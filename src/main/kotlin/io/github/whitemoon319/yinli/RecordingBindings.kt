@@ -12,7 +12,7 @@ internal object RecordingBindings {
     }
     fun has(data: JSONObject, key: String) = fields.any { data.has("$it.$key") }
     fun resolve(options: JSONObject, local: String, portable: String?): String =
-        if (portable != null && validKey.matches(portable) && !has(options, local)) portable else local
+        if (validKey.matches(local) && portable != null && validKey.matches(portable) && !has(options, local)) portable else local
 
     // Only an explicit choice on the current song can move a legacy binding. Keep files
     // under the old key until the preference commit succeeds, even on an I/O failure.
@@ -47,7 +47,10 @@ internal object RecordingBindings {
                 originals[kind] = file.takeIf { it.isFile }?.readBytes()
                 file.store(bytes)
             }
-            check(ctx.options().toString() == current.toString()) { "设置已变化，请重试" }
+            val latest = json(ctx.prefs().getString("song", null))
+            check(latest.txt("key") == local && latest.txt("portable") == target && ctx.options().toString() == current.toString()) {
+                "歌曲或设置已变化，请重试"
+            }
             ctx.commitOptions(next)
         } catch (error: Throwable) {
             for ((kind, bytes) in originals) {

@@ -22,7 +22,9 @@ internal class TransferScreen(private val host: Activity, private val ui: HostSc
         thread(name = "YinliTransfer", isDaemon = true) {
             val result = runCatching(work)
             ui.post {
-                if (live(visit)) result.fold(done) { toast("操作未完成，请检查网络和音璃设置连接") }
+                if (live(visit)) result.fold(done) {
+                    toast(if (it is IllegalArgumentException) "数据无效或收藏超过 500 首" else "操作未完成，请检查网络和音璃设置连接")
+                }
             }
         }
     }

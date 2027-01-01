@@ -5,6 +5,7 @@ import android.os.SystemClock
 
 internal object TransferPlayback {
     fun current(ctx: Context): CloudTransfer? {
+        if (!CloudStream.enabled() || !ServiceProbe.supported(ctx)) return null
         val song = Yinli.currentHostSong() ?: return null
         val key = Yinli.identify(song)
         if (key != Yinli.track.key) return null
@@ -23,7 +24,7 @@ internal object TransferPlayback {
         transport.start()
         try {
             val deadline = SystemClock.elapsedRealtime() + 2600L
-            while (SystemClock.elapsedRealtime() < deadline && guard()) {
+            while (SystemClock.elapsedRealtime() < deadline) {
                 val song = Yinli.currentHostSong() ?: return unavailable
                 val track = Yinli.track
                 if (Yinli.identify(song) == track.key) {
@@ -32,7 +33,7 @@ internal object TransferPlayback {
                     transport.discover(SystemClock.elapsedRealtime())
                     val sample = transport.sample(track)
                     if (sample != null && sample.playing && entry.matches(id, sample.duration)) {
-                        if (!guard() || Yinli.currentHostSong()?.let(Yinli::identify) != track.key) return unavailable
+                        if (SystemClock.elapsedRealtime() >= deadline || !guard() || Yinli.currentHostSong()?.let(Yinli::identify) != track.key) return unavailable
                         return if (transport.send("定位", track, entry.position) == HostTransport.Result.SENT)
                             "已请求从 ${clock(entry.position)} 接续" else unavailable
                     }
