@@ -32,6 +32,15 @@ internal object FavoriteRecording {
         if (name != raw && !raw.endsWith("/yinli-library/$name")) return null
         return Hint(name, reference(name))
     }
+    fun choice(qqId: Long, name: String?, title: String, artist: String, album: String, ms: Long) =
+        listOf(qqId, name.orEmpty(), title, artist, album, ms).joinToString("\u0000")
+
+    fun identity(hint: Hint, qqId: Long, title: String, artist: String): String? {
+        val name = hint.name
+        if (name != null) return if (accepts(name)) "favorite:file:$name" else null
+        if (qqId <= 0 || title.isBlank() || artist.isBlank() || title.length > 240 || artist.length > 512) return null
+        return "favorite:qq:$qqId\u0000${normalized(title)}\u0000${normalized(artist)}"
+    }
     private fun normalized(value: String) = Normalizer.normalize(value.trim(), Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT).replace(spaces, " ")
     private fun credits(value: String) = normalized(value).split(" / ").map { it.trim() }.sorted()

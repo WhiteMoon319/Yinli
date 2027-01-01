@@ -42,7 +42,8 @@ internal object CatalogPlayer {
     private val selected=android.util.LruCache<String,Boolean>(500)
     fun isCurrent(song:Track)=selected.get(song.key)==true
     fun owned(path:String?)=path?.contains("/$ROOT/")==true && File(path).name.startsWith("ne-")
-    fun open(activity:Activity,song:CatalogSong,active:()->Boolean,likeOnly:Boolean=false, transfer:CloudTransfer?=null) {
+    fun open(activity:Activity,song:CatalogSong,active:()->Boolean,likeOnly:Boolean=false, transfer:CloudTransfer?=null,
+             favorite: SyncedFavorite.Binding? = null) {
         if (transfer != null && !transfer.matches(song.id.toLongOrNull(), song.ms)) return
         if(!active() || song.id.toLongOrNull()?.let { it>0 }!=true) return
         if(!Yinli.enabled(ALLOW)) {
@@ -151,11 +152,21 @@ internal object CatalogPlayer {
             } catch(e:Exception) {
                 if(!current()) return@execute
                 GlassLog.w("catalog resolve ${e.javaClass.simpleName}");hint="无法连接曲库或读取会话，请在音璃设置检查登录";null }
+            val linked = if (favorite != null && transfer != null && location != null && current()) {
+                runCatching { FavoriteLinks.connect(ctx, favorite.keys, transfer, location, ::current) }
+                    .onFailure { GlassLog.w("favorite link failed ${it.javaClass.simpleName}") }.getOrDefault(false)
+            } else false
             main.post {
                 if(lookup===pending) lookup=null
                 resolved.set(true)
                 if(!current() || !active()) return@post
-                if(location!=null) { GlassLog.i("catalog source=stream readyMs=${SystemClock.elapsedRealtime()-started}");play(location) }
+                if (location != null) {
+                    GlassLog.i("catalog source=stream readyMs=${SystemClock.elapsedRealtime()-started}")
+                    // Resume the original list click once the actual row has a local stream.
+                    // Do not append a second SongInfo after QQ has accepted its own click.
+                    if (linked && favorite != null && favorite.resume(location)) return@post
+                    play(location)
+                }
                 else if(transfer != null) show(hint.ifEmpty { "无法确认该版本的播放权限" })
                 else if(likeOnly) show(hint.ifEmpty { "当前版本无法加入我喜欢" })
                 else connect(ctx,song) { result -> source(result,hint) }

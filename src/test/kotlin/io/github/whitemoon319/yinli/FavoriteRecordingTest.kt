@@ -47,4 +47,25 @@ class FavoriteRecordingTest {
         assertFalse(accepts(artist=""))
         assertFalse(accepts(ms=182000))
     }
+
+    @Test fun queueCopiesCanChangeIdAndKeepTheSameMarker() {
+        val local = FavoriteRecording.hint(0, path + names.last(), false)!!
+        val synced = FavoriteRecording.hint(21, "file://" + path + names.last(), false)!!
+        assertEquals(FavoriteRecording.identity(local, 42, "A", "B"), FavoriteRecording.identity(synced, 109, "A", "B"))
+        assertNotEquals(FavoriteRecording.identity(local, 42, "A", "B"),
+            FavoriteRecording.identity(FavoriteRecording.Hint(names.first(), null), 42, "A", "B"))
+    }
+
+    @Test fun pathlessQueueCopiesRequireIdTitleAndArtist() {
+        val blank = FavoriteRecording.hint(21, null, false)!!
+        fun identity(id: Long, title: String, artist: String) = FavoriteRecording.identity(blank, id, title, artist)
+        val row = identity(42, "Sample", "Artist")
+        assertNotNull(row)
+        assertEquals(row, identity(42, " SAMPLE ", "Artist"))
+        assertNull(identity(0, "Sample", "Artist"))
+        assertNull(identity(42, "Sample", ""))
+        assertNotEquals(row, identity(42, "Sample (Live)", "Artist"))
+        assertNotEquals(row, identity(43, "Sample", "Artist"))
+        assertNotEquals(row, identity(42, "Sample", "Another"))
+    }
 }

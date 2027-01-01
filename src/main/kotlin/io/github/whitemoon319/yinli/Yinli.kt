@@ -299,6 +299,7 @@ internal object Yinli {
             }
             if (primary) runCatching { ExtAuto.start(app) }.onFailure { GlassLog.w("ext auto start ${it.javaClass.simpleName}") }
             if(primary) runCatching { CloudSession.restore(app) }
+            runCatching { FavoriteLinks.start(app, primary) }.onFailure { GlassLog.w("favorite links startup ${it.javaClass.simpleName}") }
             if (primary) syncSong(true)
             repeatReport()
         }
@@ -446,6 +447,7 @@ internal object Yinli {
         runCatching { context?.contentResolver?.unregisterContentObserver(observer) }
         if (primary) runCatching { context?.contentResolver?.unregisterContentObserver(songObserver) }
         if (primary) main.post { runCatching { CloudSearch.clear(true) };runCatching { HostSettings.close() };runCatching { HostUi.close() }; track = Track() }
+        FavoriteLinks.close()
         runCatching { ExtAuto.stop() }.onFailure { GlassLog.w("ext stop ${it.javaClass.simpleName}") }
         synchronized(inheritedCovers) { inheritedCovers.clear() }
         io.shutdownNow(); downloads.shutdownNow(); matches.shutdownNow()

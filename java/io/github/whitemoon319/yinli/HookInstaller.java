@@ -40,6 +40,7 @@ final class HookInstaller {
             hookSongSearch(xp,cl,targets,false);
         }
         hookStream(xp,cl);
+        hookFavoritePath(xp,cl,targets);
         hookFileCheck(xp,cl,targets);
         hookLoaderCallback(xp, targets);
         hookParseHelper(xp, targets);
@@ -47,6 +48,31 @@ final class HookInstaller {
         hookCover(xp, cl, targets);
         hookMinibarCover(xp, cl, targets);
         hookGlassNav(xp, cl, targets);
+    }
+
+    // Both processes can hold their own copies of the original local song. Resolve
+    // the path before QQ determines row availability or filters a queue candidate.
+    private static void hookFavoritePath(XposedModule xp, ClassLoader cl, Targets t) {
+        if (!t.has(Targets.Part.FILE_CHECK) || t.songPathMethod == null) return;
+        try {
+            Class<?> song = Class.forName(t.songInfoClass, false, cl);
+            Method getter = song.getMethod(t.songPathMethod);
+            Method kind = song.getMethod("b5");
+            if (getter.getReturnType() != String.class || kind.getReturnType() != int.class) return;
+            xp.hook(getter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                String raw = (String) chain.proceed();
+                if (raw != null && !raw.isEmpty() && !raw.contains("ne-stream-")) return raw;
+                try {
+                    Object item = chain.getThisObject();
+                    if (item != null && FavoriteLinks.active()) {
+                        String local = FavoriteLinks.path(item, (Integer) kind.invoke(item), raw);
+                        if (local != null) return local;
+                    }
+                } catch (Throwable ignored) { }
+                return raw;
+            });
+            Utils.log("catalog favorite path ready");
+        } catch (Throwable e) { Utils.logW("favorite path unavailable " + e.getClass().getSimpleName()); }
     }
 
     // MyFavorSongListFragment.touchAtSong reads getAllSongInfo() BEFORE the native file
@@ -80,6 +106,9 @@ final class HookInstaller {
                                 if (host == null) host = (Activity) page.getMethod("getActivity").invoke(owner);
                                 if (host != null && SyncedFavorite.onClick(request, host, row, item, type,
                                         (String) path.invoke(item), () -> {
+                                            try { return (String) path.invoke(item); }
+                                            catch (Exception ignored) { return null; }
+                                        }, () -> {
                                             try { return ((java.util.List<?>) rows.invoke(owner)).get(index) == item; }
                                             catch (Exception ignored) { return false; }
                                         }, () -> {

@@ -147,6 +147,22 @@ internal object CloudSession {
     fun reusableTicket(j:JSONObject,tag:String,id:String,ms:Long,quality:String,now:Long):Boolean =
         j.txt("tag")==tag && j.txt("id")==id && j.optLong("ms")==ms && j.txt("quality")==quality &&
             j.optLong("until")-now in 30000L..1200000L && j.optLong("size")>0 && CloudApi.cdn(j.txt("url"))!=null
+    /** Find an already authorized local recording when migrating a saved favorite choice.
+     * This does not request audio or refresh an expired address. */
+    @Synchronized fun existingFavorite(c: Context, entry: CloudTransfer): File? {
+        val tag = get(c)?.tag ?: return null
+        val root = dir(c)
+        for (format in listOf("flac", "mp3", "m4a")) {
+            for (name in names(tag, entry.id.toString(), entry.duration, format)) {
+                val file = File(root, name)
+                if (file.length() != TICKET_SIZE.toLong() || file.canonicalFile != file) continue
+                val record = runCatching { read(file) }.getOrNull() ?: continue
+                if (record.txt("tag") == tag && record.txt("id") == entry.id.toString() &&
+                    record.optLong("ms") == entry.duration && record.optLong("size") > 0) return file
+            }
+        }
+        return null
+    }
     @Synchronized fun reusable(c:Context,a:Account,song:CatalogSong,quality:String):String? {
         val root=dir(c)
         for(ext in listOf("flac","mp3","m4a")) for(name in names(a.tag, song.id, song.ms, ext)) {
