@@ -159,7 +159,8 @@ final class EmbeddedLyrics {
     private static boolean isLyricsKey(String key) {
         if (key == null) return false;
         for (String k : LYRICS_KEYS) if (k.equals(key)) return true;
-        return key.contains("LYRIC") || key.equals("歌词");
+        // LYRICIST is a credit, not a lyric. Keep accepting nonstandard lyric tags.
+        return key.contains("LYRIC") && !key.contains("LYRICIST");
     }
 
     // ------------------------------------------------------------------ MP3 ID3v2
