@@ -31,7 +31,7 @@ internal object HostOptions {
     // Whitelist lightweight updates. A mixed import or any unknown field follows the full path.
     enum class Refresh { SOURCE, APPEARANCE, FULL }
     // 扩展音源元数据变化只更新配置（SOURCE），不重建播放器界面。
-    private val sourceKeys=setOf(CatalogSearch.OPT,CatalogPlayer.ALLOW,"cloudQuality",
+    private val sourceKeys=setOf(CloudTransfer.BOOKMARKS,CatalogSearch.OPT,CatalogPlayer.ALLOW,"cloudQuality",
         ExtKeys.ON,ExtKeys.REPLACE,ExtKeys.QUALITY,ExtKeys.SOURCES,ExtKeys.REV,
         ExtKeys.AUTO_UPDATE,ExtKeys.UPDATE_AT)
     private val appearanceKeys=flags.filterKeys { it in setOf(SettingsPage.GESTURES,SettingsPage.NAV,SettingsPage.GLASS) }
@@ -304,6 +304,11 @@ internal object HostSettings {
                     ui.section("搜索与播放")
                     toggle(CatalogSearch.OPT,"网易云单曲混排");toggle(CatalogPlayer.ALLOW,"QQ 内播放")
                     choose("cloudQuality","首选音质",HostOptions.quality,"high")
+                    ui.row("网易云跨设备", "接续播放、迁移收藏与检查设备兼容性") {
+                        savedY = ui.scroll.scrollY
+                        accountHint = null
+                        TransferScreen(host, ui, ::returnPage).show()
+                    }
                     ui.row("扩展音源",extHint()) {
                         sourceY=ui.scroll.scrollY
                         render(SettingsPage.EXT)

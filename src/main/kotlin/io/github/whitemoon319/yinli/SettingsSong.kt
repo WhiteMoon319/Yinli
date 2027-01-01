@@ -5,8 +5,25 @@ import org.json.JSONObject
 
 @Composable
 internal fun SettingsActivity.songPanel(song: JSONObject, status: JSONObject) {
-    val id = song.txt("key")
+    val id = song.bindingKey(settings)
     if (!validKey.matches(id)) { group("") { row("尚未识别当前歌曲", "打开 QQ 音乐播放一首歌后再回来") }; return }
+    val portable = song.txt("portable")
+    if (validKey.matches(portable)) group("网易云跨设备绑定") {
+        if (id == portable) {
+            row("已按网易云歌曲 ID 关联", "手动歌词、封面和偏移可随音璃备份迁移")
+        } else {
+            val conflict = RecordingBindings.has(settings, portable)
+            row("迁移旧绑定", "将当前设备的旧记录关联到同一首网易云歌曲，导出备份前请先迁移", {
+                val choices = if (conflict) listOf("冲突时保留已有跨设备设置", "冲突时采用本机设置") else listOf("确认迁移当前歌曲")
+                choice("合并当前歌曲的绑定", choices) { index ->
+                    work("迁移歌曲绑定") {
+                        RecordingBindings.migrate(this, id, portable, index == 1)
+                        runOnUiThread { settings = options(); toast("已迁移，请重新导出备份") }
+                    }
+                }
+            })
+        }
+    }
     group("歌曲信息 · 只覆盖模块内显示") {
         for ((k, label) in listOf("title" to "歌名", "artist" to "歌手", "album" to "专辑")) {
             val v = settings.txt("$k.$id", song.txt(k))
@@ -18,7 +35,7 @@ internal fun SettingsActivity.songPanel(song: JSONObject, status: JSONObject) {
     }
     group("歌词 · 仅作用于这首歌") {
         number("shift.$id", "时间偏移", 0, -30000..30000, 100, "ms · 正数延后")
-        val current = if (status.txt("key")==id) status.txt("text") else "等待 QQ 音乐同步"
+        val current = if (status.txt("key")==song.txt("key")) status.txt("text") else "等待 QQ 音乐同步"
         row("歌词来源", if (settings.has("manual.$id")) "手动指定" else current)
         if (!settings.has("manual.$id")) row("重新自动匹配", "先读取本地和当前播放的歌词，再尝试所选音源", { change("retry",System.currentTimeMillis()) })
         row("手动匹配", "自动匹配不准确时可指定其他版本", { search(id,song) })
@@ -89,7 +106,7 @@ internal fun SettingsActivity.search(id: String, song: JSONObject) {
 internal fun SettingsActivity.export(id: String, song: JSONObject, type: String) {
     val offset = settings.optLong("shift.$id")
     work("整理时间轴") {
-        val doc = record("manual", id).takeIf { it.isFile }?.asJson() ?: record("lyrics", id).asJson()
+        val doc = record("manual", id).takeIf { it.isFile }?.asJson() ?: record("lyrics", song.txt("key")).asJson()
         val lines = Timing.lines(doc, song.optLong("duration"), offset)
         require(lines.isNotEmpty()) { "还未读取到歌词，请重新播放或手动匹配" }
         val bytes = Timing.render(lines, type).toByteArray()

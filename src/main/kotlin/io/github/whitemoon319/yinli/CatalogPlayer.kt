@@ -42,7 +42,8 @@ internal object CatalogPlayer {
     private val selected=android.util.LruCache<String,Boolean>(500)
     fun isCurrent(song:Track)=selected.get(song.key)==true
     fun owned(path:String?)=path?.contains("/$ROOT/")==true && File(path).name.startsWith("ne-")
-    fun open(activity:Activity,song:CatalogSong,active:()->Boolean,likeOnly:Boolean=false) {
+    fun open(activity:Activity,song:CatalogSong,active:()->Boolean,likeOnly:Boolean=false, transfer:CloudTransfer?=null) {
+        if (transfer != null && !transfer.matches(song.id.toLongOrNull(), song.ms)) return
         if(!active() || song.id.toLongOrNull()?.let { it>0 }!=true) return
         if(!Yinli.enabled(ALLOW)) {
             Toast.makeText(activity,"请先到音璃「音源与缓存」开启 QQ 内播放",Toast.LENGTH_LONG).show();return
@@ -53,7 +54,7 @@ internal object CatalogPlayer {
         lookup=pending
         val ctx=activity.applicationContext
         val started=SystemClock.elapsedRealtime()
-        fun current()=request==ticket.get() && !Yinli.stopped && Yinli.enabled(ALLOW) && Yinli.enabled(CatalogSearch.OPT) &&
+        fun current()=(transfer == null || active() && activity.hasWindowFocus()) && request==ticket.get() && !Yinli.stopped && Yinli.enabled(ALLOW) && Yinli.enabled(CatalogSearch.OPT) &&
             !activity.isFinishing && !activity.isDestroyed && SystemClock.elapsedRealtime()-started<50000L
         fun show(message:String) { if(current()) Toast.makeText(activity,message,Toast.LENGTH_LONG).show() }
         val path=File(ctx.cacheDir,ROOT)
@@ -75,7 +76,10 @@ internal object CatalogPlayer {
                 val msg=runCatching {
                     if(!ServiceProbe.supported(ctx)) "当前 QQ 音乐版本不支持队列接入"
                     else {
-                        CatalogQueue.play(ctx.classLoader,location,song,{ key -> selected.put(key,true) }) { current() && activity.hasWindowFocus() }
+                        CatalogQueue.play(ctx.classLoader, location, song, { key -> selected.put(key, true) },
+                            transfer?.takeIf { it.position > 0 }?.let { entry ->
+                                { guard: () -> Boolean -> TransferPlayback.seek(ctx, entry, guard) }
+                            }) { current() && activity.hasWindowFocus() }
                     }
                 }.getOrElse { GlassLog.w("catalog queue ${it.javaClass.simpleName}");"无法确认播放结果，请检查 QQ 队列" }
                 GlassLog.i("catalog queue totalMs=${SystemClock.elapsedRealtime()-started}")
@@ -140,7 +144,10 @@ internal object CatalogPlayer {
                     if(link!=null && current()) CloudSession.prepare(ctx,a,song,link,quality)
                     else { if(hint.isEmpty()) hint="当前账号未取得完整音频，可能仅限试听或需要会员";null }
                     }
-                } else null
+                } else {
+                    hint = ServiceProbe.compatibility(ctx).label
+                    null
+                }
             } catch(e:Exception) {
                 if(!current()) return@execute
                 GlassLog.w("catalog resolve ${e.javaClass.simpleName}");hint="无法连接曲库或读取会话，请在音璃设置检查登录";null }
@@ -149,6 +156,7 @@ internal object CatalogPlayer {
                 resolved.set(true)
                 if(!current() || !active()) return@post
                 if(location!=null) { GlassLog.i("catalog source=stream readyMs=${SystemClock.elapsedRealtime()-started}");play(location) }
+                else if(transfer != null) show(hint.ifEmpty { "无法确认该版本的播放权限" })
                 else if(likeOnly) show(hint.ifEmpty { "当前版本无法加入我喜欢" })
                 else connect(ctx,song) { result -> source(result,hint) }
             }

@@ -129,7 +129,11 @@ internal object CatalogQueue {
             return if(submitted) "结果待确认，请检查 QQ 队列" else "暂时无法读取 QQ 播放队列，请稍后再试"
         }
     }
-    fun play(loader:ClassLoader,location:String,item:CatalogSong,mark:(String)->Unit,valid:()->Boolean):String {
+    fun play(loader:ClassLoader,location:String,item:CatalogSong,mark:(String)->Unit,valid:()->Boolean):String =
+        play(loader, location, item, mark, null, valid)
+
+    fun play(loader:ClassLoader, location:String, item:CatalogSong, mark:(String)->Unit,
+             afterStart: ((() -> Boolean) -> String)?, valid:()->Boolean):String {
         val t=requireNotNull(Yinli.targets())
         if(!t.queueReady()) return "未能核实 QQ 音乐的队列接口"
         val type=loader.loadClass(requireNotNull(t.playApiClass))
@@ -139,7 +143,16 @@ internal object CatalogQueue {
         val normal=source.getField(t.seekValueField).getInt(source.getField("FROM_NORMAL").get(null))
         val api=loader.loadClass(requireNotNull(t.playEnvClass)).getMethod(requireNotNull(t.playEnvMethod)).invoke(null)
         require(type.isInstance(api))
-        return submit(Host(t,type,song,extra,requireNotNull(api),location,item,normal,mark),valid)
+        val host = Host(t,type,song,extra,requireNotNull(api),location,item,normal,mark)
+        val message = submit(host, valid)
+        if (message != SENT || afterStart == null || !valid()) return message
+        return runCatching {
+            val state = host.snapshot()
+            if (!state.usable() || state.position() != state.focus) return message
+            afterStart {
+                valid() && host.snapshot() == state && host.playback().let { it.state == 4 && !it.interrupted } && valid()
+            }
+        }.getOrDefault("播放状态已变化，未确认定位")
     }
 
     // NetEase identities stay byte-identical; extension entries use their own namespace.

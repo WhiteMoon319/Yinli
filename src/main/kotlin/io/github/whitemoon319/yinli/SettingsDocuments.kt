@@ -7,16 +7,19 @@ import java.io.ByteArrayOutputStream
 
 /** Register the six document contracts in a stable order across recreation. */
 internal class SettingsDocuments(private val host:SettingsActivity) {
+    private var keepBindings = true
     private var coverId = ""
     private var importId = ""
     private var importDuration = 0L
     private var pending: ByteArray? = null
     fun restore(state:Bundle?) {
+        keepBindings = state?.getBoolean("keepBindings", true) ?: true
         coverId = state?.getString("cover").orEmpty()
         importId = state?.getString("import").orEmpty()
         importDuration = state?.getLong("importDuration") ?: 0L
     }
     fun saveState(out:Bundle) {
+        out.putBoolean("keepBindings", keepBindings)
         out.putString("cover",coverId);out.putString("import",importId)
         out.putLong("importDuration",importDuration)
     }
@@ -26,7 +29,10 @@ internal class SettingsDocuments(private val host:SettingsActivity) {
         lyricsFile.launch(arrayOf("*/*"))
     }
     fun saveText(name:String,bytes:ByteArray) { pending=bytes;save.launch(name) }
-    fun importBackup()=backupOpen.launch(arrayOf("application/zip","application/octet-stream","*/*"))
+    fun importBackup(keep: Boolean = true) {
+        keepBindings = keep
+        backupOpen.launch(arrayOf("application/zip","application/octet-stream","*/*"))
+    }
     fun exportBackup() {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
         backupSave.launch("Yinli-backup-$stamp.zip")
@@ -55,7 +61,7 @@ internal class SettingsDocuments(private val host:SettingsActivity) {
             if (uri != null) work("正在恢复备份") {
                 val before = options()
                 val files = requireNotNull(contentResolver.openInputStream(uri)).use { input ->
-                    Backup.restore(backupRoot(), input, before) { merged ->
+                    Backup.restore(backupRoot(), input, before, keepBindings) { merged ->
                         check(options().toString() == before.toString()) { "配置发生变化，请重新导入" }
                         if (!prefs().edit().putString("options", merged.toString()).commit()) {
                             prefs().edit().putString("options", before.toString()).commit()

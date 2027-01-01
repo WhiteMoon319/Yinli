@@ -70,6 +70,18 @@ internal object CatalogSearch {
             }
         }
     }
+    /** Fetch canonical metadata by ID before offering a transfer. Never search by title. */
+    fun lookup(entry: CloudTransfer): CatalogSong? {
+        val body = JSONObject(String(web("https://music.163.com/api/song/detail?ids=%5B${entry.id}%5D", 700000), Charsets.UTF_8))
+        if (body.optInt("code") != 200) return null
+        val row = body.optJSONArray("songs")?.optJSONObject(0) ?: return null
+        val title = row.optString("name").trim()
+        val artists = strings(row.optJSONArray("artists") ?: row.optJSONArray("ar"), true)
+        val album = (row.optJSONObject("album") ?: row.optJSONObject("al"))?.optString("name").orEmpty()
+        val ms = row.optLong("duration", row.optLong("dt"))
+        if (!entry.matches(row.optLong("id"), ms) || title.isBlank() || artists.isEmpty()) return null
+        return CatalogSong(entry.id.toString(), title.take(240), artists, album.take(160), ms)
+    }
     fun fetch(query:String,page:Int):List<CatalogSong> {
         require(query.isNotBlank() && query.length<=150 && page in 0..9)
         return parse(String(web("https://music.163.com/api/v1/search/get?s=${encoded(query)}&type=1&limit=$LIMIT&offset=${page*LIMIT}",700000),Charsets.UTF_8))

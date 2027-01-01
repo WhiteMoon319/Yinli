@@ -129,9 +129,14 @@ internal fun View.playerControls(): PlayerControls? {
     var best: List<View>? = null
     var bestScore = Float.NEGATIVE_INFINITY
     var bestDepth = -1
+    val tablet = rw >= dp(600) && AdaptivePlayer.largeHost(activityOf(context)?.javaClass?.name)
+    var pane: List<View>? = null
+    var ambiguous = false
 
     fun inspect(group: ViewGroup, depth: Int) {
-        if (group.width < rw * 0.72f || group.height !in minH..maxH) return
+        val narrow = group.width < rw * .72f
+        if (group.height !in minH..maxH) return
+        if (narrow && (!tablet || group.width < maxOf(dp(260), (rw * .28f).toInt()))) return
         val targets = clickableLeaves(group)
         if (targets.size != 5) return
         val entries = ArrayList<Pair<View, Rect>>(5)
@@ -143,9 +148,11 @@ internal fun View.playerControls(): PlayerControls? {
         val cx = entries.map { it.second.centerX().toFloat() }
         val cy = entries.map { it.second.centerY().toFloat() }
         if (cy.maxOrNull()!! - cy.minOrNull()!! > rh * 0.055f) return
-        if (cx[0] > rw * 0.36f || cx[4] < rw * 0.64f) return
-        if (abs(cx[2] - rw * 0.5f) > rw * 0.14f) return
-        for (i in 0..3) if (cx[i + 1] - cx[i] < rw * 0.075f) return
+        val band = if (narrow) group.rectIn(page) ?: return else Rect(0, 0, rw, rh)
+        val span = band.width()
+        if (cx[0] > band.left + span * .36f || cx[4] < band.left + span * .64f) return
+        if (abs(cx[2] - band.exactCenterX()) > span * .14f) return
+        for (i in 0..3) if (cx[i + 1] - cx[i] < span * .075f) return
         if (cy[2] < rh * 0.45f) return
         val sideWidth = (entries[0].second.width() + entries[1].second.width() +
                 entries[3].second.width() + entries[4].second.width()) / 4f
@@ -153,6 +160,14 @@ internal fun View.playerControls(): PlayerControls? {
         val middle = entries[2].second
         val ratio = middle.width() / sideWidth
         if (ratio < 1.12f) return
+        if (narrow) {
+            // Never guess between two transport-like groups on a split native page.
+            if (span < group.width * .95f || cy[2] < rh * .55f || targets.any { !it.isEnabled }) return
+            val candidate = entries.map { it.first }
+            if (pane != null && pane != candidate) ambiguous = true
+            pane = candidate
+            return
+        }
         // Prefer the lowest valid row (the transport row sits below page actions).
         val score = cy[2] / rh + ratio * 0.02f
         if (score > bestScore + 1e-4f || (abs(score - bestScore) <= 1e-4f && depth > bestDepth)) {
@@ -173,7 +188,7 @@ internal fun View.playerControls(): PlayerControls? {
         }
     }
     walk(page, 0)
-    return best?.let { PlayerControls(it) }
+    return (best ?: pane?.takeUnless { ambiguous })?.let { PlayerControls(it) }
 }
 
 /**

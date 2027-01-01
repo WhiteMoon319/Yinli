@@ -99,7 +99,7 @@ internal fun SettingsActivity.SettingsScreen() {
 
 @Composable
 private fun SettingsActivity.SettingsIndex(song:JSONObject,status:String) {
-    val id=song.txt("key")
+    val id=song.bindingKey(settings)
     val title=settings.txt("title.$id",song.txt("title")).ifBlank { "当前歌曲" }
     val singer=settings.txt("artist.$id",song.txt("artist")).ifBlank { "播放音乐后查看歌词与封面" }
     val dark=isSystemInDarkTheme()

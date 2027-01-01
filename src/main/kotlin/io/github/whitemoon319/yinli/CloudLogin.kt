@@ -17,7 +17,7 @@ internal object CloudLogin {
     private val main=Handler(Looper.getMainLooper())
     fun cancel() { epoch.incrementAndGet() }
     fun qr(key:String):Bitmap=renderQr("https://music.163.com/login?codekey=$key")
-    private fun renderQr(url:String):Bitmap {
+    fun renderQr(url:String):Bitmap {
         val code=QrCode.encodeText(url,QrCode.Ecc.MEDIUM)
         val w=(code.size+8)*8
         val pixels=IntArray(w*w) { if(code.getModule(it%w/8-4,it/w/8-4)) 0xff000000.toInt() else -1 }

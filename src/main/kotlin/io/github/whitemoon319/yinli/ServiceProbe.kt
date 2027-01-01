@@ -41,14 +41,21 @@ internal object ServiceProbe {
         }
         return sha(md.digest())
     }
-    fun supported(context:Context):Boolean {
-        if (context.packageName!=QQ || context.packageManager.getPackageInfo(QQ,0).versionName!=VERSION) return false
-        val path=context.applicationInfo.sourceDir
-        if (verifiedApk==path) return true
-        if (digest(File(path))!=HOST_SHA) return false
-        verifiedApk=path
-        return true
+    enum class Compatibility(val label: String) {
+        VERIFIED("安装包已核验"), PACKAGE("不是 QQ 音乐主应用"), VERSION_MISMATCH("当前版本未适配，请核对 QQ 音乐版本"),
+        CHANNEL("版本相同，安装包与已核验渠道不同"), UNREADABLE("暂时无法核验安装包")
     }
+    fun compatibility(context: Context): Compatibility = runCatching {
+        if (context.packageName != QQ) return Compatibility.PACKAGE
+        if (context.packageManager.getPackageInfo(QQ, 0).versionName != VERSION) return Compatibility.VERSION_MISMATCH
+        val path = context.applicationInfo.sourceDir
+        if (verifiedApk != path) {
+            if (digest(File(path)) != HOST_SHA) return Compatibility.CHANNEL
+            verifiedApk = path
+        }
+        Compatibility.VERIFIED
+    }.getOrDefault(Compatibility.UNREADABLE)
+    fun supported(context: Context) = compatibility(context) == Compatibility.VERIFIED
     @JvmStatic fun isTestSong(song:Any?):Boolean = song!=null && Songs.id(song)==ID &&
         Songs.title(song)==TITLE && Songs.path(song)?.endsWith("/$FILE")==true
 

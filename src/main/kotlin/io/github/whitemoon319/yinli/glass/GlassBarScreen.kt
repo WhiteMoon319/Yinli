@@ -50,7 +50,7 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 internal data class HomeLayer(val source:HomePanel.Glass,val dx:Int,val dy:Int)
 internal data class GlassTab(val key: Int, val title: String)
-internal data class Bars(val nav: Boolean, val player: Boolean, val expandedPx: Int = 0, val hostDark:Boolean? = null)
+internal data class Bars(val nav: Boolean, val player: Boolean, val expandedPx: Int = 0, val hostDark:Boolean? = null, val extraInsetPx:Int = 0)
 
 /** 玻璃层、原生播放控件及触摸判定共用同一份尺寸。 */
 internal object BarSize {
@@ -107,7 +107,8 @@ internal fun GlassBarScreen(
             })
             val player = if (bars.player && options.enabled("playerGlass")) {
                 val extra = with(LocalDensity.current) { bars.expandedPx.toDp() }
-                Modifier.padding(start = BarSize.side, end = BarSize.side, bottom = BarSize.playerBottom(bars.nav))
+                val inset = BarSize.side + with(LocalDensity.current) { bars.extraInsetPx.toDp() }
+                Modifier.padding(start = inset, end = inset, bottom = BarSize.playerBottom(bars.nav))
                     .fillMaxWidth().height(BarSize.playerHeight + extra)
             } else null
             val nav = if (bars.nav && options.enabled("glass") && tabs.isNotEmpty()) {

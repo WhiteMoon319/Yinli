@@ -163,6 +163,17 @@ class SettingsProvider : ContentProvider() {
             }
             // Only the transient status enum for a pending UI request. Never persist it.
             "accountIndicator" -> AccountIndicator.receive(arg,extras?.getString("state"))
+            "recordingBookmarks" -> {
+                val options = ctx.options()
+                val key = CloudTransfer.BOOKMARKS
+                val incoming = extras?.getString("entries") ?: return reply
+                val merged = if (incoming.isEmpty()) "" else CloudTransfer.merge(options.txt(key), incoming)
+                if (merged.isEmpty()) options.remove(key) else options.put(key, merged)
+                if (options.toString().toByteArray().size > 250000) return reply
+                ctx.commitOptions(options)
+                reply.putBoolean("saved", true)
+                reply.putString("entries", merged)
+            }
             "panelOption" -> {
                 val key=arg ?: return reply
                 val input=extras ?: return reply
@@ -178,7 +189,11 @@ class SettingsProvider : ContentProvider() {
             "songOverride" -> {
                 val song=json(pref.getString("song",null))
                 val change=extras ?: return reply
-                val next=SongOverrides.update(ctx.options(),song.txt("key"),arg ?: return reply,
+                if (arg == null || arg != song.txt("key")) return reply
+                val options = ctx.options()
+                val binding = song.bindingKey(options)
+                if (binding != (change.getString("binding") ?: arg)) return reply
+                val next=SongOverrides.update(options,binding,binding,
                     change.getString("field") ?: return reply,change.getString("expected"),
                     change.getString("value") ?: return reply) ?: return reply
                 ctx.commitOptions(next)

@@ -91,7 +91,8 @@ internal object HostUi : Application.ActivityLifecycleCallbacks {
         application.registerActivityLifecycleCallbacks(this)
     }
     @JvmStatic fun bind(act: Activity) {
-        if (Yinli.stopped || act.isFinishing || act.isDestroyed || act.javaClass.name !in listOf("$QQ.activity.AppStarterActivity", "$QQ.business.playernew.view.NewPlayerActivity", GlassNavOverlay.DETAIL_ACTIVITY)) return
+        if (Yinli.stopped || act.isFinishing || act.isDestroyed || !AdaptivePlayer.nativeHost(act.javaClass.name) &&
+            act.javaClass.name != "$QQ.activity.AppStarterActivity" && act.javaClass.name != GlassNavOverlay.DETAIL_ACTIVITY) return
         runCatching { pages.getOrPut(act) { Page(act) }.resume() }.onFailure { GlassLog.w("page attach $it") }
     }
     override fun onActivityResumed(act:Activity) {
@@ -340,7 +341,7 @@ private class Page(private val act: Activity) {
 
     /** Native player pages get the same source entry even when Yinli's own player panel is off. */
     private fun updateNativeSource() {
-        val nativePage = act.javaClass.name == "$QQ.business.playernew.view.NewPlayerActivity"
+        val nativePage = AdaptivePlayer.nativeHost(act.javaClass.name)
         // ExtPicker matches on Track.title; hostTitle is only a display
         // fallback for the native page, not a usable search key.
         val hasTitle = Yinli.track.title.isNotBlank()

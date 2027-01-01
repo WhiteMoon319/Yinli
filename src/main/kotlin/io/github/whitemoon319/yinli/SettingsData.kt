@@ -71,8 +71,12 @@ internal fun SettingsActivity.sourceSettings() {
 @Composable
 internal fun SettingsActivity.backupSettings() {
     group("备份与恢复") {
-        row("导出备份", "导出功能开关、手动匹配歌词与自定义封面", { documents.exportBackup() })
-        row("导入备份", "从 ZIP 合并恢复，同名配置、手动歌词与封面会被覆盖", { documents.importBackup() })
+        row("导出备份", "含功能开关、手动歌词、封面和已收集的网易云收藏索引，不含登录信息", { documents.exportBackup() })
+        row("导入备份", "同名通用设置会覆盖，收藏索引按歌曲 ID 合并。歌曲绑定冲突时可选保留本机设置。", {
+            choice("手动歌词、封面与歌曲设置冲突时", listOf("保留本机已有设置", "使用备份中的设置")) {
+                documents.importBackup(keep = it == 0)
+            }
+        })
     }
 }
 

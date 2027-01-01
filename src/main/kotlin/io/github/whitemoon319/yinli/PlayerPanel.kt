@@ -37,7 +37,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
     private val bars=PlayerBars()
     private fun syncBars(refocus:Boolean=false) {
         if (!active || !isAttachedToWindow || width<=0 || height<=0) return
-        val fullscreen=wide && !act.isInMultiWindowMode && !act.isInPictureInPictureMode
+        val fullscreen=wide && width>height && !act.isInMultiWindowMode && !act.isInPictureInPictureMode
         bars.update(act.window.insetsController,rootWindowInsets,fullscreen,options.enabled("immersive"),refocus)
     }
     private var fullLyrics=false
@@ -168,7 +168,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         val left=dp(YinliUi.margin)+(pad?.left ?: 0)
         val right=dp(YinliUi.margin)+(pad?.right ?: 0)
         val wasWide=wide
-        wide=width>height && width-left-right>=dp(300)
+        wide=AdaptivePlayer.dualPane((width-left-right)/resources.displayMetrics.density, width>height)
         syncBars()
         if (wasWide!=wide) {
             allowStage=true;fullLyrics=false
@@ -289,7 +289,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                         add("歌词样式 · ${words.style.title}")
                         if (song.lines.isNotEmpty()) add(if (words.reading) "回到当前歌词" else "浏览全部歌词")
                     }
-                    add(if (wide) "切换竖屏" else "切换横屏")
+                    add(if (this@PlayerPanel.width > this@PlayerPanel.height) "切换竖屏" else "切换横屏")
                     add("编辑歌曲信息")
                     add("Folia 资源包")
                     if ("更多" in selectedActions) add("更多操作")
@@ -666,13 +666,14 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
         val id=track.key
         if (!validKey.matches(id)) { toast("请等待 QQ 音乐同步当前歌曲");return }
         val config=Yinli.config
+        val binding = Yinli.bindingKey(id, config)
         val fields=listOf("title","artist","album","shift")
         val titles=listOf("歌名","歌手","专辑","歌词偏移（毫秒）")
-        val values=listOf(track.title,track.artist,track.album,config.optInt("shift.$id").toString())
+        val values=listOf(track.title,track.artist,track.album,config.optInt("shift.$binding").toString())
         menu("仅修改音璃显示 · 留空还原",titles.indices.map { "${titles[it]}    ${values[it].ifEmpty { "未填写" }}" }) { index ->
             if (!active || Yinli.track.key!=id) return@menu
             val field=fields[index]
-            val key="$field.$id"
+            val key="$field.$binding"
             val expected=config.txt(key).takeIf { config.has(key) }
             val number=field=="shift"
             val input=EditText(act).apply {
@@ -689,7 +690,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val text=input.text.toString()
                 if (!active || id!=Yinli.track.key || worker.isShutdown) { dialog.dismiss();return@setOnClickListener }
-                if (SongOverrides.update(config,id,id,field,expected,text)==null) {
+                if (SongOverrides.update(config,binding,binding,field,expected,text)==null) {
                     input.error=if (number) "请输入范围内的整数" else "请填写 160 字以内的单行文字，或清理歌曲覆盖记录"
                     return@setOnClickListener
                 }
@@ -699,7 +700,7 @@ internal class PlayerPanel(private val act:Activity, private val native: NativeP
                     if (!active || epoch!=uiSession || Yinli.track.key!=id) return@execute
                     val saved=runCatching {
                         val data=android.os.Bundle().apply {
-                            putString("field",field);putString("value",text);putString("expected",expected)
+                            putString("binding",binding);putString("field",field);putString("value",text);putString("expected",expected)
                         }
                         act.contentResolver.call(configUri,"songOverride",id,data)?.getBoolean("saved")==true
                     }.getOrDefault(false)

@@ -406,7 +406,7 @@ internal object Yinli {
             return
         }
         CoverInjector.reset()
-        val coverChanged = newer.optLong("cover.$activeId") != old.optLong("cover.$activeId") || newer.enabled("covers") != old.enabled("covers")
+        val coverChanged = newer.optLong("cover.${bindingKey(activeId, newer)}") != old.optLong("cover.${bindingKey(activeId, old)}") || bindingKey(activeId, old) != bindingKey(activeId, newer) || newer.enabled("covers") != old.enabled("covers")
         // A title, artist, album or offset edit refreshes the track in place. Rebuilding
         // HostShell here would close the inline player and lose the lyric position.
         if (displayOnly) {
@@ -447,6 +447,23 @@ internal object Yinli {
         synchronized(inheritedCovers) { inheritedCovers.clear() }
         io.shutdownNow(); downloads.shutdownNow(); matches.shutdownNow()
     }
+    private val recordingKeys = android.util.LruCache<String, String>(512)
+    private fun resolveRecording(song: Any, id: String): String? {
+        val path = Songs.path(song)
+        if (!ExtPaths.isNeStream(path)) return null
+        recordingKeys.get(id)?.let { return it }
+        val ctx = context ?: return null
+        val recording = CloudSession.recording(ctx, path) ?: return null
+        return RecordingBindings.portable(recording).also { recordingKeys.put(id, it) }
+    }
+    fun bindingKey(id: String, options: JSONObject = config): String =
+        RecordingBindings.resolve(options, id, recordingKeys.get(id))
+    private fun bindingFor(song: Any): String {
+        val id = identify(song)
+        if (Looper.myLooper() != Looper.getMainLooper()) resolveRecording(song, id)
+        return bindingKey(id)
+    }
+    fun currentHostSong(): Any? = playingSong()
     fun identify(song: Any): String = keyFor(Songs.key(song) ?: "${Songs.title(song)}-${Songs.duration(song)}")
     @JvmStatic fun onSong(song: Any?) {
         if (song == null || !primary || stopped) return
@@ -464,8 +481,9 @@ internal object Yinli {
     private fun loadTrack(song: Any, force: Boolean, invalidateArt:Boolean=false) {
         val c = context ?: return
         val id = identify(song)
+        val portable = resolveRecording(song, id)
         if (!force && id == activeId && track.key == id && track.title.isNotBlank() && json(lastInfo).txt("title")==Songs.title(song)) return
-        val info = JSONObject().put("key", id).put("title", Songs.title(song).orEmpty()).put("artist", Songs.artist(song).orEmpty())
+        val info = JSONObject().put("key", id).put("portable", portable).put("title", Songs.title(song).orEmpty()).put("artist", Songs.artist(song).orEmpty())
             .put("album", Songs.album(song).orEmpty()).put("duration", Songs.duration(song))
         if (songRef !== song || stopped) return
         if (activeId!=id) { currentJob?.cancel(true); currentJob=null; recentReport="" }
@@ -505,22 +523,23 @@ internal object Yinli {
         if (direct==null && inherited!=null) GlassLog.i("artwork inherited for extension stream")
         if (raw!=null && !extStream) rememberCover(info.txt("title"),info.txt("artist"),raw)
         var doc = document(id)?.takeUnless { it.txt("source") == "本地" && !enabled("local") }
-        if (!config.has("manual.$id") && enabled("local") && file != null) {
+        if (!config.has("manual.${bindingKey(id)}") && enabled("local") && file != null) {
             LyricResolver.localOnly(song)?.let { result ->
                 val local = result.document("本地")
                 if (Timing.lines(local,info.optLong("duration")).isNotEmpty()) { doc=local; remember(id,local) }
             }
         }
         if (doc==null && ready) doc = readLoaded(song,id)
-        if (connected && enabled("offline") && !config.has("manual.$id") && doc!=null && recentReport.isEmpty()) {
+        if (connected && enabled("offline") && !config.has("manual.${bindingKey(id)}") && doc!=null && recentReport.isEmpty()) {
             val bytes=doc.toString().toByteArray()
             if (bytes.size<=420000) runCatching { send("lyrics",id,Bundle().apply { putByteArray("doc",bytes) }) }
         }
         val lines = doc?.let { displayLines(it, info.optLong("duration"), id) } ?: emptyList()
         val state = if (ServiceProbe.isTestSong(song)) "音璃外部音频实验 · 静音" else if (lines.isEmpty()) "正在读取歌词…" else sourceText(id,doc!!,lines.size)
         reportState(id,state)
-        val updated = Track(id, config.txt("title.$id", info.txt("title")), config.txt("artist.$id", info.txt("artist")),
-            config.txt("album.$id", info.txt("album")), info.optLong("duration"), audio, raw,
+        val binding = bindingKey(id)
+        val updated = Track(id, config.txt("title.$binding", info.txt("title")), config.txt("artist.$binding", info.txt("artist")),
+            config.txt("album.$binding", info.txt("album")), info.optLong("duration"), audio, raw,
             raw?.let(::color) ?: 0xff36c69b.toInt(), lines,state,info.txt("title"),info.txt("artist"))
             .copy(sourceName = sourceName)
         main.post {
@@ -571,7 +590,7 @@ internal object Yinli {
         GlassLog.i("lyrics · $text")
     }
     private fun sourceText(id:String,doc:JSONObject,count:Int):String {
-        val source=if (config.has("manual.$id")) "手动指定" else doc.txt("source","自动匹配")
+        val source=if (config.has("manual.${bindingKey(id)}")) "手动指定" else doc.txt("source","自动匹配")
         return "$source · $count 行"
     }
     private fun state(id:String,text:String) {
@@ -579,7 +598,7 @@ internal object Yinli {
         main.post { if (!stopped && track.key==id && track.lines.isEmpty()) track=track.copy(lyricsStatus=text) }
     }
     private fun readLoaded(song:Any,id:String):JSONObject? {
-        if (config.has("manual.$id")) return null
+        if (config.has("manual.${bindingKey(id)}")) return null
         val parsed=LyricInjector.loadedDocument(song) ?: return null
         val lines=SuperLyricBridge.toLines(parsed,Songs.duration(song)).filter { !it.text.isNullOrBlank() }
         if (lines.isEmpty() || lines.size==1 && lines[0].text.orEmpty().contains("微云音乐网盘")) return null
@@ -601,7 +620,7 @@ internal object Yinli {
             return
         }
         if (!enabled("network")) { state(id,"暂未读取到歌词，联网补全已关闭"); return }
-        if (config.has("manual.$id")) { state(id,"手动版本不可用，可恢复自动匹配");return }
+        if (config.has("manual.${bindingKey(id)}")) { state(id,"手动版本不可用，可恢复自动匹配");return }
         if (currentJob?.isDone==false) return
         state(id,"正在自动匹配歌词…")
         currentJob=matches.submit {
@@ -655,11 +674,12 @@ internal object Yinli {
         opt.inJustDecodeBounds = false
         return BitmapFactory.decodeFile(f.path, opt)
     }
-    private fun overrideFile(id: String) = if (enabled("covers") && config.has("cover.$id")) context?.record("cover", id)?.takeIf { it.isFile } else null
+    private fun overrideFile(id: String) = if (enabled("covers") && config.has("cover.${bindingKey(id)}")) context?.record("cover", bindingKey(id))?.takeIf { it.isFile } else null
     @JvmStatic fun cover(song: Any?, onlyOverride: Boolean): String? {
         if (song == null || !enabled("covers")) return null
         if (onlyOverride && !hasOverrides()) return null
         val id = identify(song)
+        if (Looper.myLooper() != Looper.getMainLooper()) resolveRecording(song, id)
         val file = overrideFile(id) ?: if (!onlyOverride && enabled("offline")) context?.record("art", id)?.takeIf { it.isFile } else null
         return file?.let { "file://${it.path}" }
     }
@@ -668,7 +688,7 @@ internal object Yinli {
         val current=track
         return !stopped && id.isNotEmpty() && id==activeId && id==current.key && current.acceptsArtwork(source)
     }
-    private fun customArt(id:String)=enabled("covers") && config.has("cover.$id")
+    private fun customArt(id:String)=enabled("covers") && config.has("cover.${bindingKey(id)}")
 
     // The playback service and MiniBar sometimes hold distinct SongInfo objects for one key.
     // Read-only fallback, with the same identity check as the playback observer.
@@ -718,19 +738,19 @@ internal object Yinli {
         }
     }
     private fun displayLines(doc: JSONObject, duration: Long, id: String): List<Line> {
-        val lines = Timing.lines(doc, duration, config.optLong("shift.$id"))
+        val lines = Timing.lines(doc, duration, config.optLong("shift.${bindingKey(id)}"))
         if (enabled("word") && (enabled("fake") || doc.txt("yrc").isNotBlank())) return lines
         return lines.map { Line(it.text, it.start, it.end, null, it.translation, it.phonetic) }
     }
     private fun document(id: String): JSONObject? {
         val c = context ?: return null
-        if (config.has("manual.$id")) c.record("manual", id).asJson().takeIf { it.result() != null }?.let { return it }
+        if (config.has("manual.${bindingKey(id)}")) c.record("manual", bindingKey(id)).asJson().takeIf { it.result() != null }?.let { return it }
         cache.get(id)?.let { return json(it) }
         if (enabled("offline")) return c.record("lyrics", id).asJson().takeIf { it.result() != null }
         return null
     }
     private fun remember(id: String, doc: JSONObject) {
-        if (doc.txt("source")!="本地" && doc.txt("source")!="QQ音乐" && config.has("manual.$id")) return
+        if (doc.txt("source")!="本地" && doc.txt("source")!="QQ音乐" && config.has("manual.${bindingKey(id)}")) return
         val text = doc.toString()
         val bytes = text.toByteArray()
         if (bytes.size > 420000 || cache.get(id) == text) return
@@ -741,7 +761,7 @@ internal object Yinli {
                 val f = c.record("lyrics",id)
                 f.store(bytes); f.parentFile?.trimCache(12L * 1024 * 1024)
             }
-            if (primary && id == activeId && !config.has("manual.$id")) {
+            if (primary && id == activeId && !config.has("manual.${bindingKey(id)}")) {
                 val lines = displayLines(doc, track.duration, id)
                 if (lines.isNotEmpty()) {
                     val status=sourceText(id,doc,lines.size); reportState(id,status)
@@ -756,7 +776,7 @@ internal object Yinli {
         if (primary) syncSong(false)
         async {
             val id = identify(song)
-            if (config.has("manual.$id")) return@async
+            if (config.has("manual.${bindingKey(id)}")) return@async
             val lines = SuperLyricBridge.toLines(k, Songs.duration(song))
             if (lines.any { !it.text.isNullOrBlank() } && !(lines.size==1 && lines[0].text.orEmpty().contains("微云音乐网盘"))) remember(id, Timing.fromNative(lines))
         }
@@ -768,17 +788,17 @@ internal object Yinli {
         return if (enabled("word") && doc.txt("yrc").isNotBlank()) LyricInjector.parseYrcAsQrc(Timing.render(shifted,"yrc"))
             else LyricInjector.parseLrc(Timing.render(shifted,"lrc"))
     }
-    @JvmStatic fun timeShift(song: Any?): Long = if (song != null && config.length() > 0) config.optLong("shift.${identify(song)}").coerceIn(-30000,30000) else 0
+    @JvmStatic fun timeShift(song: Any?): Long = if (song != null && config.length() > 0) config.optLong("shift.${bindingFor(song)}").coerceIn(-30000,30000) else 0
     @JvmStatic fun manual(song: Any?): NeteaseClient.Result? {
         if (song == null || config.length() == 0) return null
-        val id = identify(song)
-        return if (config.has("manual.$id")) context?.record("manual",id)?.asJson()?.result() else null
+        val id = bindingFor(song)
+        return if (config.has("manual.$id")) context?.record("manual", id)?.asJson()?.result() else null
     }
     @JvmStatic fun adjusted(input: NeteaseClient.Result, song: Any, source: String): NeteaseClient.Result {
         val doc = input.document(source)
         val id = identify(song)
-        if (!config.has("manual.$id") && source == "本地") remember(id, doc)
-        val shift = config.optLong("shift.$id")
+        if (!config.has("manual.${bindingKey(id)}") && source == "本地") remember(id, doc)
+        val shift = config.optLong("shift.${bindingKey(id)}")
         if (shift == 0L) return input
         val lines = Timing.lines(doc, Songs.duration(song), shift)
         if (lines.isEmpty()) return input
@@ -793,11 +813,12 @@ internal object Yinli {
     @JvmStatic fun resolve(song: Any): NeteaseClient.Result? {
         if (ServiceProbe.isTestSong(song)) return null
         val id = identify(song)
+        if (!Utils.isMainThread()) resolveRecording(song, id)
         val fromDisk = document(id)
         if (fromDisk != null && (enabled("local") || fromDisk.txt("source") != "本地") && Timing.lines(fromDisk,Songs.duration(song)).isNotEmpty()) return fromDisk.result()
         if (!enabled("network") || Utils.isMainThread() || stopped) return null
-        val title = config.txt("title.$id", Songs.title(song).orEmpty())
-        val artist = config.txt("artist.$id", Songs.artist(song).orEmpty())
+        val title = config.txt("title.${bindingKey(id)}", Songs.title(song).orEmpty())
+        val artist = config.txt("artist.${bindingKey(id)}", Songs.artist(song).orEmpty())
         if (title.isBlank()) return null
         val now = SystemClock.elapsedRealtime()
         if (now - (misses.get(id) ?: -600000L) < 60000) return null
@@ -806,12 +827,12 @@ internal object Yinli {
         try {
         val order=config.order("sources", SOURCE_ORDER)
         val recording=if("网易云" in order) context?.let { CloudSession.recording(it,Songs.path(song)) } else null
-        if(recording!=null && !config.has("manual.$id")) {
+        if(recording!=null && !config.has("manual.${bindingKey(id)}")) {
             val exact=NeteaseClient.exactLyrics(recording)
             if(stopped || Thread.currentThread().isInterrupted || !enabled("network")) return null
             if(exact!=null && Timing.lines(exact.document("网易云"),Songs.duration(song)).isNotEmpty()) {
                 val winner=document(id)
-                if(config.has("manual.$id") || winner?.txt("source") in setOf("本地","QQ音乐")) return winner?.result()
+                if(config.has("manual.${bindingKey(id)}") || winner?.txt("source") in setOf("本地","QQ音乐")) return winner?.result()
                 remember(id,exact.document("网易云"));GlassLog.i("catalog exact lyrics ready");return exact
             }
         }
@@ -821,7 +842,7 @@ internal object Yinli {
             if (stopped || !enabled("network") || Thread.currentThread().isInterrupted) return null
             if (Timing.lines(result.document(source),Songs.duration(song)).isEmpty()) continue
             val winner=document(id)
-            if (winner!=null && (config.has("manual.$id") || winner.txt("source")=="QQ音乐" || (enabled("local") && winner.txt("source")=="本地")) && Timing.lines(winner,Songs.duration(song)).isNotEmpty()) return winner.result()
+            if (winner!=null && (config.has("manual.${bindingKey(id)}") || winner.txt("source")=="QQ音乐" || (enabled("local") && winner.txt("source")=="本地")) && Timing.lines(winner,Songs.duration(song)).isNotEmpty()) return winner.result()
             remember(id, result.document(source)); event("歌词命中 · $source")
             val url = result.coverUrl.orEmpty().replaceFirst("http://", "https://")
             if (enabled("covers") && enabled("offline") && url.startsWith("https://") && Uri.parse(url).host?.endsWith(".music.126.net") == true) {

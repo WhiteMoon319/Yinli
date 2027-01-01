@@ -113,6 +113,24 @@ internal object CloudSession {
         // Preserve only the encrypted recording reference. Refresh the URL on demand.
         j.remove("url");j.put("until",0L);write(dest,j)
     }
+    /** Explicit export of pinned recording IDs. No playback material leaves the QQ process. */
+    @Synchronized fun pinnedRecordings(c: Context): List<CloudTransfer> {
+        val active = get(c)?.tag ?: return emptyList()
+        val folder = pinned(c)
+        val songs = linkedMapOf<Long, CloudTransfer>()
+        for (file in folder.listFiles().orEmpty()) {
+            if (!file.name.startsWith("ne-stream-") || file.canonicalFile != file || file.length() != TICKET_SIZE.toLong()) continue
+            val entry = runCatching {
+                val record = read(file)
+                val id = record.getLong("id")
+                require(record.getString("tag") == active && file.nameWithoutExtension == "ne-stream-" + keyFor("$active:$id"))
+                CloudTransfer(id, record.getLong("ms"))
+            }.getOrNull() ?: continue
+            songs[entry.id] = entry
+            require(songs.size <= CloudTransfer.LIMIT) { "本机收藏超过 500 首" }
+        }
+        return songs.values.toList()
+    }
     @Synchronized fun restore(c:Context) {
         val files=pinned(c).listFiles() ?: return
         val root=dir(c);if(!root.isDirectory && !root.mkdirs()) return

@@ -74,7 +74,10 @@ internal object Backup {
         }
     }
 
-    fun restore(root: File, input: InputStream, current: JSONObject, commit: (JSONObject) -> Unit): Int {
+    fun restore(root: File, input: InputStream, current: JSONObject, commit: (JSONObject) -> Unit): Int =
+        restore(root, input, current, false, commit)
+
+    fun restore(root: File, input: InputStream, current: JSONObject, keepBindings: Boolean, commit: (JSONObject) -> Unit): Int {
         val stage = java.nio.file.Files.createTempDirectory(root.toPath(), "restore-").toFile()
         var cleanup = true
         try {
@@ -110,10 +113,22 @@ internal object Backup {
                 }
                 requireNotNull(options) { "备份缺少配置文件" }
             }
+            val archived = records(restored)
+            require(seen.containsAll(archived)) { "备份缺少绑定的歌词或封面" }
+            if (keepBindings) {
+                for (key in restored.keys().asSequence().toList()) {
+                    if (key.substringBefore('.') in RecordingBindings.fields &&
+                        validKey.matches(key.substringAfter('.')) && current.has(key)) restored.remove(key)
+                }
+            }
             val names = records(restored)
-            require(seen.containsAll(names)) { "备份缺少绑定的歌词或封面" }
             val merged = JSONObject(current.toString())
-            for (key in restored.keys()) if (key != "clear" && key != "retry" && key !in excluded) merged.put(key, restored.get(key))
+            for (key in restored.keys()) if (key != "clear" && key != "retry" && key !in excluded) {
+                if (key == CloudTransfer.BOOKMARKS) {
+                    val incoming = restored.get(key) as? String ?: error("收藏索引格式无效")
+                    merged.put(key, CloudTransfer.merge(current.txt(key), incoming))
+                } else merged.put(key, restored.get(key))
+            }
             // Force both host processes to refresh their copies even for a restored old revision.
             val now = System.currentTimeMillis()
             for (name in names) {

@@ -2,6 +2,7 @@ package io.github.whitemoon319.yinli.glass
 
 import io.github.whitemoon319.yinli.GestureNavigation
 import io.github.whitemoon319.yinli.Yinli
+import io.github.whitemoon319.yinli.AdaptivePlayer
 import io.github.whitemoon319.yinli.GlassStyle
 import io.github.whitemoon319.yinli.glassStyle
 import io.github.whitemoon319.yinli.glassColor
@@ -250,13 +251,15 @@ internal class NativeBottom private constructor(
             if (skin.getClipBounds(bounds) && bounds.isEmpty) skin.clipBounds = skinClip
         }
         var expandedPx = 0
+        var extraInset = 0
         if (showPlayer && playerGlass) {
             p.changed = true
             p.contrast(now,layoutChanged || previous.hostDark!=hostDark,custom ?: HostNavigation.surface(hostDark))
             p.background?.let(::mask)
             // The 54dp square artwork starts at the top left of the 68dp native touch area.
             // Scale the actual root, so MotionEvent coordinates follow the artwork and buttons.
-            val inset = (BarSize.side.value + 8f) * d
+            extraInset = AdaptivePlayer.inset(host.width, p.root.width, d, BarSize.side.value * d)
+            val inset = (BarSize.side.value + 8f) * d + extraInset
             val scale = ((host.width - 2f * inset + 10f * d) / p.root.width).coerceIn(0.72f, 1f)
             if (p.root.scaleX != scale) p.root.scaleX = scale
             if (p.root.scaleY != scale) p.root.scaleY = scale
@@ -283,8 +286,8 @@ internal class NativeBottom private constructor(
             p?.restore()
             if (detail) moveDetail(0) else if (frame.translationY!=originalY) frame.translationY=originalY
         }
-        if (previous.nav == showNav && previous.player == showPlayer && previous.expandedPx == expandedPx && previous.hostDark == hostDark) return previous
-        return Bars(showNav, showPlayer, expandedPx, hostDark)
+        if (previous.nav == showNav && previous.player == showPlayer && previous.expandedPx == expandedPx && previous.hostDark == hostDark && previous.extraInsetPx == extraInset) return previous
+        return Bars(showNav, showPlayer, expandedPx, hostDark, extraInset)
     }
 
     fun restore() {
