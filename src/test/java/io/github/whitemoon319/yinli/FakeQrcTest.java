@@ -33,6 +33,18 @@ public class FakeQrcTest {
         assertTrue(FakeQrc.toQrcContent(lines).startsWith("[10000,5000]风(10000,"));
     }
 
+    @Test public void lineEndingsPreserveEachTimestampAndItsText() {
+        for (String newline : new String[]{"\n", "\r\n", "\r"}) {
+            String lrc = String.join(newline, "[00:01]甲", "[00:02]乙", "[00:03]丙");
+            List<FakeQrc.Ln> lines = FakeQrc.fromLrc(lrc, 4000);
+            assertEquals(3, lines.size());
+            for (int i = 0; i < lines.size(); i++) {
+                assertEquals("甲乙丙".substring(i, i + 1), lines.get(i).text);
+                assertSpan(lines.get(i), (i + 1) * 1000L, (i + 2) * 1000L);
+            }
+        }
+    }
+
     @Test public void simultaneousLinesUseSameBoundaryRegardlessOfWeight() {
         String lrc = "[offset:+123]\n[00:01]风\n[00:01]strength beautiful\n[00:21]尾句";
         List<FakeQrc.Ln> lines = FakeQrc.fromLrc(lrc, 0);
