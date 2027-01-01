@@ -4,7 +4,7 @@
   <p>在 QQ 音乐里看逐字歌词、用横屏播放页，按自己的习惯调整首页和导航。</p>
   <p><strong>LSPosed 模块</strong> · Android 13 及以上 · libxposed API 102</p>
   <p>
-    <a href="https://github.com/WhiteMoon319/Yinli/releases/download/v2.8/Yinli-2.8.apk"><strong>下载音璃 2.8 APK</strong></a> ·
+    <a href="https://github.com/WhiteMoon319/Yinli/releases/download/v2.9/Yinli-2.9.apk"><strong>下载音璃 2.9 APK</strong></a> ·
     <a href="https://github.com/Xposed-Modules-Repo/io.github.whitemoon319.yinli/releases/latest">LSPosed 模块仓</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="docs/usage.md">使用指南</a> ·
@@ -34,7 +34,8 @@
 | [横屏、全屏或调整播放按钮](docs/usage.md#播放页与手势) | QQ 音乐 → 设置 → 音璃设置 → 播放页。横屏时点封面展开歌词，按返回键恢复分栏 |
 | [切换 Folia 舞台](docs/usage.md#folia-舞台) | 在「歌词与舞台」预览样式。网页样式需在 QQ 播放页「⋯ → Folia 资源包」另行下载或导入 |
 | [自定义推荐页和玻璃底栏](docs/usage.md#首页与导航) | 在「音璃首页」开启实验首页，点「完整推荐」返回原列表。导航样式和显示项目分别在「液态玻璃」「导航与精简」调整 |
-| [备份设置、手动歌词和封面](docs/usage.md#备份与恢复) | 音璃应用 → 备份与恢复。恢复会覆盖同名项，请单独保存扩展脚本和来源清单 |
+| [跨设备播放网易云收藏](docs/catalog-search.md#网易云跨设备) | 在两端分别登录，等 QQ 同步「我喜欢」后点按单曲。旧收藏按提示选择版本。进度接续和收藏索引在「音源与缓存 → 网易云跨设备」 |
+| [备份设置、手动歌词和封面](docs/usage.md#备份与恢复) | 音璃应用 → 备份与恢复。恢复时可选择保留已有的歌曲绑定，请单独保存扩展脚本和来源清单 |
 
 ## 两种可选的音源功能
 
@@ -57,11 +58,11 @@ QQ 音乐更新后，部分入口可能发生变化。若找不到设置或功�
 
 ## 下载与升级
 
-**稳定版 2.8（40）** · [更新日志](CHANGELOG.md) · [全部附件](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.8) · [配套源码](https://github.com/WhiteMoon319/Yinli/releases/download/v2.8/Yinli-2.8-source.zip) · [SHA-256 校验清单](https://github.com/WhiteMoon319/Yinli/releases/download/v2.8/SHA256SUMS.txt)
+**稳定版 2.9（41）** · [更新日志](CHANGELOG.md) · [全部附件](https://github.com/WhiteMoon319/Yinli/releases/tag/v2.9) · [配套源码](https://github.com/WhiteMoon319/Yinli/releases/download/v2.9/Yinli-2.9-source.zip) · [SHA-256 校验清单](https://github.com/WhiteMoon319/Yinli/releases/download/v2.9/SHA256SUMS.txt)
 
-- 同签名的 2.4、2.5、2.5.1、2.6、2.6.1 和 2.7 可直接覆盖升级。完整重启 QQ 音乐即可，无需清空队列或缓存。若旧版检查更新弹窗看不到按钮，可直接[下载 APK](https://github.com/WhiteMoon319/Yinli/releases/download/v2.8/Yinli-2.8.apk)。
+- 同签名的 2.4、2.5、2.5.1、2.6、2.6.1、2.7 和 2.8 可直接覆盖升级。升级后打开一次音璃，再完整重启 QQ 音乐即可，无需清空队列或缓存。若旧版检查更新弹窗看不到按钮，可直接[下载 APK](https://github.com/WhiteMoon319/Yinli/releases/download/v2.9/Yinli-2.9.apk)。
 - 现用包名为 `io.github.whitemoon319.yinli`。早期 `io.github.qqmusiclrc` 无法覆盖升级，请先备份并避免同时启用两个模块。
-- [Folia 舞台包](https://github.com/WhiteMoon319/Yinli/releases/download/v2.8/Yinli-Folia-8fc58e18434d6fbd.zip) 沿用 2.4 的同名 ZIP，已导入的无需重下。预览页和 QQ 播放页各自保存资源。[本机导入步骤](folia/README.md#本机导入)
+- [Folia 舞台包](https://github.com/WhiteMoon319/Yinli/releases/download/v2.9/Yinli-Folia-8fc58e18434d6fbd.zip) 沿用 2.4 的同名 ZIP，已导入的无需重下。预览页和 QQ 播放页各自保存资源。[本机导入步骤](folia/README.md#本机导入)
 
 ## 反馈与贡献
 
