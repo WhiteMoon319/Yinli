@@ -96,7 +96,7 @@ final class FakeQrc {
 
         ArrayList<Raw> raws = new ArrayList<>();
         long expanded = 0;
-        for (String rawLine : lrc.split("\\r?\\n")) {
+        for (String rawLine : lrc.split("\\r\\n|\\r|\\n")) {
             String line = rawLine;
             if (line == null) continue;
             Matcher m = TIME_TAG.matcher(line);
