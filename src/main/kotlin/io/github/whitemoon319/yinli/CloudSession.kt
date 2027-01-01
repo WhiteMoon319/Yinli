@@ -100,8 +100,11 @@ internal object CloudSession {
         pinned(c).listFiles()?.filter { it.name.startsWith("ne-stream-") }?.forEach { it.delete() }
         dir(c).listFiles()?.filter { it.name.startsWith("ne-stream-") }?.forEach { it.delete() }
         CloudStream.clearCache(c)
+        SyncedFavorite.clear(c)
         KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(ALIAS) }
     }
+    private fun names(tag: String, id: String, ms: Long, ext: String) =
+        FavoriteRecording.names(id, ms, keyFor("$tag:$id"), ext)
     private fun pinned(c:Context)=File(c.noBackupFilesDir,"yinli-liked")
     @Synchronized fun pin(c:Context,marker:File,save:Boolean) {
         require(marker.parentFile==dir(c) && marker.canonicalFile==marker)
@@ -123,7 +126,7 @@ internal object CloudSession {
             val entry = runCatching {
                 val record = read(file)
                 val id = record.getLong("id")
-                require(record.getString("tag") == active && file.nameWithoutExtension == "ne-stream-" + keyFor("$active:$id"))
+                require(record.getString("tag") == active && file.name in names(active, id.toString(), record.getLong("ms"), file.extension))
                 CloudTransfer(id, record.getLong("ms"))
             }.getOrNull() ?: continue
             songs[entry.id] = entry
@@ -135,7 +138,7 @@ internal object CloudSession {
         val files=pinned(c).listFiles() ?: return
         val root=dir(c);if(!root.isDirectory && !root.mkdirs()) return
         for(src in files) {
-            if(!src.name.matches(Regex("ne-stream-[a-f0-9]{40}[.](flac|mp3|m4a)"))) continue
+            if(!FavoriteRecording.accepts(src.name)) continue
             val dest=File(root,src.name)
             if(!dest.exists() && src.length()==TICKET_SIZE.toLong() && src.canonicalFile==File(src.parentFile!!.canonicalFile,src.name) && dest.canonicalFile==dest)
                 runCatching { dest.store(src.readBytes()) }
@@ -145,10 +148,9 @@ internal object CloudSession {
         j.txt("tag")==tag && j.txt("id")==id && j.optLong("ms")==ms && j.txt("quality")==quality &&
             j.optLong("until")-now in 30000L..1200000L && j.optLong("size")>0 && CloudApi.cdn(j.txt("url"))!=null
     @Synchronized fun reusable(c:Context,a:Account,song:CatalogSong,quality:String):String? {
-        val stem="ne-stream-"+keyFor(a.tag+":"+song.id)+"."
         val root=dir(c)
-        for(ext in listOf("flac","mp3","m4a")) {
-            val f=File(root,stem+ext)
+        for(ext in listOf("flac","mp3","m4a")) for(name in names(a.tag, song.id, song.ms, ext)) {
+            val f=File(root,name)
             if(f.length()!=TICKET_SIZE.toLong() || f.canonicalFile!=f) continue
             val j=runCatching { read(f) }.getOrNull() ?: continue
             if(reusableTicket(j,a.tag,song.id,song.ms,quality,System.currentTimeMillis())) return f.path
@@ -160,14 +162,16 @@ internal object CloudSession {
         return runCatching {
             val f=CloudStream.marker(c.cacheDir,raw) ?: return null
             val j=read(f);val id=j.getString("id");val tag=j.getString("tag")
-            check(f.name=="ne-stream-"+keyFor(tag+":"+id)+"."+f.extension)
+            check(f.name in names(tag, id, j.getLong("ms"), f.extension))
             id.toLong().takeIf { it>0 }
         }.getOrNull()
     }
     @Synchronized fun prepare(c:Context,a:Account,song:CatalogSong,link:CloudApi.Link,quality:String):String {
         check(a.tag==get(c)?.tag)
         val root=dir(c);check(root.isDirectory || root.mkdirs())
-        val marker=File(root,"ne-stream-"+keyFor(a.tag+":"+song.id)+"."+link.format)
+        // Keep an existing local path so native queues and old bindings retain their identity.
+        val candidates = names(a.tag, song.id, song.ms, link.format).map { File(root, it) }
+        val marker = candidates.firstOrNull { it.isFile } ?: candidates.first()
         require(marker.canonicalFile==marker)
         // Stable name for native queue identity. The marker contains only an authenticated ticket.
         write(marker,JSONObject().put("tag",a.tag).put("id",song.id).put("ms",song.ms).put("url",link.url)
@@ -183,7 +187,7 @@ internal object CloudSession {
         val j=read(f)
         val a=requireNotNull(get(c));check(a.tag==j.getString("tag"))
         val id=j.getString("id");val ext=f.extension
-        require(f.name=="ne-stream-"+keyFor(a.tag+":"+id)+"."+ext)
+        require(f.name in names(a.tag, id, j.getLong("ms"), ext))
         val size=j.getLong("size");require(size>0)
         val quality=j.txt("quality","high")
         return StreamInfo(size,keyFor("stream:"+a.tag+":"+id+":"+quality+":"+size+":"+ext))
@@ -193,7 +197,7 @@ internal object CloudSession {
         val j=read(f)
         val a=requireNotNull(get(c));check(a.tag==j.getString("tag"))
         val id=j.getString("id");val ext=f.extension
-        require(f.name=="ne-stream-"+keyFor(a.tag+":"+id)+"."+ext)
+        require(f.name in names(a.tag, id, j.getLong("ms"), ext))
         val left=j.getLong("until")-System.currentTimeMillis()
         if(left in 1L..1200000L) return CloudApi.Link(requireNotNull(CloudApi.cdn(j.getString("url"))),j.getLong("size"),ext,left)
         val quality=j.txt("quality",Yinli.config.txt("cloudQuality","high"))

@@ -34,6 +34,7 @@ final class HookInstaller {
         try { Yinli.start(targets, isMainProcess()); } catch (Throwable error) { Utils.logE("settings init failed", error); }
         if (isMainProcess()) {
             hookSettings(xp,cl,targets);
+            hookFavoriteClick(xp,cl,targets);
             hookQueue(xp, cl, targets);
             hookSongSearch(xp,cl,targets,true);
             hookSongSearch(xp,cl,targets,false);
@@ -46,6 +47,55 @@ final class HookInstaller {
         hookCover(xp, cl, targets);
         hookMinibarCover(xp, cl, targets);
         hookGlassNav(xp, cl, targets);
+    }
+
+    // MyFavorSongListFragment.touchAtSong reads getAllSongInfo() BEFORE the native file
+    // check. Missing files never reach beforePlaySong. Leave other lists and play-all alone.
+    private static void hookFavoriteClick(XposedModule xp, ClassLoader cl, Targets t) {
+        if (!t.queueReady() || !t.has(Targets.Part.FILE_CHECK)) return;
+        try {
+            Class<?> page = Class.forName("com.tencent.qqmusic.fragment.mymusic.myfavor.MyFavorSongListFragment", false, cl);
+            Class<?> song = Class.forName(t.songInfoClass, false, cl);
+            Method touch = page.getDeclaredMethod("touchAtSong", int.class, View.class);
+            Method rows = page.getMethod("getAllSongInfo");
+            Method path = song.getMethod(t.songPathMethod);
+            Method kind = song.getMethod("b5"); // local 0 / synced local 21 in the verified 21.0.7.8 build
+            if (touch.getReturnType() != void.class || !java.util.List.class.isAssignableFrom(rows.getReturnType())
+                    || path.getReturnType() != String.class || kind.getReturnType() != int.class) return;
+            ThreadLocal<Boolean> replay = new ThreadLocal<>();
+            xp.hook(touch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object owner = chain.getThisObject();
+                if (owner == null || owner.getClass() != page || replay.get() != null) return chain.proceed();
+                try {
+                    long request = SyncedFavorite.nextClick();
+                    int index = (Integer) chain.getArg(0);
+                    View row = (View) chain.getArg(1);
+                    if (row != null && index >= 0 && CloudStream.INSTANCE.enabled() && !Yinli.INSTANCE.getStopped()) {
+                        java.util.List<?> list = (java.util.List<?>) rows.invoke(owner);
+                        Object item = index < list.size() ? list.get(index) : null;
+                        if (song.isInstance(item)) {
+                            int type = (Integer) kind.invoke(item);
+                            if (type == 0 || type == 21) {
+                                Activity host = ContextsKt.activityOf(row.getContext());
+                                if (host == null) host = (Activity) page.getMethod("getActivity").invoke(owner);
+                                if (host != null && SyncedFavorite.onClick(request, host, row, item, type,
+                                        (String) path.invoke(item), () -> {
+                                            try { return ((java.util.List<?>) rows.invoke(owner)).get(index) == item; }
+                                            catch (Exception ignored) { return false; }
+                                        }, () -> {
+                                            replay.set(true);
+                                            try { touch.invoke(owner, index, row); }
+                                            catch (Exception ignored) { Utils.logW("favorite native click unavailable"); }
+                                            finally { replay.remove(); }
+                                        })) return null;
+                            }
+                        }
+                    }
+                } catch (Throwable error) { Utils.logW("favorite row " + error.getClass().getSimpleName()); }
+                return chain.proceed();
+            });
+            Utils.log("catalog favorite click ready");
+        } catch (Throwable error) { Utils.logW("favorite click unavailable " + error.getClass().getSimpleName()); }
     }
 
     private static void hookStream(XposedModule xp,ClassLoader cl) {

@@ -31,6 +31,12 @@ internal class TransferScreen(private val host: Activity, private val ui: HostSc
     fun show() {
         ui.begin("网易云跨设备", back)
         val status = ui.note("正在检查 QQ 音乐安装包与播放接口…")
+        ui.section("QQ 我喜欢")
+        ui.note("在 QQ 我喜欢中直接点按同步过来的网易云单曲。旧条目缺少歌曲 ID 时，可选择版本并记住匹配。")
+        ui.row("清除本机版本选择", "不影响 QQ 收藏和播放队列") {
+            SyncedFavorite.clear(ctx)
+            toast("已清除本机版本选择")
+        }
         ui.section("接续播放")
         ui.row("生成接续码", "仅含网易云歌曲 ID、时长和当前进度") { share() }
         ui.row("输入接续码", "核对歌曲版本后再播放，不会暂停另一台设备") { enter() }

@@ -302,10 +302,9 @@ internal object CloudStream {
         field.isAccessible=true
         return field.get(input) as? String
     }
-    private val markerName=Regex("ne-stream-[0-9a-f]{40}\\.(mp3|flac|m4a)")
     fun marker(cache:File,raw:String):File? {
         val f=File(raw.removePrefix("file://"))
-        if(!markerName.matches(f.name) || !f.isAbsolute) return null
+        if(!FavoriteRecording.accepts(f.name) || !f.isAbsolute) return null
         val dir=File(cache,"yinli-library").canonicalFile
         if(f.parentFile?.canonicalFile!=dir) return null
         val exact=File(dir,f.name)
